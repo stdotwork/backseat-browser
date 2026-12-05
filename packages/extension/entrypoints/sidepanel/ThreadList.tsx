@@ -22,10 +22,14 @@ import {
   UserRound,
   type LucideIcon,
 } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
-import { Bar, BarActions, directRuns, useWakeClock, type Screen } from './Frame';
+import { ApprovalStack } from './Approval';
+import { menuPlace } from './approval-model';
+import { askerName, Bar, BarActions, directProviderName, directRuns, useWakeClock, type Screen } from './Frame';
+import { promptCardId, PromptCards, secretCardId } from './PromptCards';
 import { ActiveSessions } from './Sessions';
+import type { SettingsTab } from './Settings';
 import { errorText } from './lib/api';
 import { useStored, type LiveState } from './lib/store';
 import { projectName } from './lib/new-thread';
@@ -61,12 +65,44 @@ const own =
     action();
   };
 
-function SnoozeMenu({ state, onPick, onClose }: { state: T3State; onPick: (until: string) => void; onClose: () => void }): ReactNode {
+function SnoozeMenu({
+  anchor,
+  state,
+  onPick,
+  onClose,
+}: {
+  anchor: HTMLElement | null;
+  state: T3State;
+  onPick: (until: string) => void;
+  onClose: () => void;
+}): ReactNode {
   const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties>();
   useDismiss(box, true, onClose);
+  useLayoutEffect(() => {
+    const stand = (): void => {
+      if (anchor === null || box.current === null) return;
+      const { width, height } = box.current.getBoundingClientRect();
+      setPlace({ position: 'fixed', ...menuPlace(anchor.getBoundingClientRect(), { width, height }, { width: window.innerWidth, height: window.innerHeight }) });
+    };
+    stand();
+    window.addEventListener('resize', stand);
+    window.addEventListener('scroll', stand, true);
+    return () => {
+      window.removeEventListener('resize', stand);
+      window.removeEventListener('scroll', stand, true);
+    };
+  }, [anchor]);
   const choices = snoozeChoices(state.snoozePresets, new Date());
   return (
-    <div className="popover snooze-popover" role="menu" aria-label="Snooze until" ref={box} onClick={(event) => event.stopPropagation()}>
+    <div
+      className="popover snooze-popover"
+      role="menu"
+      aria-label="Snooze until"
+      ref={box}
+      style={place ?? { position: 'fixed', visibility: 'hidden' }}
+      onClick={(event) => event.stopPropagation()}
+    >
       {choices.map((choice) => (
         <button type="button" role="menuitem" key={choice.id} className="menu-row" onClick={() => onPick(choice.snoozedUntil)}>
           <span>{choice.label}</span>
@@ -88,7 +124,7 @@ export function ThreadList({
   state: T3State;
   onOpen: (screen: Screen) => void;
   onClose: () => void;
-  onSettings: () => void;
+  onSettings: (tab?: SettingsTab) => void;
 }): ReactNode {
   const [query, setQuery] = useState('');
   // T3 keeps its shelves closed until the owner opens them, and remembers that; so does the panel.
@@ -96,7 +132,7 @@ export function ThreadList({
   const [snoozedOpen, setSnoozedOpen] = useStored('threads.snoozedOpen', false);
   const [settledOpen, setSettledOpen] = useStored('threads.settledOpen', false);
   const [settledShown, setSettledShown] = useState(SETTLED_FIRST);
-  const [snoozing, setSnoozing] = useState<string>();
+  const [snoozing, setSnoozing] = useState<{ id: string; anchor: HTMLElement }>();
   const [error, setError] = useState<string>();
   const now = useWakeClock(state);
   const needle = query.trim().toLowerCase();
@@ -110,8 +146,9 @@ export function ThreadList({
   const describe = (row: ListRow): Described => {
     if (row.source === 'direct') {
       const via = live.conversations.find((conversation) => conversation.id === row.id)?.via;
-      const name = via === 'claude' ? 'Claude Code' : 'Codex';
-      return { title: row.run.title, project: name, provider: { driver: via === 'claude' ? 'claudeAgent' : 'codex', name } };
+      const name = directProviderName(via);
+      const driver = via === 'claude' ? 'claudeAgent' : via === 'codex' ? 'codex' : (via ?? '');
+      return { title: row.run.title, project: name, provider: { driver, name } };
     }
     const project = projects.get(row.shell.projectId);
     const provider = providers.get(row.shell.modelSelection?.instanceId ?? row.shell.providerInstanceId ?? '');
@@ -172,7 +209,19 @@ export function ThreadList({
     return (
       <>
         {blocked || slim ? null : (
-          <button type="button" className="row-action" aria-label="Snooze thread" title="Snooze" aria-haspopup="menu" aria-expanded={snoozing === row.id} onClick={own(() => setSnoozing(snoozing === row.id ? undefined : row.id))}>
+          <button
+            type="button"
+            className="row-action"
+            aria-label="Snooze thread"
+            title="Snooze"
+            aria-haspopup="menu"
+            aria-expanded={snoozing?.id === row.id}
+            onClick={(event) => {
+              event.stopPropagation();
+              const anchor = event.currentTarget;
+              setSnoozing(snoozing?.id === row.id ? undefined : { id: row.id, anchor });
+            }}
+          >
             <Clock size={ICON.xs} aria-hidden="true" />
           </button>
         )}
@@ -240,8 +289,9 @@ export function ThreadList({
             </>
           )}
         </div>
-        {snoozing === row.id ? (
+        {snoozing?.id === row.id ? (
           <SnoozeMenu
+            anchor={snoozing.anchor}
             state={state}
             onClose={() => setSnoozing(undefined)}
             onPick={(until) => {
@@ -283,60 +333,88 @@ export function ThreadList({
   const settledRows = sections.settled.slice(0, settledShown);
   const settledHidden = sections.settled.length - settledRows.length;
   return (
-    <div className="screen thread-list-screen" data-slot="sidebar">
-      <Bar
-        crumbs={['Threads']}
-        threads={{ onClick: onClose, open: true }}
-        actions={<BarActions onNew={() => onOpen({ name: 'home' })} onSettings={onSettings} />}
-      />
-      {/* T3's search row: the first row of the list, at the rows' inset; focused only when the owner clicks it. */}
-      <div className="list-search-row">
-        <label className="list-search">
-          <Search size={ICON.md} aria-hidden="true" />
-          <input aria-label="Search threads" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} />
-        </label>
-      </div>
-      <div className="thread-list">
-        {error === undefined ? null : <p className="error-line">{error}</p>}
-        {searching ? (
-          <ul className="thread-rows">
-            {matches.map(renderRow)}
-            {matches.length === 0 ? <li className="empty-line">No threads match.</li> : null}
-          </ul>
-        ) : (
-          <>
+    <ApprovalStack
+      order={[...live.prompts.map((prompt) => promptCardId(prompt.id)), ...live.secrets.map((request) => secretCardId(request.id))]}
+      keys={live.prompts.map((prompt) => promptCardId(prompt.id))}
+    >
+      <div className="screen thread-list-screen" data-slot="sidebar">
+        <Bar
+          crumbs={['Threads']}
+          threads={{ onClick: onClose, open: true }}
+          actions={<BarActions onNew={() => onOpen({ name: 'home' })} onSettings={() => onSettings('general')} />}
+        />
+        {/* T3's search row: the first row of the list, at the rows' inset; focused only when the owner clicks it. */}
+        <div className="list-search-row">
+          <label className="list-search">
+            <Search size={ICON.md} aria-hidden="true" />
+            <input
+              aria-label="Search threads"
+              placeholder="Search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query !== '') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setQuery('');
+                }
+              }}
+            />
+          </label>
+        </div>
+        <div className="thread-list">
+          {error === undefined ? null : <p className="error-line">{error}</p>}
+          {searching ? (
             <ul className="thread-rows">
-              {sections.pinned.map(renderRow)}
-              {sections.pinned.length > 0 && sections.active.length > 0 ? <li className="pinned-divider" aria-hidden="true" /> : null}
-              {sections.active.map(renderRow)}
-              {total === 0 ? <li className="empty-line">No threads yet.</li> : null}
+              {matches.map(renderRow)}
+              {matches.length === 0 ? <li className="empty-line">No threads match.</li> : null}
             </ul>
-            {/* T3 keeps its shelves at the foot of the sidebar, under everything else. */}
-            <ul className="shelves">
-              {sections.working.length > 0 ? shelf('working', sections.working, sections.working.length, workingOpen, () => setWorkingOpen(!workingOpen)) : null}
-              {sections.snoozed.length > 0 ? shelf('snoozed', sections.snoozed, sections.snoozed.length, snoozedOpen, () => setSnoozedOpen(!snoozedOpen)) : null}
-              {state.status === 'off' && sections.settled.length === 0
-                ? null
-                : shelf(
-                    'settled',
-                    settledRows,
-                    sections.settled.length,
-                    settledOpen,
-                    () => setSettledOpen(!settledOpen),
-                    settledHidden > 0 ? (
-                      <li>
-                        <button type="button" className="shelf-more" onClick={() => setSettledShown(settledShown + SETTLED_MORE)}>
-                          <ChevronDown size={ICON.md} aria-hidden="true" />
-                          Show {Math.min(settledHidden, SETTLED_MORE)} more
-                        </button>
-                      </li>
-                    ) : undefined,
-                  )}
-            </ul>
-          </>
-        )}
+          ) : (
+            <>
+              <ul className="thread-rows">
+                {sections.pinned.map(renderRow)}
+                {sections.pinned.length > 0 && sections.active.length > 0 ? <li className="pinned-divider" aria-hidden="true" /> : null}
+                {sections.active.map(renderRow)}
+                {total === 0 ? <li className="empty-line">No threads yet.</li> : null}
+              </ul>
+              {/* T3 keeps its shelves at the foot of the sidebar, under everything else. */}
+              <ul className="shelves">
+                {sections.working.length > 0 ? shelf('working', sections.working, sections.working.length, workingOpen, () => setWorkingOpen(!workingOpen)) : null}
+                {sections.snoozed.length > 0 ? shelf('snoozed', sections.snoozed, sections.snoozed.length, snoozedOpen, () => setSnoozedOpen(!snoozedOpen)) : null}
+                {state.status === 'off' && sections.settled.length === 0
+                  ? null
+                  : shelf(
+                      'settled',
+                      settledRows,
+                      sections.settled.length,
+                      settledOpen,
+                      () => setSettledOpen(!settledOpen),
+                      settledHidden > 0 ? (
+                        <li>
+                          <button type="button" className="shelf-more" onClick={() => setSettledShown(settledShown + SETTLED_MORE)}>
+                            <ChevronDown size={ICON.md} aria-hidden="true" />
+                            Show {Math.min(settledHidden, SETTLED_MORE)} more
+                          </button>
+                        </li>
+                      ) : undefined,
+                    )}
+              </ul>
+            </>
+          )}
+        </div>
+        {live.prompts.length > 0 || live.secrets.length > 0 ? (
+          <div className="dock">
+            <PromptCards
+              prompts={live.prompts}
+              secrets={live.secrets}
+              currentTabId={live.currentTab?.id}
+              askerName={askerName(live, state)}
+              onManageSites={() => onSettings('sites')}
+            />
+          </div>
+        ) : null}
+        <ActiveSessions live={live} state={state} onOpen={onOpen} />
       </div>
-      <ActiveSessions live={live} state={state} onOpen={onOpen} />
-    </div>
+    </ApprovalStack>
   );
 }

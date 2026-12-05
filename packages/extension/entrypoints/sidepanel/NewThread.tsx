@@ -2,6 +2,7 @@ import type { AgentConversation } from '@backseat-browser/protocol';
 import { Check, FolderPlus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 
+import { detectPlatform } from '../../src/helper-command';
 import { Composer, dictateInto, ModelPicker, OwnerUseChip, TabChip, useComposerAttachments, useElementPicks } from './Composer';
 import { useDictation } from './Dictation';
 import { askerName, Banner, bindClaim, TopBar, useCatalog, useNeedsOwner, withdrawClaim, type Screen } from './Frame';
@@ -13,7 +14,7 @@ import { directElementsText, elementFiles, elementImages, t3Context, t3Reference
 import { DEFAULT_PROJECT_KEY, NO_PROJECT, pickableProjects, resolveProject } from './lib/new-thread';
 import { canShareTab, refreshRunsNow, setOwnerUsing, useShareTargets, useStored, useTabStored, type LiveState } from './lib/store';
 import { useT3Connect } from './lib/t3-connect';
-import { helperReady, SETUP_WAIT, SetupCard, T3ConnectRow } from './Setup';
+import { helperNote, helperReady, SETUP_WAIT, SetupCard, T3ConnectRow } from './Setup';
 import { t3, type Project, type T3State } from './lib/t3-client';
 import { ICON, ProjectAvatar, useDismiss, useInkCentre } from './ui';
 
@@ -35,18 +36,24 @@ function ProjectPicker({
   const [folder, setFolder] = useState('');
   const [error, setError] = useState<string>();
   const box = useRef<HTMLDivElement>(null);
-  useDismiss(box, open, () => setOpen(false));
+  const isWindows = detectPlatform() === 'windows';
+  const close = (): void => {
+    setOpen(false);
+    setQuery('');
+    setAdding(false);
+    setError(undefined);
+  };
+  useDismiss(box, open, close);
   const needle = query.trim().toLowerCase();
   const shown = projects.filter((project) => needle === '' || project.title.toLowerCase().includes(needle) || project.workspaceRoot.toLowerCase().includes(needle));
   const pick = (id: string): void => {
     onChange(id);
-    setOpen(false);
+    close();
   };
   const add = async (): Promise<void> => {
     setError(undefined);
     try {
       pick(await t3.createProject(folder.trim()));
-      setAdding(false);
       setFolder('');
     } catch (failure) {
       setError(errorText(failure));
@@ -55,7 +62,16 @@ function ProjectPicker({
   return (
     <div className="picker hero-picker" ref={box}>
       {/* T3 names the project in plain text that underlines on hover and while its list is open: no icon or chevron to pull it off centre. */}
-      <button type="button" className={value === undefined ? 'inline-picker' : 'inline-picker named'} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className={value === undefined ? 'inline-picker' : 'inline-picker named'}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => {
+          if (open) close();
+          else setOpen(true);
+        }}
+      >
         {value?.title ?? (noProject ? 'No project' : 'Choose a project')}
       </button>
       {open ? (
@@ -82,7 +98,7 @@ function ProjectPicker({
                 if (folder.trim() !== '') void add();
               }}
             >
-              <input autoFocus placeholder="/path/to/folder" value={folder} onChange={(event) => setFolder(event.target.value)} />
+              <input autoFocus placeholder={isWindows ? 'C:\\path\\to\\folder' : '/path/to/folder'} value={folder} onChange={(event) => setFolder(event.target.value)} />
               <button type="submit" className="row-btn" disabled={folder.trim() === ''}>
                 Add
               </button>
@@ -104,6 +120,7 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (folder: s
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value);
   const box = useRef<HTMLDivElement>(null);
+  const isWindows = detectPlatform() === 'windows';
   useDismiss(box, open, () => setOpen(false));
   return (
     <div className="picker hero-picker" ref={box}>
@@ -116,7 +133,7 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (folder: s
           setOpen(!open);
         }}
       >
-        {value === '' ? 'Home folder' : (value.replace(/\/+$/, '').split('/').at(-1) ?? value)}
+        {value === '' ? 'Home folder' : (value.replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) || value)}
       </button>
       {open ? (
         <form
@@ -129,7 +146,7 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (folder: s
             setOpen(false);
           }}
         >
-          <input autoFocus aria-label="Working folder" placeholder="/path/to/folder (blank for home)" value={draft} onChange={(event) => setDraft(event.target.value)} />
+          <input autoFocus aria-label="Working folder" placeholder={isWindows ? 'C:\\path\\to\\folder (blank for home)' : '/path/to/folder (blank for home)'} value={draft} onChange={(event) => setDraft(event.target.value)} />
           <button type="submit" className="row-btn">
             Use
           </button>
@@ -194,6 +211,7 @@ export function NewThread({ live, state, onOpen, onNav }: { live: LiveState; sta
   const needsYou = useNeedsOwner(live, state);
   // No setup screen: until the helper connects, one card above the composer says what to run, and the composer stays usable.
   const setupCard = !helperReady(live);
+  const setupNote = setupCard ? helperNote(live) : undefined;
   const t3Connect = useT3Connect(live, state);
   const latestText = useRef(text);
   latestText.current = text;
@@ -276,7 +294,7 @@ export function NewThread({ live, state, onOpen, onNav }: { live: LiveState; sta
       <main className="home">
         <div className="hero" ref={hero}>
           <h1>{heading}</h1>
-          {catalog.source === 't3' ? <ProjectPicker projects={projects} value={project} noProject={noProject} onChange={chooseProject} /> : <FolderPicker value={folder} onChange={setFolder} />}
+          {catalog.source === 't3' ? <ProjectPicker projects={projects} value={project} noProject={noProject} onChange={chooseProject} /> : setupCard ? null : <FolderPicker value={folder} onChange={setFolder} />}
           {catalog.source === 't3' && noProject && project !== undefined ? (
             <button type="button" className="no-project-link" onClick={() => chooseProject(NO_PROJECT)}>
               or start without a project
@@ -296,7 +314,7 @@ export function NewThread({ live, state, onOpen, onNav }: { live: LiveState; sta
           onSend={() => void send()}
           running={false}
           busy={busy || choice === undefined || setupCard}
-          waiting={setupCard ? SETUP_WAIT : undefined}
+          waiting={setupNote?.command === true ? SETUP_WAIT : undefined}
           autoFocus
           placeholder="Ask anything"
           chip={

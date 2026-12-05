@@ -410,27 +410,27 @@ export function useTabStored<T>(name: string, fallback: T): [T, (value: T) => vo
   ];
 }
 
-/** A value kept in the extension's local storage. `undefined` until it has loaded. */
+/** A value kept in the extension's local storage. Resets to `fallback` immediately when `key` changes. */
 export function useStored<T>(key: string, fallback: T): [T, (value: T) => void, boolean] {
-  const [value, setValue] = useState<T>(fallback);
-  const [ready, setReady] = useState(false);
+  const [state, setState] = useState<{ key: string; value: T; ready: boolean }>({ key, value: fallback, ready: false });
   useEffect(() => {
     let live = true;
+    setState({ key, value: fallback, ready: false });
     void readStored<T>(key).then((stored) => {
       if (!live) return;
-      if (stored !== undefined) setValue(stored);
-      setReady(true);
+      setState({ key, value: stored === undefined ? fallback : stored, ready: true });
     });
     return () => {
       live = false;
     };
   }, [key]);
+  const current = state.key === key ? state : { value: fallback, ready: false };
   return [
-    value,
+    current.value,
     (next) => {
-      setValue(next);
+      setState({ key, value: next, ready: true });
       void writeStored(key, next);
     },
-    ready,
+    current.ready,
   ];
 }

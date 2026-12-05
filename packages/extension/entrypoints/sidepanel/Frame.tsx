@@ -31,6 +31,14 @@ export const bindClaim = async (code: string, threadId: string): Promise<void> =
 
 const CLIENT_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', t3code: 'T3 Code' };
 
+/** Human-readable name for a direct provider id (`claude` -> `Claude Code`, `codex` -> `Codex`, else capitalized). */
+export function directProviderName(via: string | undefined): string {
+  if (via === 'claude') return 'Claude Code';
+  if (via === 'codex') return 'Codex';
+  if (via === undefined || via === '') return 'Agent';
+  return `${via[0]?.toUpperCase() ?? ''}${via.slice(1)}`;
+}
+
 /** An MCP client's name for people: `claude-code · 1e2fb543` is Claude Code. */
 export function clientName(sessionName: string): string {
   const client = sessionName.split(' · ')[0]?.trim() ?? sessionName;
@@ -71,10 +79,10 @@ export function useWakeClock(state: T3State): number {
   return now;
 }
 
-/** Whether any thread waits on the owner's approval or answer: the one thread signal outside the list. */
+/** Whether any thread waits on the owner's approval or answer, or a browser prompt or secret request is pending. */
 export function useNeedsOwner(live: LiveState, state: T3State): boolean {
   const now = useWakeClock(state);
-  return needsOwner(threadSections(state.threads, directRuns(live), now));
+  return live.prompts.length > 0 || live.secrets.length > 0 || needsOwner(threadSections(state.threads, directRuns(live), now));
 }
 
 /** The button that opens the thread list, T3's sidebar toggle, with the dot that says a session or a thread needs a look. */

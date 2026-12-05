@@ -28,8 +28,11 @@ screen and no Start).
 ## The command
 
 The command is held in `packages/extension/src/helper-command.ts`, with the test command the prototype build shows
-until the package is published, behind one constant, `HELPER_CHANNEL`. It needs Node.js 20 or newer; without it the
-shell reports `npx` or `node` not found and the panel keeps showing the command.
+until the package is published, behind one constant, `HELPER_CHANNEL`. On Windows, the test channel shows the
+PowerShell command (`TEST_HELPER_COMMAND_WIN`, `scripts/install-test-build.ps1`) and asks the owner to run it once in
+PowerShell; on macOS and Linux it shows the shell command (`TEST_HELPER_COMMAND`, `scripts/install-test-build.sh`) and
+asks the owner to run it once in a terminal (`detectPlatform`, `helperCommandFor`, `helperTerminalName`). It needs
+Node.js 20 or newer; without it the shell reports `npx` or `node` not found and the panel keeps showing the command.
 
 Switching `HELPER_CHANNEL` to npm is part of the first
 [release](../operations/03_release.md#before-the-first-npm-and-store-release).
@@ -82,8 +85,8 @@ version says so), and shows the command or a pointer to the extensions page acco
 Whatever the helper connection last hit is shown in the setup card and in the helper row of Settings → Connections
 (`helperNote` in `Setup.tsx`, from `HelperState` in `daemon-link.ts`): a native messaging error, a `native.error` from
 the host, or a WebSocket that never opened or was closed, with its code and reason (`noteSocketClosed`), each with its
-one action; "Run this in a terminal" appears only when the browser reports no helper registered, and "Connecting"
-while no attempt has failed yet.
+one action; "Run this once in a terminal" (or "Run this once in PowerShell" on Windows) appears only when the browser
+reports no helper registered, and "Connecting" while no attempt has failed yet.
 
 `e2e/checks-stale-worker.mjs` renders each of these errors (see
 [panel and worker builds](./01_architecture.md#panel-and-worker-builds)).

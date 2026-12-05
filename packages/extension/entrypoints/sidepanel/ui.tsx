@@ -146,16 +146,22 @@ export function T3Mark({ size = ICON.lg }: { size?: number }): ReactNode {
 
 export function CopyButton({ text, label }: { text: string; label: string }): ReactNode {
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <button
       type="button"
       aria-label={copied ? 'Copied' : label}
       title={copied ? 'Copied' : 'Copy'}
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1200);
-        });
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            clearTimeout(timer.current);
+            setCopied(true);
+            timer.current = setTimeout(() => setCopied(false), 1200);
+          })
+          .catch(() => undefined);
       }}
     >
       {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}

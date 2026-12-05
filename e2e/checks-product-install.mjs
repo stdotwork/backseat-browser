@@ -153,7 +153,7 @@ export async function checkProductInstall() {
     assert(copied.length === 1 && copied[0] === shownCommand, `The welcome button copied ${JSON.stringify(copied)}, not the command it shows (${shownCommand})`);
     const welcomeTab = await welcome.evaluate(async () => (await chrome.tabs.getCurrent()).id);
     const sidePanel = await sidePanelOn(welcome, welcomeTab);
-    await sidePanel.until('the setup card with the command over a composer', `${SETUP_CARD}?.querySelector('.command-line') != null && ${SETUP_CARD}.textContent.includes('Run this in a terminal') && ${COMPOSER} != null`);
+    await sidePanel.until('the setup card with the command over a composer', `${SETUP_CARD}?.querySelector('.command-line') != null && ${SETUP_CARD}.textContent.includes('Run this once in a terminal') && ${COMPOSER} != null`);
     const startOrWelcome = await sidePanel.evaluate("[...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Start') || document.body.innerText.includes('Welcome to Backseat Browser') || document.body.innerText.includes('Your own agents')");
     assert(startOrWelcome === false, 'The side panel still shows a setup screen, a Start button or the agents section');
     // The owner writes the task while the helper is not there yet; Send waits for it.

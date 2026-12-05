@@ -696,7 +696,7 @@ export class T3Client {
 
   async createProject(workspaceRoot: string): Promise<string> {
     const projectId = crypto.randomUUID();
-    const title = workspaceRoot.replace(/\/+$/, '').split('/').at(-1) || workspaceRoot;
+    const title = workspaceRoot.replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) || workspaceRoot;
     await this.rpc('projects.mutate', {
       type: 'project.create',
       commandId: crypto.randomUUID(),

@@ -191,13 +191,14 @@ export class VoiceStream {
   }
 }
 
-/** Puts dictated text into the draft at the caret, with a space between it and the words around it. */
-export function insertDictation(draft: string, text: string, caret: number = draft.length): { value: string; caret: number } {
+/** Puts dictated text into the draft at the caret or selection, with a space between it and the words around it. */
+export function insertDictation(draft: string, text: string, start: number = draft.length, end: number = start): { value: string; caret: number } {
   const spoken = text.trim();
-  if (spoken === '') return { value: draft, caret };
-  const at = Math.max(0, Math.min(caret, draft.length));
-  const before = draft.slice(0, at);
-  const after = draft.slice(at);
+  const from = Math.max(0, Math.min(start, draft.length));
+  const to = Math.max(from, Math.min(end, draft.length));
+  if (spoken === '') return { value: draft, caret: from };
+  const before = draft.slice(0, from);
+  const after = draft.slice(to);
   const lead = before === '' || /\s$/.test(before) ? '' : ' ';
   const trail = after === '' || /^\s/.test(after) ? '' : ' ';
   const value = `${before}${lead}${spoken}${trail}${after}`;

@@ -238,7 +238,7 @@ export async function checkStaleWorker(builtDir) {
       await writeFile(manifestPath, JSON.stringify({ ...manifest, allowed_origins: ['chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/'] }));
       await helperRow(panel).getByText('does not know this extension').waitFor({ timeout: 25_000 });
       await rm(manifestPath);
-      await helperRow(panel).getByText('Run this in a terminal').waitFor({ timeout: 25_000 });
+      await helperRow(panel).getByText('Run this once in a terminal').waitFor({ timeout: 25_000 });
       console.log('Setup card: a manifest for another extension ID, and no manifest at all, are told apart');
     });
   } finally {
