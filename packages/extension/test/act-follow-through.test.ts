@@ -212,7 +212,7 @@ describe('a tab a step opened', () => {
 });
 
 describe('the secret values a batch notes', () => {
-  it('are noted before every step that can change a field or send a form, and before a scroll, hover or wait only after one did', async () => {
+  it('are noted once per document before the first step, and again only after a step that can change a field', async () => {
     const { shopTab, act, allowOnce, sessionStore } = await load();
     await sessionStore.register(alice);
     const tab = await shopTab();
@@ -223,13 +223,14 @@ describe('the secret values a batch notes', () => {
       { scroll: { dy: 100 } },
       { wait: { ms: 10 } },
       { press: { key: 'Enter' } },
+      { scroll: { dy: 100 } },
     ];
     const acting = act(tab, { steps, backendIds: steps.map(() => null) });
     await allowOnce();
     const result = await acting;
     expect(result.failure).toBeUndefined();
-    // The first scroll (nothing noted on this document yet), the type, the scroll after it and the key press.
-    expect(reader.collected).toEqual([tab, tab, tab, tab]);
+    // The first scroll (nothing noted on this document yet), the scroll after `type`, and the scroll after `press`.
+    expect(reader.collected).toEqual([tab, tab, tab]);
   });
 });
 

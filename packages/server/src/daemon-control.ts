@@ -57,9 +57,6 @@ export function noBrowserError(refused: ControlState['browserRefused'], now = Da
   return 'No browser is connected. Open the browser with the Backseat Browser extension.';
 }
 
-/** What the extension is told about a session: its T3 thread, only when the daemon proved it. */
-const registerParams = (t3ThreadId: string | undefined): { t3ThreadId?: string } => (t3ThreadId === undefined ? {} : { t3ThreadId });
-
 export function handleControlMessage(
   webSocket: WebSocket,
   browsers: Map<WebSocket, BrowserConnection>,
@@ -112,7 +109,7 @@ export function handleControlMessage(
     control.t3Threads.set(webSocket, thread);
     const connection = [...browsers.values()].at(-1);
     if (connection !== undefined) {
-      void thread.then(async (t3ThreadId) => await connection.request(session, 'session.register', registerParams(t3ThreadId))).catch(() => undefined);
+      void thread.then(async (t3ThreadId) => await connection.ensureSessionRegistered(session, t3ThreadId)).catch(() => undefined);
     }
     webSocket.send(
       JSON.stringify({
@@ -171,8 +168,8 @@ async function answerTool(
     // The browser that connected last is the live one: an older socket may not have been cleaned up yet.
     const connection = [...browsers.values()].at(-1);
     if (connection === undefined) throw new Error(noBrowserError(control.browserRefused));
-    // Register only the session making this request. A new extension connection never learns other sessions.
-    await connection.request(registered, 'session.register', registerParams(await control.t3Threads.get(webSocket)));
+    // Register only the session making this request, once per connection + T3 thread. A new extension connection never learns other sessions.
+    await connection.ensureSessionRegistered(registered, await control.t3Threads.get(webSocket));
     await redeemClaim(webSocket, connection, registered, control, agents);
     const content = await runTool(withSignal(connection, call.signal), registered, request.method as ToolMethod, request.params as Record<string, unknown>);
     if (webSocket.readyState !== WebSocket.OPEN) return;

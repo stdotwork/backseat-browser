@@ -144,7 +144,7 @@ describe('refreshing the setup state', () => {
 });
 
 describe('the pace of the timed poll of direct runs', () => {
-  const agentCalls = (): number => api.panel.mock.calls.filter(([request]) => (request as { type: string }).type === 'panel.agents').length;
+  const agentCalls = (): number => api.panel.mock.calls.filter(([request]) => (request as { type: string }).type === 'panel.agentList').length;
   /** Direct-run lists asked for while the panel starts (before the first timed poll). */
   let startup = 0;
 
@@ -159,7 +159,7 @@ describe('the pace of the timed poll of direct runs', () => {
       if (request.type === 'panel.helper') return { connected: true };
       if (request.type === 'panel.setup') return setupOf('a');
       if (request.type === 'panel.build') return { buildId: 'x' };
-      if (request.type === 'panel.agents') {
+      if (request.type === 'panel.agentList') {
         const status = statusOf(agentCalls() - startup);
         return { conversations: status === undefined ? [] : [{ id: 'c', status }] };
       }

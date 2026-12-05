@@ -99,6 +99,7 @@ export type PanelRequest =
   | { type: 'panel.t3ClaimBind'; code: string; threadId: string }
   | { type: 'panel.t3ClaimRevoke'; code: string }
   | { type: 'panel.agents'; refresh?: boolean; tabId?: number }
+  | { type: 'panel.agentList' }
   | AgentStartRequest
   | { type: 'panel.agentSend'; id: string; message: string; images?: AgentImage[] }
   | { type: 'panel.agentRemoveTab'; id: string; tabId: number }
@@ -124,6 +125,7 @@ export async function handlePanelRequest(
   | PanelState
   | { tabs: PanelTab[]; groupTitle?: string }
   | AgentPanelState
+  | { conversations: AgentConversation[] }
   | { conversation: AgentConversation }
   | HelperState
   | { buildId: string }
@@ -169,6 +171,7 @@ export async function handlePanelRequest(
     return { ok: true };
   }
   if (request.type === 'panel.agents') return await agentPanelState(request.refresh === true, request.tabId);
+  if (request.type === 'panel.agentList') return await askDaemon('agents.list', {});
   if (request.type === 'panel.agentStart') return await startAgent(request);
   if (request.type === 'panel.agentSend') return await sendToAgent(request.id, request.message, request.images);
   if (request.type === 'panel.conversationTabs') {
@@ -446,7 +449,7 @@ function parsePanelRequest(value: unknown): PanelRequest {
   ) {
     return { type: 'panel.t3Session', kind: candidate.kind, origin: candidate.origin, accessToken: candidate.accessToken, dpop: candidate.dpop };
   }
-  if (candidate.type === 'panel.helper' || candidate.type === 'panel.build' || candidate.type === 'panel.t3Unpair') {
+  if (candidate.type === 'panel.helper' || candidate.type === 'panel.build' || candidate.type === 'panel.t3Unpair' || candidate.type === 'panel.agentList') {
     return { type: candidate.type };
   }
   if (candidate.type === 'panel.setup') return { type: 'panel.setup', refresh: candidate.refresh === true };

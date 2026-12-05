@@ -313,7 +313,8 @@ export async function redactPasswordValues(
         }
       }
     }
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (let head = 0; head < queue.length; head += 1) {
+      const next = queue[head]!;
       expandRelations(next);
       if (tainted.get(next) === true) expandContent(next);
     }

@@ -34,8 +34,10 @@ export async function readTab(tabId: number, expectedOrigin: string, currentTab:
   if (frames.mainOrigin !== expectedOrigin) {
     throw new Error(`The page moved from ${expectedOrigin} to ${frames.mainOrigin ?? 'an unknown origin'} while reading; approve the new origin first.`);
   }
-  const tree = await sendCommand<{ nodes?: unknown }>(tabId, 'Accessibility.getFullAXTree');
-  const boxes = await layoutBoxes(tabId);
+  const [tree, boxes] = await Promise.all([
+    sendCommand<{ nodes?: unknown }>(tabId, 'Accessibility.getFullAXTree'),
+    layoutBoxes(tabId),
+  ]);
   const withFrames = await addSameOriginFrames(tabId, tree.nodes, frames, expectedOrigin);
   const after = await currentTab();
   assertOrigin(after, expectedOrigin);
@@ -123,36 +125,60 @@ async function addSameOriginFrames(tabId: number, raw: unknown, frames: PageFram
     }
   };
   indexOwners(nodes);
-  const queue = [...(frames.root?.childFrames ?? [])];
-  for (let fetched = 0; queue.length > 0 && fetched < MAX_CHILD_FRAMES; ) {
-    const child = queue.shift();
-    const frameId = child?.frame?.id;
-    if (child === undefined || typeof frameId !== 'string' || child.frame?.securityOrigin !== origin) continue;
-    fetched += 1;
-    try {
-      const owner = await sendCommand<{ backendNodeId?: number }>(tabId, 'DOM.getFrameOwner', { frameId });
+  let level = [...(frames.root?.childFrames ?? [])];
+  let fetched = 0;
+  while (level.length > 0 && fetched < MAX_CHILD_FRAMES) {
+    const batch: Array<{ child: FrameTreeNode; frameId: string; seq: number }> = [];
+    for (const child of level) {
+      if (fetched >= MAX_CHILD_FRAMES) break;
+      const frameId = child?.frame?.id;
+      if (typeof frameId !== 'string' || child.frame?.securityOrigin !== origin) continue;
+      fetched += 1;
+      batch.push({ child, frameId, seq: fetched });
+    }
+    if (batch.length === 0) break;
+
+    const results = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          const [owner, tree] = await Promise.all([
+            sendCommand<{ backendNodeId?: number }>(tabId, 'DOM.getFrameOwner', { frameId: item.frameId }),
+            sendCommand<{ nodes?: unknown }>(tabId, 'Accessibility.getFullAXTree', { frameId: item.frameId }),
+          ]);
+          return { item, owner, tree };
+        } catch (error) {
+          if (error instanceof DialogOpenError) throw error;
+          // The frame went away during the read; the rest of the page is still good.
+          return undefined;
+        }
+      }),
+    );
+
+    const hasAny = results.some((entry) => entry !== undefined);
+    const currentFrames = hasAny ? await frameTree(tabId) : undefined;
+    const nextLevel: FrameTreeNode[] = [];
+    for (const entry of results) {
+      if (entry === undefined) continue;
+      const { item, owner, tree } = entry;
       const holder = owner.backendNodeId === undefined ? undefined : owners.get(owner.backendNodeId);
       if (holder === undefined) continue;
-      const tree = await sendCommand<{ nodes?: unknown }>(tabId, 'Accessibility.getFullAXTree', { frameId });
-      const now = (await frameTree(tabId)).byId.get(frameId);
-      if (now?.origin !== origin || now.loaderId !== child.frame?.loaderId || !Array.isArray(tree.nodes)) continue;
-      const prefix = `f${fetched}:`;
+      const now = currentFrames?.byId.get(item.frameId);
+      if (now?.origin !== origin || now.loaderId !== item.child.frame?.loaderId || !Array.isArray(tree.nodes)) continue;
+      const prefix = `f${item.seq}:`;
       const added = (tree.nodes as Array<Record<string, unknown>>).map((node) => ({
         ...node,
         nodeId: `${prefix}${String(node.nodeId)}`,
         childIds: Array.isArray(node.childIds) ? node.childIds.map((id) => `${prefix}${String(id)}`) : [],
-        frameId,
+        frameId: item.frameId,
       }));
       const root = added[0];
       if (root === undefined) continue;
       holder.childIds = [root.nodeId];
       nodes.push(...added);
       indexOwners(added);
-      queue.push(...(child.childFrames ?? []));
-    } catch (error) {
-      if (error instanceof DialogOpenError) throw error;
-      // The frame went away during the read; the rest of the page is still good.
+      if (item.child.childFrames !== undefined) nextLevel.push(...item.child.childFrames);
     }
+    level = nextLevel;
   }
   return nodes;
 }

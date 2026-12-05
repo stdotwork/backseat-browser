@@ -1,35 +1,7 @@
 #!/usr/bin/env node
-import { startDaemon } from './daemon.js';
-import { currentHost } from './helper-layout.js';
 import { helpFor } from './help.js';
-import { setupHelper, uninstallHelper } from './helper-setup.js';
-import {
-  agentConfigPath,
-  agentInstallMethod,
-  agentName,
-  findAgents,
-  installAgent,
-  uninstallAgent,
-  type Agent,
-} from './install.js';
-import {
-  BROWSERS,
-  findBrowsers,
-  installNativeHost,
-  isSupportedBrowser,
-  nativeHostBrowsers,
-  installProfiles,
-  planRegistrations,
-  runningProfiles,
-  type SupportedBrowser,
-} from './install-native-host.js';
-import { runMcpServer } from './mcp.js';
-import { runNativeHost } from './native-host.js';
-import { readDaemonState, stateDirectory } from './state.js';
-import { daemonIsHealthy } from './client.js';
-import { HELPER_VERSION, runningCliPath, runningMcpCommand } from './version.js';
-
-const cliPath = runningCliPath();
+import type { Agent } from './install.js';
+import type { SupportedBrowser } from './install-native-host.js';
 
 export async function main(args: string[] = process.argv.slice(2)): Promise<void> {
   const [command, ...rest] = args;
@@ -46,7 +18,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       await runSetup(rest);
       return;
     case 'install':
-      await runAgentInstall(rest, cliPath);
+      await runAgentInstall(rest);
       return;
     case 'uninstall':
       await runAgentUninstall(rest);
@@ -55,18 +27,24 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       if (rest[0] === 'install') {
         await runInstall(rest.slice(1));
       } else if (rest.length === 0) {
+        const { runNativeHost } = await import('./native-host.js');
         await runNativeHost();
       } else {
         throw new UsageError('Usage: backseat-browser native-host [install [--browser chromium|chrome|brave|edge|vivaldi]]');
       }
       return;
-    case 'mcp':
-      await runMcpServer(mcpOptions(rest));
+    case 'mcp': {
+      const options = mcpOptions(rest);
+      const { runMcpServer } = await import('./mcp.js');
+      await runMcpServer(options);
       return;
+    }
     case '--version':
-    case 'version':
+    case 'version': {
+      const { HELPER_VERSION } = await import('./version.js');
       process.stdout.write(`${HELPER_VERSION ?? 'development build'}\n`);
       return;
+    }
     default:
       throw new UsageError('Usage: backseat-browser <setup|uninstall|daemon|native-host|mcp|version>   (developers also: install)\nRun `backseat-browser --help` for what each does.');
   }
@@ -83,6 +61,11 @@ function mcpOptions(args: string[]): { claimFile?: string } {
 
 async function runDaemon(args: string[]): Promise<void> {
   const port = daemonPort(args);
+  const [{ startDaemon }, { readDaemonState, stateDirectory }, { daemonIsHealthy }] = await Promise.all([
+    import('./daemon.js'),
+    import('./state.js'),
+    import('./client.js'),
+  ]);
   const stateDir = stateDirectory();
   const running = await readDaemonState(stateDir);
   if (running !== null && (await daemonIsHealthy(running))) {
@@ -108,8 +91,20 @@ interface AgentInstallArguments {
   print: boolean;
 }
 
-async function runAgentInstall(args: string[], cliPath: string): Promise<void> {
-  const parsed = parseAgentInstallArguments(args);
+async function runAgentInstall(args: string[]): Promise<void> {
+  const [
+    { currentHost },
+    { agentConfigPath, agentInstallMethod, agentName, findAgents, installAgent },
+    { BROWSERS, findBrowsers, installNativeHost, installProfiles, isSupportedBrowser, planRegistrations },
+    { runningCliPath, runningMcpCommand },
+  ] = await Promise.all([
+    import('./helper-layout.js'),
+    import('./install.js'),
+    import('./install-native-host.js'),
+    import('./version.js'),
+  ]);
+  const cliPath = runningCliPath();
+  const parsed = parseAgentInstallArguments(args, BROWSERS, isSupportedBrowser);
   const home = homeDirectory();
   const host = currentHost();
   const server = runningMcpCommand(host, cliPath);
@@ -149,6 +144,12 @@ async function runAgentInstall(args: string[], cliPath: string): Promise<void> {
 
 async function runAgentUninstall(args: string[]): Promise<void> {
   const selectedAgents = parseAgentUninstallArguments(args);
+  const [{ currentHost }, { uninstallHelper }, { agentName, uninstallAgent }, { stateDirectory }] = await Promise.all([
+    import('./helper-layout.js'),
+    import('./helper-setup.js'),
+    import('./install.js'),
+    import('./state.js'),
+  ]);
   await uninstallHelper({
     host: currentHost(),
     stateDir: stateDirectory(),
@@ -177,7 +178,11 @@ interface SetupArguments {
 
 const SETUP_USAGE = 'Usage: backseat-browser setup [--print] [--agents] [--browser chromium|chrome|brave|edge|vivaldi]... [--user-data-dir <folder>]...';
 
-function parseSetupArguments(args: string[]): SetupArguments {
+function parseSetupArguments(
+  args: string[],
+  browsers: readonly SupportedBrowser[],
+  isSupportedBrowser: (value: string | undefined) => value is SupportedBrowser,
+): SetupArguments {
   const parsed: SetupArguments = { browsers: [], userDataDirs: [], agents: false, print: false };
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index] ?? '';
@@ -191,7 +196,7 @@ function parseSetupArguments(args: string[]): SetupArguments {
     else if (argument === '--agents') parsed.agents = true;
     else if (argument === '--browser' || argument.startsWith('--browser=')) {
       const browser = value();
-      if (!isSupportedBrowser(browser)) throw new UsageError(`--browser must be ${BROWSERS.join(', ')}`);
+      if (!isSupportedBrowser(browser)) throw new UsageError(`--browser must be ${browsers.join(', ')}`);
       parsed.browsers.push(browser);
     } else if (argument === '--user-data-dir' || argument.startsWith('--user-data-dir=')) {
       const folder = value();
@@ -204,13 +209,20 @@ function parseSetupArguments(args: string[]): SetupArguments {
 
 /** `backseat-browser setup`: installs the packed helper for this user and registers it with every browser found. */
 async function runSetup(args: string[]): Promise<void> {
-  const parsed = parseSetupArguments(args);
+  const [{ currentHost }, { setupHelper }, { BROWSERS, isSupportedBrowser }, { stateDirectory }, { HELPER_VERSION, runningCliPath }] = await Promise.all([
+    import('./helper-layout.js'),
+    import('./helper-setup.js'),
+    import('./install-native-host.js'),
+    import('./state.js'),
+    import('./version.js'),
+  ]);
+  const parsed = parseSetupArguments(args, BROWSERS, isSupportedBrowser);
   const say = (line: string): void => void process.stdout.write(`${line}\n`);
   const host = currentHost();
   const result = await setupHelper({
     host,
     node: process.execPath,
-    bundle: HELPER_VERSION === undefined ? undefined : cliPath,
+    bundle: HELPER_VERSION === undefined ? undefined : runningCliPath(),
     version: HELPER_VERSION,
     ...(parsed.browsers.length > 0 ? { browsers: parsed.browsers } : {}),
     userDataDirs: parsed.userDataDirs,
@@ -227,7 +239,11 @@ async function runSetup(args: string[]): Promise<void> {
   }
 }
 
-function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
+function parseAgentInstallArguments(
+  args: string[],
+  browsers: readonly SupportedBrowser[],
+  isSupportedBrowser: (value: string | undefined) => value is SupportedBrowser,
+): AgentInstallArguments {
   const agents = new Set<Agent>();
   let browser: SupportedBrowser | undefined;
   let print = false;
@@ -238,12 +254,12 @@ function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
     else if (argument === '--print') print = true;
     else if (argument === '--browser') {
       const value = args[index + 1];
-      if (!isSupportedBrowser(value)) throw new UsageError(`--browser must be ${BROWSERS.join(', ')}`);
+      if (!isSupportedBrowser(value)) throw new UsageError(`--browser must be ${browsers.join(', ')}`);
       browser = value;
       index += 1;
     } else if (argument?.startsWith('--browser=')) {
       const value = argument.slice('--browser='.length);
-      if (!isSupportedBrowser(value)) throw new UsageError(`--browser must be ${BROWSERS.join(', ')}`);
+      if (!isSupportedBrowser(value)) throw new UsageError(`--browser must be ${browsers.join(', ')}`);
       browser = value;
     } else {
       throw new UsageError(
@@ -271,6 +287,11 @@ function homeDirectory(): string {
 }
 
 async function runInstall(args: string[]): Promise<void> {
+  const [{ currentHost }, { BROWSERS, installNativeHost, isSupportedBrowser, nativeHostBrowsers, runningProfiles }, { runningCliPath }] = await Promise.all([
+    import('./helper-layout.js'),
+    import('./install-native-host.js'),
+    import('./version.js'),
+  ]);
   let browser: SupportedBrowser | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -293,7 +314,7 @@ async function runInstall(args: string[]): Promise<void> {
   const { browsers, found } = await nativeHostBrowsers(browser, host);
   if (!found) process.stderr.write('No supported browser installation found; installing for Chromium. Use --browser to choose another.\n');
   const profiles = await runningProfiles(host);
-  for (const manifest of await installNativeHost({ browsers, host, cliPath, profiles })) process.stdout.write(`${manifest}\n`);
+  for (const manifest of await installNativeHost({ browsers, host, cliPath: runningCliPath(), profiles })) process.stdout.write(`${manifest}\n`);
 }
 
 /** The port the user asked for with --port or BACKSEAT_BROWSER_PORT, or undefined when neither was given. */

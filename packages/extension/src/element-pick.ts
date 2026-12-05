@@ -270,16 +270,45 @@ export function withoutFieldValues(html: string): string {
     const tag = match[1]!.toLowerCase();
     let index = start + match[0].length;
     let kept = html.slice(start, index);
-    // Attributes up to the tag's end, a quoted value read whole.
+    // Attributes up to the tag's end, a quoted value read whole in O(n) via indexOf.
     while (index < html.length && html[index] !== '>') {
-      const attribute = /^\s*([^\s=>/]+|\/)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/.exec(html.slice(index, index + 20_000));
-      if (attribute === null || attribute[0] === '') {
-        kept += html[index];
+      const attrStart = index;
+      while (index < html.length && /\s/.test(html[index]!)) index += 1;
+      if (index >= html.length || html[index] === '>') {
+        kept += html.slice(attrStart, index);
+        break;
+      }
+      if (html[index] === '/') {
+        index += 1;
+        kept += html.slice(attrStart, index);
+        continue;
+      }
+      const nameStart = index;
+      while (index < html.length && !/[\s=>/]/.test(html[index]!)) index += 1;
+      if (index === nameStart) {
+        kept += html.slice(attrStart, index + 1);
         index += 1;
         continue;
       }
-      if (!(tag === 'input' && attribute[1]!.toLowerCase() === 'value')) kept += attribute[0];
-      index += attribute[0].length;
+      const name = html.slice(nameStart, index);
+      let afterName = index;
+      while (afterName < html.length && /\s/.test(html[afterName]!)) afterName += 1;
+      if (html[afterName] === '=') {
+        let valStart = afterName + 1;
+        while (valStart < html.length && /\s/.test(html[valStart]!)) valStart += 1;
+        const quote = html[valStart];
+        if (quote === '"' || quote === "'") {
+          const close = html.indexOf(quote, valStart + 1);
+          index = close === -1 ? html.length : close + 1;
+        } else {
+          let valEnd = valStart;
+          while (valEnd < html.length && !/[\s>]/.test(html[valEnd]!)) valEnd += 1;
+          index = valEnd;
+        }
+      }
+      if (!(tag === 'input' && name.toLowerCase() === 'value')) {
+        kept += html.slice(attrStart, index);
+      }
     }
     kept += html[index] ?? '';
     index += 1;

@@ -191,12 +191,10 @@ export async function actOnPage(
       await assertActAccess(activeSession, tabId, expectedOrigin);
       const ref = actStepRef(step);
       const dialog = openDialog(tabId);
-      // A step can send a form (a click, a key press, or page script it sets off: a `select` whose change submits, a timer
-      // that runs while it waits), and a form that sends a field's value in the address puts it in the title and address
-      // this reply shows: note the page's secret values first, as of this moment. A scroll, a hover or a wait changes no
-      // field, so before one they are noted only when a field changed or the document was replaced since they last were.
-      // The read after the batch notes them again.
-      if (dialog === undefined && (!changesNoField(action) || fieldsChanged || secretsEpoch !== documentEpoch(tabId))) {
+      // Note the page's secret values once per document before the first step, and again whenever a field-changing step
+      // ran or the document was replaced since the last scan, so a subsequent click/press/submit never misses a new secret
+      // while avoiding redundant full-DOM scans when no field changed. The read after the batch notes them again.
+      if (dialog === undefined && (fieldsChanged || secretsEpoch !== documentEpoch(tabId))) {
         await rememberPageSecrets(tabId);
         secretsEpoch = documentEpoch(tabId);
         fieldsChanged = false;

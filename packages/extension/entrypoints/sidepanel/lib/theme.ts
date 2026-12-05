@@ -7,14 +7,14 @@ import { useSyncExternalStore } from 'react';
 
 import { applyThemeCss } from '../../../src/t3/theme-css';
 import {
-  APP_THEME_VARIABLES,
-  getThemeColorsForMode,
-  themeIdFromName,
+  BUILT_IN_THEMES,
+  T3_CODE_DARK_THEME_COLORS,
+  T3_CODE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
   type ThemeColors,
   type ThemeDefinition,
-} from '../../../src/t3/theme-palette';
-import { BUILT_IN_THEMES, T3_CODE_DARK_THEME_COLORS, T3_CODE_LIGHT_THEME_COLORS } from '../../../src/t3/theme-palettes';
+} from '../../../src/t3/theme-palettes';
+import { APP_THEME_VARIABLES, getThemeColorsForMode, themeIdFromName } from '../../../src/t3/theme-runtime';
 import { readStored, writeStored } from './api';
 
 /**

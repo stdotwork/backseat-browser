@@ -119,7 +119,7 @@ describe('claim codes through the daemon', () => {
 
     const before = seen.length;
     expect(await tool(socket, session)).toMatchObject({ ok: true });
-    expect(seen.slice(before).map((message) => message.method)).toEqual(['session.register', 'tabs.list']);
+    expect(seen.slice(before).map((message) => message.method)).toEqual(['tabs.list']);
   });
 
   it('does not send session.claim for a session that registered without a code', async () => {
