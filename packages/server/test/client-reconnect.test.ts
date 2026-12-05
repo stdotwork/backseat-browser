@@ -151,6 +151,18 @@ describe('DaemonSession after its connection closes', () => {
     expect(second.registrations).toEqual([{}]);
   });
 
+  it('fails fast on answerPrompt when the session already ended instead of registering a new session', async () => {
+    const first = await startFake();
+    const session = new DaemonSession(env());
+    await session.register();
+    await first.stop();
+    await waitFor(() => session.link() === 'ended');
+
+    const second = await startFake();
+    await expect(session.answerPrompt('p-old', 'allow-once')).rejects.toThrow(/already ended/);
+    expect(second.registrations).toHaveLength(0);
+  });
+
   it('keeps the claim code until a registration succeeds', async () => {
     const daemon = await startFake();
     daemon.refuseRegistration = 'not now';

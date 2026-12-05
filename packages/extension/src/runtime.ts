@@ -48,6 +48,11 @@ export const permissionPrompts = new PermissionPrompts(siteStore, {
   ),
 });
 
+/** Clears any stale action badge left from a previous service worker lifetime. */
+export function resetPermissionBadge(): Promise<void> {
+  return updatePermissionBadge(0);
+}
+
 async function updatePermissionBadge(count: number): Promise<void> {
   await chrome.action.setBadgeText({ text: count === 0 ? '' : String(count) });
   if (count > 0) await chrome.action.setBadgeBackgroundColor({ color: '#b3261e' });

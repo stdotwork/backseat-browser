@@ -215,9 +215,9 @@ describe('Full access, as T3 confirms it for each request', () => {
     await permissionPrompts.authorize('https://shop.test', 'act', alice, tab);
     expect(permissionPrompts.list()).toEqual([]);
     expect(modeAsks()).toEqual(['th1']);
-    // Another session, and the site's setting, are untouched.
+    // Another session, and the site's setting, are untouched (default 'ask' is not stored).
     await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', bob, tab), permissionPrompts, bob.id);
-    expect(await siteStore.get('https://shop.test')).toBe('ask');
+    expect(await siteStore.get('https://shop.test')).toBeUndefined();
   });
 
   it('prompts when T3 says approval-required, fails to answer, or has no such thread', async () => {

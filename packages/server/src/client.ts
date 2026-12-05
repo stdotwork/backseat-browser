@@ -108,7 +108,9 @@ export class DaemonSession {
 
   /** Answers one of this session's own permission prompts from its thread. The daemon refuses another session's. */
   async answerPrompt(promptId: string, decision: ElicitedDecision): Promise<void> {
-    await this.register();
+    if (this.ended || this.session === undefined || this.socket?.readyState !== WebSocket.OPEN) {
+      throw new Error('The session for this permission prompt has already ended.');
+    }
     const response = await this.request(
       { type: 'control.request', protocolVersion: PROTOCOL_VERSION, requestId: randomUUID(), method: 'prompt.answer', promptId, decision },
       CONTROL_TIMEOUT_MS,
@@ -175,8 +177,40 @@ export class DaemonSession {
       socket.on('error', (error) => this.failAll(socket, error));
       socket.on('close', () => this.failAll(socket, new Error(CONNECTION_CLOSED)));
       await new Promise<void>((resolve, reject) => {
-        socket.once('open', () => resolve());
-        socket.once('error', reject);
+        let settled = false;
+        const cleanup = (): void => {
+          clearTimeout(timer);
+          socket.off('open', onOpen);
+          socket.off('error', onError);
+          socket.off('close', onClose);
+        };
+        const onOpen = (): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        const onError = (error: Error): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(error);
+        };
+        const onClose = (): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(CONNECTION_CLOSED));
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Timed out connecting to the Backseat Browser daemon'));
+        }, CONTROL_TIMEOUT_MS);
+        socket.once('open', onOpen);
+        socket.once('error', onError);
+        socket.once('close', onClose);
       });
       const response = await this.request(
         {

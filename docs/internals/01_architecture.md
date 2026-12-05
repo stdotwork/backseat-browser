@@ -47,7 +47,9 @@ How a session lives and ends is in [sessions and permissions](./07_sessions-and-
 ## Keeping the service worker alive
 
 The extension sends a WebSocket ping every 20 seconds while the daemon is connected so Chrome does not stop its
-service worker.
+service worker. When disconnected and retrying after a delay of 1 second or longer, it also schedules a `chrome.alarms`
+wakeup so a sleeping MV3 service worker wakes up to reconnect. Its `browserId` is persisted in `chrome.storage.session`
+across service worker restarts, and stale action badge text is cleared on startup.
 
 ## Protocol versions
 

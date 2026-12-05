@@ -61,7 +61,16 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const roles = new WeakMap<IncomingMessage, ConnectionRole>();
   const browsers = new Map<WebSocket, BrowserConnection>();
   const sessions = new Map<WebSocket, ToolSession>();
-  const control: ControlState = { sessions, claims: new Map(), redeeming: new Map(), prompts: new Map(), peers: new Map(), t3Threads: new Map(), calls: new Map() };
+  const control: ControlState = {
+    sessions,
+    sessionBrowsers: new Map(),
+    claims: new Map(),
+    redeeming: new Map(),
+    prompts: new Map(),
+    peers: new Map(),
+    t3Threads: new Map(),
+    calls: new Map(),
+  };
   const server = runningMcpCommand();
   const agents = options.agents ?? new Agents({ env: process.env, stateDir, server });
   const setup = options.setup ?? new Setup({ env: process.env, server, agents });
@@ -128,12 +137,19 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
       connection?.close();
       browserPromptsGone(control, webSocket);
       const session = sessions.get(webSocket);
+      const boundBrowser = control.sessionBrowsers.get(webSocket);
       sessions.delete(webSocket);
+      control.sessionBrowsers.delete(webSocket);
       control.claims.delete(webSocket);
       control.peers.delete(webSocket);
       control.t3Threads.delete(webSocket);
+      if (connection !== undefined) {
+        for (const [controlSocket, assigned] of control.sessionBrowsers) {
+          if (assigned === connection) control.sessionBrowsers.delete(controlSocket);
+        }
+      }
       if (session !== undefined) {
-        const live = [...browsers.values()].at(-1);
+        const live = boundBrowser !== undefined && [...browsers.values()].includes(boundBrowser) ? boundBrowser : [...browsers.values()].at(-1);
         if (live !== undefined) void live.request(session, 'session.unregister', {}).catch(() => undefined);
       }
     };

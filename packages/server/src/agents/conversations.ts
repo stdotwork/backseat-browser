@@ -199,9 +199,19 @@ export class Agents {
     if (conversation.view.threadId === undefined) {
       throw new Error('This run printed no session id, so it cannot be continued. Start a new one.');
     }
+    const previousMessages = [...conversation.view.messages];
+    const previousItems = [...conversation.view.items];
+    const previousUpdatedAt = conversation.view.updatedAt;
     this.push(conversation, { role: 'user', text: withImageNames(text, attached) });
     this.pushItem(conversation, { kind: 'user', text: withImageNames(text, attached) });
-    await this.runDirect(conversation, text, attached, conversation.view.threadId, claim);
+    try {
+      await this.runDirect(conversation, text, attached, conversation.view.threadId, claim);
+    } catch (error) {
+      conversation.view.messages = previousMessages;
+      conversation.view.items = previousItems;
+      conversation.view.updatedAt = previousUpdatedAt;
+      throw error;
+    }
     return conversation.view;
   }
 

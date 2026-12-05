@@ -293,6 +293,25 @@ export class ClaimStore {
     });
   }
 
+  /** Remaps a replaced tab id across all pending claims and active grants. */
+  async replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
+    await this.mutate((state) => {
+      const remap = (tabs: ClaimTab[]): ClaimTab[] => {
+        const seen = new Set<number>();
+        const next: ClaimTab[] = [];
+        for (const tab of tabs) {
+          const mapped = tab.tabId === removedTabId ? { ...tab, tabId: addedTabId } : tab;
+          if (seen.has(mapped.tabId)) continue;
+          seen.add(mapped.tabId);
+          next.push(mapped);
+        }
+        return next;
+      };
+      for (const claim of Object.values(state.claims)) claim.tabs = remap(claim.tabs);
+      for (const grant of Object.values(state.grants)) grant.tabs = remap(grant.tabs);
+    });
+  }
+
   /** The owner unshared a tab from a session: its conversation's later codes, issued or not, leave the tab out. */
   async forgetTab(sessionId: string, tabId: number): Promise<void> {
     await this.mutate((state) => {

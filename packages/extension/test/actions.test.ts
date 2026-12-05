@@ -22,6 +22,22 @@ describe('keyboard steps', () => {
     expect(parseKey('Control++').key).toBe('+');
   });
 
+  it('maps digits and common punctuation accurately instead of sending VK_DELETE or VK_INSERT', () => {
+    expect(parseKey('0')).toEqual({ key: '0', code: 'Digit0', keyCode: 48, text: '0' });
+    expect(parseKey('9')).toEqual({ key: '9', code: 'Digit9', keyCode: 57, text: '9' });
+    expect(parseKey('.')).toEqual({ key: '.', code: 'Period', keyCode: 190, text: '.' });
+    expect(parseKey(',')).toEqual({ key: ',', code: 'Comma', keyCode: 188, text: ',' });
+    expect(parseKey('-')).toEqual({ key: '-', code: 'Minus', keyCode: 189, text: '-' });
+    expect(parseKey('=')).toEqual({ key: '=', code: 'Equal', keyCode: 187, text: '=' });
+    expect(parseKey('/')).toEqual({ key: '/', code: 'Slash', keyCode: 191, text: '/' });
+    expect(parseKey(';')).toEqual({ key: ';', code: 'Semicolon', keyCode: 186, text: ';' });
+    expect(parseKey("'")).toEqual({ key: "'", code: 'Quote', keyCode: 222, text: "'" });
+    expect(parseKey('[')).toEqual({ key: '[', code: 'BracketLeft', keyCode: 219, text: '[' });
+    expect(parseKey(']')).toEqual({ key: ']', code: 'BracketRight', keyCode: 221, text: ']' });
+    expect(parseKey('\\')).toEqual({ key: '\\', code: 'Backslash', keyCode: 220, text: '\\' });
+    expect(parseKey('`')).toEqual({ key: '`', code: 'Backquote', keyCode: 192, text: '`' });
+  });
+
   it('rejects an unknown key name', () => {
     expect(() => parseKey('F13')).toThrow('Unknown key: F13');
   });

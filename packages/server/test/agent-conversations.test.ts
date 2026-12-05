@@ -1009,4 +1009,21 @@ describe('direct runs with images', () => {
     await expect(make().start({ via: 't3', message: 'Hi', claim: CLAIM, project: home, images })).rejects.toThrow('through T3 Code');
     expect(calls).toEqual([]);
   });
+
+  it('rolls back the pushed user message and item if runDirect fails to start in send()', async () => {
+    await install('claude');
+    handler = () => ({
+      stdout: `${JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' })}\n${JSON.stringify({ type: 'result', subtype: 'success', session_id: 's1', result: 'Done' })}\n`,
+    });
+    const started = await make().start({ via: 'claude', message: 'First', claim: CLAIM });
+    await waitFor(() => view(started.id).status === 'idle', 'idle');
+    const messagesBefore = view(started.id).messages.length;
+    const itemsBefore = view(started.id).items.length;
+
+    // Close the manager so runDirect fails to start the second turn.
+    await agents?.close();
+    await expect(agents?.send(started.id, 'Second that fails')).rejects.toThrow(/shutting down/);
+    expect(view(started.id).messages).toHaveLength(messagesBefore);
+    expect(view(started.id).items).toHaveLength(itemsBefore);
+  });
 });

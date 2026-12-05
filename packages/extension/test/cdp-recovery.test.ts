@@ -155,4 +155,37 @@ describe('debugger recovery', () => {
     await Promise.resolve();
     expect(browser.state.sent).toContainEqual({ method: 'Emulation.setFocusEmulationEnabled', params: { enabled: false } });
   });
+
+  it('seeds document epochs above 1 so service worker restarts do not collide with prior epochs', () => {
+    expect(cdp.documentEpoch(TAB)).toBeGreaterThan(1_000_000_000_000);
+  });
+
+  it('resets focus emulation when reattaching to an already-attached debugger with no active hold', async () => {
+    browser.state.sent.length = 0;
+    browser.state.attachErrors = ['Another debugger is already attached to the tab with id: 7.'];
+    browser.fire('detach', { tabId: TAB }, 'target_closed');
+    await cdp.ensureAttached(TAB);
+    expect(browser.state.sent).toContainEqual({ method: 'Emulation.setFocusEmulationEnabled', params: { enabled: false } });
+  });
+
+  it('deduplicates concurrent privateWorld creations for the same tab and epoch', async () => {
+    let creates = 0;
+    browser.state.reply = (method) => {
+      if (method !== 'Page.createIsolatedWorld') return undefined;
+      creates += 1;
+      return new Promise((resolve) => setTimeout(() => resolve({ executionContextId: 42 }), 10));
+    };
+    const [a, b, c] = await Promise.all([cdp.privateWorld(TAB), cdp.privateWorld(TAB), cdp.privateWorld(TAB)]);
+    expect([a, b, c]).toEqual([42, 42, 42]);
+    expect(creates).toBe(1);
+  });
+
+  it('clears removed tab state and preserves recoveryOrigin on replaceCdpTab', async () => {
+    cdp.setRecoveryOrigin(TAB, 'http://a.test');
+    cdp.replaceCdpTab(99, TAB);
+    expect(cdp.documentEpoch(TAB)).toBe(0);
+    browser.state.attachErrors = [FOREIGN];
+    await cdp.ensureAttached(99);
+    expect(browser.executeScript).toHaveBeenCalledTimes(1);
+  });
 });

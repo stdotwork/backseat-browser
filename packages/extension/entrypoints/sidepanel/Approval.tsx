@@ -45,12 +45,15 @@ export function ApprovalStack({ order, keys, children }: { order: readonly strin
   const locks = useRef(new Map<string, number>());
   const before = useRef<{ order: readonly string[]; keyed: string | undefined }>({ order: [], keyed: undefined });
   const gate = useRef(new KeyGate());
-  if (order.join('\n') !== before.current.order.join('\n') || keyed !== before.current.keyed) {
+  const [, redraw] = useReducer((tick: number) => tick + 1, 0);
+  const orderKey = order.join('\n');
+  useLayoutEffect(() => {
+    if (orderKey === before.current.order.join('\n') && keyed === before.current.keyed) return;
     updateLocks(locks.current, before.current, order, keyed, Date.now());
     if (keyed !== before.current.keyed) gate.current.changed();
     before.current = { order: [...order], keyed };
-  }
-  const [, redraw] = useReducer((tick: number) => tick + 1, 0);
+    redraw();
+  }, [orderKey, order, keyed]);
   const now = Date.now();
   const nextUnlock = Math.min(...[...locks.current.values()].filter((until) => until > now), Number.POSITIVE_INFINITY);
   useEffect(() => {
@@ -60,9 +63,11 @@ export function ApprovalStack({ order, keys, children }: { order: readonly strin
   }, [nextUnlock]);
   const slots = useRef(new Map<string, Slot>());
   const keyedNow = useRef(keyed);
-  keyedNow.current = keyed;
   const orderNow = useRef(order);
-  orderNow.current = order;
+  useLayoutEffect(() => {
+    keyedNow.current = keyed;
+    orderNow.current = order;
+  }, [keyed, order]);
   // Shown again after it was hidden: what the cards hold now has not been seen, so none answers for a moment.
   useEffect(() => {
     const onShow = (): void => {
@@ -153,7 +158,9 @@ export function ApprovalCard<D extends string>({ id, model, presentation, onDeci
     }
   };
   const latest = useRef({ decide, model });
-  latest.current = { decide, model };
+  useLayoutEffect(() => {
+    latest.current = { decide, model };
+  });
   const element = useRef<HTMLDivElement>(null);
   const { register, seen } = stack;
   useEffect(
