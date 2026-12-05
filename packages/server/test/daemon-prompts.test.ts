@@ -289,6 +289,7 @@ describe('the panel\'s setup and pairing requests', () => {
       unpair: async () => {
         throw new Error('no session list');
       },
+      close: async () => undefined,
     } as unknown as T3PanelPairing;
     const handle = await start({ setup, pairing });
     const browser = await open(handle, true);

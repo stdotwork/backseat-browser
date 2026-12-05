@@ -176,7 +176,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     close: async () => {
       if (closed) return;
       closed = true;
-      await agents.close();
+      await Promise.all([agents.close(), pairing.close()]);
       await clearDaemonState(stateDir, token);
       await clearExtensionState(stateDir, extensionToken);
       await closeServer(httpServer, sockets);

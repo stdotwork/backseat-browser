@@ -1,6 +1,21 @@
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
-import { peerSocketInode, processHoldsSocket, processStartMs, type T3Process } from './t3-connection.js';
+import {
+  darwinProcessHoldsConnection,
+  darwinProcessStartMs,
+  endpoint,
+  execCommand,
+  isLoopback,
+  isValidPid,
+  peerSocketInode,
+  processHoldsSocket,
+  processStartMs,
+  win32ConnectionOwnerPid,
+  win32ProcessStartMs,
+  type CommandRunner,
+  type T3Process,
+} from './t3-connection.js';
 import { recordedT3Process } from './t3-environment.js';
 
 /** The variable T3 Code sets for the provider processes of a thread, and through them their MCP servers. */
@@ -42,6 +57,124 @@ const procView: ProcessView = {
   startMs: processStartMs,
 };
 
+/** Parses `/bin/ps -o ppid= -p <pid>` output into a non-negative integer parent pid. */
+export function parsePsPpid(output: string): number | undefined {
+  const trimmed = output.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const pid = Number(trimmed);
+  return Number.isSafeInteger(pid) ? pid : undefined;
+}
+
+/**
+ * Extracts `\0`-separated `KEY=VALUE` entries from macOS `ps eww -o command= -p <pid>` by stripping the command-line
+ * prefix reported by `ps ww -o command= -p <pid>`.
+ *
+ * Returns `undefined` (fail closed) if the command prefix does not match or if `ps eww` printed no environment (which
+ * happens when the process's environment is unreadable).
+ */
+export function parsePsEnviron(commandOutput: string, commandWithEnvOutput: string): string | undefined {
+  const cmd = commandOutput.replace(/[\r\n]+$/, '');
+  const cmdWithEnv = commandWithEnvOutput.replace(/[\r\n]+$/, '');
+  if (cmd === '' || !cmdWithEnv.startsWith(`${cmd} `)) return undefined;
+  const envPart = cmdWithEnv.slice(cmd.length + 1).trim();
+  if (envPart === '') return undefined;
+  const entries: string[] = [];
+  for (const token of envPart.split(' ')) {
+    if (token.includes('=')) {
+      entries.push(token);
+    } else if (entries.length > 0) {
+      entries[entries.length - 1] = `${entries[entries.length - 1]} ${token}`;
+    } else {
+      return undefined;
+    }
+  }
+  return entries.join('\0');
+}
+
+export function darwinProcessView(runCommand: CommandRunner = execCommand): ProcessView {
+  return {
+    holdsPeerSocket: async (pid, peer) => {
+      const peerEnd = endpoint(peer.address, peer.port);
+      const localEnd = endpoint(peer.localAddress, peer.localPort);
+      if (peerEnd === undefined || localEnd === undefined || !isLoopback(peerEnd.address)) return false;
+      return await darwinProcessHoldsConnection(pid, peerEnd, localEnd, runCommand);
+    },
+    environ: async (pid) => {
+      if (!isValidPid(pid)) throw new Error('Invalid pid');
+      const [cmd, cmdWithEnv] = await Promise.all([
+        runCommand('/bin/ps', ['ww', '-o', 'command=', '-p', String(pid)]),
+        runCommand('/bin/ps', ['eww', '-o', 'command=', '-p', String(pid)]),
+      ]);
+      if (cmd.code !== 0 || cmdWithEnv.code !== 0) throw new Error('Could not read process environment');
+      const parsed = parsePsEnviron(cmd.stdout, cmdWithEnv.stdout);
+      if (parsed === undefined) throw new Error('Could not read process environment');
+      return parsed;
+    },
+    parent: async (pid) => {
+      if (!isValidPid(pid)) throw new Error('Invalid pid');
+      const result = await runCommand('/bin/ps', ['-o', 'ppid=', '-p', String(pid)]);
+      if (result.code !== 0) throw new Error('Could not read parent pid');
+      const ppid = parsePsPpid(result.stdout);
+      if (ppid === undefined) throw new Error('Could not parse parent pid');
+      return ppid;
+    },
+    startMs: async (pid) => await darwinProcessStartMs(pid, runCommand),
+  };
+}
+
+/** Parses PowerShell `Win32_Process` `ParentProcessId` output into a non-negative integer pid. */
+export function parseWindowsParentPid(output: string): number | undefined {
+  const trimmed = output.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const pid = Number(trimmed);
+  return Number.isSafeInteger(pid) ? pid : undefined;
+}
+
+/**
+ * Windows process view. Socket ownership, parent pid and start time use `netstat.exe` and PowerShell.
+ *
+ * Windows does not expose another process's environment block without native memory reading (`ReadProcessMemory` on
+ * the target's PEB), so `environ` fails closed. Panel-started T3 threads still bind their claims directly to `threadId`,
+ * so Full access works for them on Windows via `t3.pair` and `t3.threadMode`.
+ */
+export function win32ProcessView(runCommand: CommandRunner = execCommand): ProcessView {
+  const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return {
+    holdsPeerSocket: async (pid, peer) => {
+      if (!isValidPid(pid)) return false;
+      const peerEnd = endpoint(peer.address, peer.port);
+      const localEnd = endpoint(peer.localAddress, peer.localPort);
+      if (peerEnd === undefined || localEnd === undefined || !isLoopback(peerEnd.address)) return false;
+      const ownerPid = await win32ConnectionOwnerPid(peerEnd, localEnd, runCommand);
+      return ownerPid === pid;
+    },
+    environ: async () => {
+      throw new Error('Reading another process environment is not supported on Windows');
+    },
+    parent: async (pid) => {
+      if (!isValidPid(pid)) throw new Error('Invalid pid');
+      const result = await runCommand(powershell, [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction Stop).ParentProcessId`,
+      ]);
+      if (result.code !== 0) throw new Error('Could not read parent pid');
+      const ppid = parseWindowsParentPid(result.stdout);
+      if (ppid === undefined) throw new Error('Could not parse parent pid');
+      return ppid;
+    },
+    startMs: async (pid) => await win32ProcessStartMs(pid, runCommand),
+  };
+}
+
+export function platformProcessView(platform: NodeJS.Platform = process.platform): ProcessView | undefined {
+  if (platform === 'linux') return procView;
+  if (platform === 'darwin') return darwinProcessView();
+  if (platform === 'win32') return win32ProcessView();
+  return undefined;
+}
+
 const threadIdsIn = (environ: string): string[] =>
   environ
     .split('\0')
@@ -82,9 +215,13 @@ export async function provenT3Thread(
   }
 }
 
-/** The check against the T3 server this daemon's T3 home records. Only Linux has the `/proc` it reads. */
+/**
+ * The check against the T3 server this daemon's T3 home records. Works on Linux (`/proc`) and macOS (`lsof` + `ps`);
+ * fails closed (returns `undefined`) on Windows (no safe cross-process environment read) and unsupported platforms.
+ */
 export async function t3ThreadOfPeer(pid: number, peer: ControlPeer, env: NodeJS.ProcessEnv): Promise<string | undefined> {
-  if (process.platform !== 'linux') return undefined;
+  const view = platformProcessView();
+  if (view === undefined) return undefined;
   const t3 = await recordedT3Process(env);
-  return t3 === undefined ? undefined : await provenT3Thread({ pid, peer, daemonPid: process.pid, t3 });
+  return t3 === undefined ? undefined : await provenT3Thread({ pid, peer, daemonPid: process.pid, t3 }, view);
 }

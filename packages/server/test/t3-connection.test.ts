@@ -3,10 +3,23 @@ import { createServer } from 'node:http';
 
 import { describe, expect, it } from 'vitest';
 
-import { confirmedFetch } from '../src/agents/t3-connection.js';
+import {
+  confirmedFetch,
+  darwinProcessHoldsConnection,
+  darwinProcessStartMs,
+  parseHostPort,
+  parseLsofOwnsConnection,
+  parseNetstatOwnerPid,
+  parsePsLstartUtc,
+  parseWindowsStartTime,
+  T3ConnectionError,
+  win32ConnectionOwnerPid,
+  win32ProcessStartMs,
+  type CommandRunner,
+} from '../src/agents/t3-connection.js';
 
-// T3 is checked through /proc, so on any other platform nothing is ever sent (`confirmedFetch`).
-describe.skipIf(process.platform !== 'linux')('the checked connection to T3', () => {
+// Live connection verification runs on Linux (/proc), macOS (lsof + ps), and Windows (netstat + PowerShell).
+describe.skipIf(!['linux', 'darwin', 'win32'].includes(process.platform))('the checked connection to T3', () => {
   async function listening(host: string, handler: Parameters<typeof createServer>[1]): Promise<{ port: number; close(): Promise<void> }> {
     const server = createServer(handler);
     await new Promise<void>((resolve, reject) => {
@@ -107,5 +120,127 @@ describe.skipIf(process.platform !== 'linux')('the checked connection to T3', ()
       await server.close();
       await elsewhere.close();
     }
+  });
+});
+
+describe('cross-platform T3 connection parsers and verifiers', () => {
+  it('parses IPv4, IPv6 and IPv4-mapped IPv6 host:port endpoints', () => {
+    expect(parseHostPort('127.0.0.1:3773')).toEqual({ address: '127.0.0.1', port: 3773 });
+    expect(parseHostPort('[::1]:3773')).toEqual({ address: '::1', port: 3773 });
+    expect(parseHostPort('[::ffff:127.0.0.1]:3773')).toEqual({ address: '127.0.0.1', port: 3773 });
+    expect(parseHostPort('127.0.0.1:0')).toBeUndefined();
+    expect(parseHostPort('127.0.0.1:99999')).toBeUndefined();
+    expect(parseHostPort('not-an-endpoint')).toBeUndefined();
+  });
+
+  it('parses macOS lsof -Fn output for IPv4, IPv6 and IPv4-mapped connections', () => {
+    const output = [
+      'p4242',
+      'f18',
+      'n127.0.0.1:3773->127.0.0.1:54321',
+      'f19',
+      'n[::1]:3773->[::1]:54322',
+      'f20',
+      'n[::ffff:127.0.0.1]:3773->[::ffff:127.0.0.1]:54323',
+      'p9999',
+      'f5',
+      'n127.0.0.1:3773->127.0.0.1:54324',
+    ].join('\n');
+    expect(parseLsofOwnsConnection(output, 4242, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 })).toBe(true);
+    expect(parseLsofOwnsConnection(output, 4242, { address: '::1', port: 3773 }, { address: '::1', port: 54322 })).toBe(true);
+    expect(parseLsofOwnsConnection(output, 4242, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54323 })).toBe(true);
+    // Owned by pid 9999, not 4242.
+    expect(parseLsofOwnsConnection(output, 4242, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54324 })).toBe(false);
+    // Reversed direction does not match.
+    expect(parseLsofOwnsConnection(output, 4242, { address: '127.0.0.1', port: 54321 }, { address: '127.0.0.1', port: 3773 })).toBe(false);
+    // Missing pid header fails closed.
+    expect(parseLsofOwnsConnection('f18\nn127.0.0.1:3773->127.0.0.1:54321\n', 4242, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 })).toBe(false);
+  });
+
+  it('parses macOS ps -o lstart= UTC timestamps and rejects malformed dates', () => {
+    expect(parsePsLstartUtc('Sun Dec  6 10:29:35 2026\n')).toBe(Date.UTC(2026, 11, 6, 10, 29, 35));
+    expect(parsePsLstartUtc('  Mon Jan 15 00:00:00 2024  ')).toBe(Date.UTC(2024, 0, 15, 0, 0, 0));
+    expect(parsePsLstartUtc('Thu Feb 30 10:00:00 2026')).toBeUndefined();
+    expect(parsePsLstartUtc('not a date')).toBeUndefined();
+    expect(parsePsLstartUtc('')).toBeUndefined();
+  });
+
+  it('runs macOS lsof and ps with UTC/C locale and fails closed on errors', async () => {
+    const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv | undefined }> = [];
+    const runner: CommandRunner = async (file, args, options) => {
+      calls.push({ file, args, env: options?.env });
+      if (file === '/usr/sbin/lsof') {
+        return { code: 0, stdout: 'p4242\nf18\nn127.0.0.1:3773->127.0.0.1:54321\n' };
+      }
+      return { code: 0, stdout: 'Sun Dec  6 10:29:35 2026\n' };
+    };
+    expect(
+      await darwinProcessHoldsConnection(4242, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 }, runner),
+    ).toBe(true);
+    expect(await darwinProcessStartMs(4242, runner)).toBe(Date.UTC(2026, 11, 6, 10, 29, 35));
+    expect(calls[0]).toEqual({ file: '/usr/sbin/lsof', args: ['-nP', '-a', '-p', '4242', '-iTCP', '-sTCP:ESTABLISHED', '-Fn'], env: undefined });
+    expect(calls[1]?.file).toBe('/bin/ps');
+    expect(calls[1]?.args).toEqual(['-o', 'lstart=', '-p', '4242']);
+    expect(calls[1]?.env?.LC_ALL).toBe('C');
+    expect(calls[1]?.env?.TZ).toBe('UTC');
+
+    const failing: CommandRunner = async () => ({ code: 1, stdout: '' });
+    expect(
+      await darwinProcessHoldsConnection(4242, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 }, failing),
+    ).toBe(false);
+    await expect(darwinProcessStartMs(4242, failing)).rejects.toBeInstanceOf(T3ConnectionError);
+    await expect(darwinProcessStartMs(0, runner)).rejects.toBeInstanceOf(T3ConnectionError);
+  });
+
+  it('parses Windows netstat -ano output across locales and ignores listening/PID 0 rows', () => {
+    const output = [
+      '',
+      'Aktive Verbindungen',
+      '',
+      '  Proto  Lokale Adresse         Remoteadresse          Status           PID',
+      '  TCP    127.0.0.1:3773         0.0.0.0:0              ABHÖREN          4242',
+      '  TCP    127.0.0.1:3773         127.0.0.1:54321        HERGESTELLT      4242',
+      '  TCP    127.0.0.1:3773         127.0.0.1:54322        WARTEND          0',
+      '  TCP    [::1]:3773             [::1]:54323            ÉTABLI           7777',
+    ].join('\r\n');
+    expect(parseNetstatOwnerPid(output, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 })).toBe(4242);
+    expect(parseNetstatOwnerPid(output, { address: '::1', port: 3773 }, { address: '::1', port: 54323 })).toBe(7777);
+    expect(parseNetstatOwnerPid(output, { address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54322 })).toBeUndefined();
+    expect(parseNetstatOwnerPid(output, { address: '127.0.0.1', port: 54321 }, { address: '127.0.0.1', port: 3773 })).toBeUndefined();
+  });
+
+  it('parses Windows PowerShell UTC start times and fails closed on invalid output', () => {
+    expect(parseWindowsStartTime('2026-12-06T10:29:35.1234567Z\r\n')).toBe(Date.parse('2026-12-06T10:29:35.123Z'));
+    expect(parseWindowsStartTime('2026-12-06T10:29:35Z')).toBe(Date.UTC(2026, 11, 6, 10, 29, 35));
+    expect(parseWindowsStartTime('2026-12-06T10:29:35+02:00')).toBeUndefined();
+    expect(parseWindowsStartTime('')).toBeUndefined();
+  });
+
+  it('runs Windows netstat (-p TCP / TCPv6) and PowerShell Get-Process and fails closed on errors', async () => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const runner: CommandRunner = async (file, args) => {
+      calls.push({ file, args });
+      if (file.endsWith('netstat.exe')) {
+        return {
+          code: 0,
+          stdout:
+            args[2] === 'TCPv6'
+              ? '  TCP    [::1]:3773    [::1]:54323    ESTABLISHED    7777\r\n'
+              : '  TCP    127.0.0.1:3773    127.0.0.1:54321    ESTABLISHED    4242\r\n',
+        };
+      }
+      return { code: 0, stdout: '2026-12-06T10:29:35.5000000Z\r\n' };
+    };
+    expect(await win32ConnectionOwnerPid({ address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 }, runner)).toBe(4242);
+    expect(await win32ConnectionOwnerPid({ address: '::1', port: 3773 }, { address: '::1', port: 54323 }, runner)).toBe(7777);
+    expect(await win32ProcessStartMs(4242, runner)).toBe(Date.UTC(2026, 11, 6, 10, 29, 35, 500));
+    expect(calls[0]?.args).toEqual(['-ano', '-p', 'TCP']);
+    expect(calls[1]?.args).toEqual(['-ano', '-p', 'TCPv6']);
+    expect(calls[2]?.file.toLowerCase()).toContain('powershell.exe');
+
+    const failing: CommandRunner = async () => ({ code: 1, stdout: '' });
+    expect(await win32ConnectionOwnerPid({ address: '127.0.0.1', port: 3773 }, { address: '127.0.0.1', port: 54321 }, failing)).toBeUndefined();
+    await expect(win32ProcessStartMs(4242, failing)).rejects.toBeInstanceOf(T3ConnectionError);
+    await expect(win32ProcessStartMs(-1, runner)).rejects.toBeInstanceOf(T3ConnectionError);
   });
 });
