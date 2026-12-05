@@ -6,16 +6,17 @@ is in [trust model](./06_secrets-and-redaction.md#trust-model).
 
 ## Sessions
 
-The daemon issues each session id and binds it to the control connection that registered it; tool requests on another
-socket, or with another id, are refused. Tabs a session opens go into its own Chromium tab group. It can list and use
-only tabs in that group or tabs the owner shares from the side panel.
+The daemon issues each session id, binds it to the control connection that registered it, and pins it to the connected
+browser it registered with (falling back to the latest connected browser only if that browser disconnects); tool
+requests on another socket, or with another id, are refused. Tabs a session opens go into its own Chromium tab group.
+It can list and use only tabs in that group or tabs the owner shares from the side panel.
 
 ## Where a session's tab group shows
 
 Where that group shows depends on who started the session (`startedFromPanel` in `claims.ts`, `attachToSessionGroup`
 in `tabs.ts`). A session is panel-started when a claim grant lists it (a direct run redeems its code before its first
-tool call) or when the T3 thread the daemon proved it runs for is one the panel bound a claim to. Its group is
-expanded, and expanded again with each tab it opens, as before.
+tool call) or when the T3 thread the daemon proved it runs for is one the panel bound a claim to. Its group is created
+expanded, and subsequent tabs added to an existing group respect the owner's collapse state.
 
 Any other session reached for the tools by itself (an MCP client of the owner's own, a T3 thread not started from the
 panel): its group is created collapsed with its first tab, one chip in the owner's tab strip, and Backseat Browser
@@ -40,10 +41,12 @@ readable tab of the session shows, and `tabs goto` with a url in a session that 
 prompt, with no tab named, before anything is created.
 
 The new tab always opens in a normal browser window, because the browser groups only the tabs of normal windows and
-fails with "Grouping is not supported" for a popup or an app window. That is the window the owner last focused when it
-is a normal one; when a popup (an extension page, a site's popup) holds the focus, the normal window whose front tab
-the owner used most recently; and when no normal window is open, a new one. A session's new tab group is created in
-that same window: left to itself the browser creates it in the window last in use, which is the popup.
+fails with "Grouping is not supported" for a popup or an app window. When the session already has a group in an open
+normal window, the new tab is created in that group's window so it joins the existing group. Otherwise it is the window
+the owner last focused when it is a normal one; when a popup (an extension page, a site's popup) holds the focus, the
+normal window whose front tab the owner used most recently; and when no normal window is open, a new one. A session's
+new tab group is created in that same window: left to itself the browser creates it in the window last in use, which is
+the popup.
 
 ## When a session ends
 
@@ -59,10 +62,10 @@ ended.
 
 ## Site settings and approvals
 
-Site permissions are stored per HTTP(S) origin: `ask` by default, `read` or `allow`. `read` lets sessions read the
-site without a prompt and never covers opening, acting or `run_js`; `allow` covers all four. A read prompt's lasting
-choice sets `read`; the lasting choice of an open, act or `run_js` prompt sets `allow`. Every prompt and site button
-says what it grants.
+Site permissions are stored per HTTP(S) origin: `ask` by default (removed from storage rather than stored), `read` or
+`allow`. `read` lets sessions read the site without a prompt and never covers opening, acting or `run_js`; `allow`
+covers all four. A read prompt's lasting choice sets `read`; the lasting choice of an open, act or `run_js` prompt sets
+`allow`. Every prompt and site button says what it grants.
 
 Each session also records the origins approved for each tab by opening it, reading it, acting on it, or sharing it. A
 tab commit to a different origin clears those approvals; `read` and `screenshot` then show a `read` prompt, while

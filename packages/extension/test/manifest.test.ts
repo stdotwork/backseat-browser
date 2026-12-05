@@ -21,6 +21,10 @@ describe('extension manifest', () => {
     expect(EXTENSION_MANIFEST.permissions).toContain('webNavigation');
   });
 
+  it('asks for the alarms permission so a sleeping MV3 service worker wakes up to reconnect', () => {
+    expect(EXTENSION_MANIFEST.permissions).toContain('alarms');
+  });
+
   it('asks for the debugger permission the page reader needs', () => {
     expect(EXTENSION_MANIFEST.permissions).toContain('debugger');
   });

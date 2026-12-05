@@ -97,6 +97,33 @@ describe('a wait for a time', () => {
     expect(timeline).toEqual(['click', 'settle 0', 'settle 0']);
   });
 
+  it('for text refuses to evaluate after the tab navigates to another origin', async () => {
+    browser.tabs.get(tabId)!.text = 'Loading';
+    let checks = 0;
+    browser.beforeCommand = (id, method) => {
+      if (id !== tabId || method !== 'Runtime.evaluate') return;
+      checks += 1;
+      if (checks === 1) browser.navigate(id, `${B}/secret`, 'SecretText');
+    };
+    await expect(run([{ wait: { for: 'SecretText' } }])).rejects.toThrow(/moved from http:\/\/a\.test to http:\/\/b\.test/);
+    expect(browser.evaluated.filter((entry) => entry.origin === B)).toEqual([]);
+  });
+
+  it('dispatches rawKeyDown without text for modifier shortcuts and includes macOS editing commands for Meta shortcuts', async () => {
+    await run([
+      { press: { key: 'Control+a' } },
+      { press: { key: 'Meta+c' } },
+      { press: { key: 'Meta+Shift+z' } },
+    ]);
+    const downs = browser.commands.filter((c) => c.method === 'Input.dispatchKeyEvent' && c.params?.type !== 'keyUp');
+    expect(downs[0]?.params).toMatchObject({ type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2 });
+    expect(downs[0]?.params).not.toHaveProperty('text');
+    expect(downs[1]?.params).toMatchObject({ type: 'rawKeyDown', key: 'c', code: 'KeyC', modifiers: 4, commands: ['copy'] });
+    expect(downs[1]?.params).not.toHaveProperty('text');
+    expect(downs[2]?.params).toMatchObject({ type: 'rawKeyDown', key: 'z', code: 'KeyZ', modifiers: 12, commands: ['redo'] });
+    expect(downs[2]?.params).not.toHaveProperty('text');
+  });
+
   it('stops the batch at the step before it when a page from another origin came and went while it waited', async () => {
     duringSettle = () => {
       browser.navigate(tabId, `${B}/inbox`, '');

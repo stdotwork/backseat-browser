@@ -79,4 +79,19 @@ describe('the window a session tab opens in', () => {
     expect(types.length).toBeGreaterThan(0);
     expect(types.every((type) => type === 'normal')).toBe(true);
   });
+
+  it('opens subsequent session tabs in the existing group window even when another normal window is focused', async () => {
+    const sessions = new SessionStore();
+    await sessions.register({ id: 's', name: 'Agent' });
+    const claims = new ClaimStore();
+    const first = await openSessionTab((await sessions.get('s'))!, 'http://a.test/1', sessions, claims);
+    const firstWindow = browser.tabs.get(first.tabId)?.windowId;
+    const firstGroup = browser.tabs.get(first.tabId)?.groupId;
+
+    // Focus a different normal window; the next tab for the same session should stay in the group's window.
+    browser.addWindow('normal', true);
+    const second = await openSessionTab((await sessions.get('s'))!, 'http://a.test/2', sessions, claims);
+    expect(browser.tabs.get(second.tabId)?.windowId).toBe(firstWindow);
+    expect(browser.tabs.get(second.tabId)?.groupId).toBe(firstGroup);
+  });
 });

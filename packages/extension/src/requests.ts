@@ -11,7 +11,7 @@ import type {
 import { summaryForSteps } from '@backseat-browser/protocol';
 
 import { actOnPage } from './actions';
-import { assertStillWanted } from './cancel';
+import { assertStillWanted, RequestCancelledError } from './cancel';
 import { claimTabs } from './claims';
 import { ensureAttached, setRecoveryOrigin } from './cdp';
 import { evaluatePage } from './evaluate';
@@ -171,7 +171,7 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
         },
         signal,
       );
-      const opened = await describeOpenedTabs(session, origin, openedSince(tabId, mark), loadOptions(request.params));
+      const opened = await describeOpenedTabs(session, origin, openedSince(tabId, mark), loadOptions(request.params), signal);
       return { ...page, ...opened } satisfies BrowserMethods['page.act']['result'];
     }
     case 'page.eval': {
@@ -231,16 +231,22 @@ async function describeOpenedTabs(
   actOrigin: string,
   opened: OpenedTab[],
   options: LoadOptions,
+  signal?: AbortSignal,
 ): Promise<ActFollowThrough> {
   if (opened.length === 0) return {};
   const deadline = Date.now() + OPENED_WAIT_MS;
   const described: TabLoadResult[] = [];
   let elsewhere = 0;
   for (const entry of opened.slice(0, MAX_OPENED)) {
-    await adoptedBy(entry.adopted, deadline);
+    assertStillWanted(signal);
+    await adoptedBy(entry.adopted, deadline, signal);
+    assertStillWanted(signal);
     const withPage = !described.some((result) => result.page !== undefined || result.textLength !== undefined);
     // A tab that closed or moved out of reach while it was described is left out.
-    const result = await describeOpened(session, actOrigin, entry.tabId, deadline, withPage, options).catch(() => undefined);
+    const result = await describeOpened(session, actOrigin, entry.tabId, deadline, withPage, options, signal).catch((error) => {
+      if (error instanceof RequestCancelledError) throw error;
+      return undefined;
+    });
     if (result === 'elsewhere') elsewhere += 1;
     else if (result !== undefined) described.push(result);
   }
@@ -248,12 +254,24 @@ async function describeOpenedTabs(
 }
 
 /** Waits for a tab's adoption into its opener's group, or the deadline, whichever is first. */
-async function adoptedBy(adopted: Promise<void>, deadline: number): Promise<void> {
+async function adoptedBy(adopted: Promise<void>, deadline: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted === true) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
-    await Promise.race([adopted, new Promise<void>((done) => (timer = setTimeout(done, Math.max(0, deadline - Date.now()))))]);
+    await Promise.race([
+      adopted,
+      new Promise<void>((done) => {
+        timer = setTimeout(done, Math.max(0, deadline - Date.now()));
+        if (signal !== undefined) {
+          onAbort = () => done();
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -265,19 +283,26 @@ async function describeOpened(
   deadline: number,
   withPage: boolean,
   options: LoadOptions,
+  signal?: AbortSignal,
 ): Promise<TabLoadResult | 'elsewhere' | undefined> {
+  assertStillWanted(signal);
   const first = await chrome.tabs.get(tabId).catch(() => undefined);
   if (first === undefined) return undefined;
   if (!canSessionUseTab(await registeredSession(session), first)) return 'elsewhere';
   // A new tab reports the address it is loading as pending until the page commits, and may sit on the blank page it was
   // created with for a moment first; its origin counts only once it committed something else.
   let blankSince: number | undefined;
-  const committed = await waitForTab(tabId, deadline, (tab) => {
-    if (tab.pendingUrl !== undefined || (tab.url ?? '') === '') return false;
-    if (tab.url !== 'about:blank') return true;
-    blankSince ??= Date.now();
-    return Date.now() - blankSince >= OPENED_BLANK_MS;
-  });
+  const committed = await waitForTab(
+    tabId,
+    deadline,
+    (tab) => {
+      if (tab.pendingUrl !== undefined || (tab.url ?? '') === '') return false;
+      if (tab.url !== 'about:blank') return true;
+      blankSince ??= Date.now();
+      return Date.now() - blankSince >= OPENED_BLANK_MS;
+    },
+    signal,
+  );
   if (committed === undefined) return undefined;
   const url = committed.url ?? '';
   const origin = originOf(url);
@@ -312,7 +337,7 @@ async function describeOpened(
     await noteFullAccess();
     return { tab };
   }
-  const loaded = await waitForTab(tabId, deadline, (latest) => latest.status === 'complete');
+  const loaded = await waitForTab(tabId, deadline, (latest) => latest.status === 'complete', signal);
   if (loaded?.status !== 'complete') {
     await noteFullAccess();
     return { tab, unread: OPENED_STILL_LOADING };
@@ -322,6 +347,8 @@ async function describeOpened(
     return now.needsApproval === true || originOf(now.url) !== origin ? { tab: now, unread: OPENED_ACCESS_ENDED } : undefined;
   };
   try {
+    assertStillWanted(signal);
+    setRecoveryOrigin(tabId, origin);
     await ensureAttached(tabId);
     if (options.skipReadOver !== undefined) {
       const textLength = await pageTextLength(tabId);
@@ -332,12 +359,14 @@ async function describeOpened(
         return { tab, textLength };
       }
     }
-    const page = await readLanded(await registeredSession(session), await registeredSession(session), tabId, origin, { newDocument: true });
+    const current = await registeredSession(session);
+    const page = await readLanded(current, current, tabId, origin, { newDocument: true });
     const ended = await stillReadable();
     if (ended !== undefined) return ended;
     await noteFullAccess();
     return { tab: await describe(), page };
   } catch (error) {
+    if (error instanceof RequestCancelledError) throw error;
     // The reply still shows the tab's title and address, which Full access may be what let through.
     await noteFullAccess().catch(() => undefined);
     return { tab, unread: error instanceof Error ? error.message : String(error) };
@@ -349,12 +378,34 @@ async function waitForTab(
   tabId: number,
   deadline: number,
   ready: (tab: chrome.tabs.Tab) => boolean,
+  signal?: AbortSignal,
 ): Promise<chrome.tabs.Tab | undefined> {
   for (;;) {
+    assertStillWanted(signal);
     const tab = await chrome.tabs.get(tabId).catch(() => undefined);
     if (tab === undefined || ready(tab) || Date.now() >= deadline) return tab;
-    await sleep(OPENED_POLL_MS);
+    await sleepOrAbort(OPENED_POLL_MS, signal);
   }
+}
+
+async function sleepOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) {
+    await sleep(ms);
+    return;
+  }
+  assertStillWanted(signal);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  assertStillWanted(signal);
 }
 
 async function registeredSession(session: ToolSession): Promise<StoredSession> {
@@ -443,18 +494,28 @@ async function navigateTab(
 
   let url: string;
   let entryId: number | undefined;
+  let currentPass: AuthorizeResult | undefined;
   if (action === 'goto') {
     if (params.url === undefined) throw new Error('goto needs a url');
     url = params.url;
   } else if (action === 'reload') {
     url = tab.url ?? tab.pendingUrl ?? '';
   } else {
+    if (!approved) {
+      currentPass = await permissionPrompts.authorize(origin, 'read', session, promptTab(tab), undefined, undefined, requester);
+      await recordApproval(currentPass, session.id, tabId, origin);
+      const afterRead = await resolveSessionTab(await registeredSession(session), tabId);
+      assertSameOrigin(afterRead, origin);
+      await assertNotOwnerUsing(tabId);
+      assertStillWanted(requester?.signal);
+      setRecoveryOrigin(tabId, origin);
+    }
     ({ url, entryId } = await historyTarget(tabId, action));
   }
   const target = loadableOrigin(url);
-  const revisit = action !== 'goto' && approved && target === origin;
+  const revisit = action !== 'goto' && (approved || currentPass !== undefined) && target === origin;
   const pass: AuthorizeResult = revisit
-    ? 'approved'
+    ? (currentPass ?? 'approved')
     : await permissionPrompts.authorize(target, 'open', session, promptTab(tab), promptAddress(url), undefined, requester);
 
   const current = await resolveSessionTab(await registeredSession(session), tabId);
@@ -503,6 +564,7 @@ async function describeLanding(
     return { ...result, tab, unread: FULL_ACCESS_ENDED };
   };
   if (!(await readable())) return pass === 'full-access' && origin === requested ? await fullAccessEnded() : result;
+  setRecoveryOrigin(tabId, origin);
   // A page too long for the reply to carry whole is left to the read the agent sends anyway, so it is not read twice.
   if (options.skipReadOver !== undefined) {
     const textLength = await pageTextLength(tabId);

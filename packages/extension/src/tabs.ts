@@ -12,6 +12,7 @@ import {
   privateWorld,
   sameDocumentMoveCount,
   sendCommand,
+  setRecoveryOrigin,
   waitForDocumentLoad,
 } from './cdp';
 
@@ -164,10 +165,13 @@ export async function openSessionTab(
   if (restricted !== undefined) throw new Error(restricted);
   if (!isOpenableUrl(url)) throw new Error('Only http and https URLs can be opened');
   // The debugger is on the tab before its page runs: a dialog opened earlier than that can never be answered.
-  const created = await createTabInNormalWindow();
+  const stored = await store.get(session.id);
+  const created = await createTabInNormalWindow(await groupWindowId(stored?.groupId ?? session.groupId));
   if (created.id === undefined) throw new Error('The browser did not create a tab');
   try {
     await attachToSessionGroup(session, created.id, store, claims);
+    const targetOrigin = originOf(url);
+    if (targetOrigin !== undefined) setRecoveryOrigin(created.id, targetOrigin);
     await ensureAttached(created.id);
     // A load cancelled before it started takes the blank tab away again, below.
     const landing = await loadAddress(created.id, url, signal);
@@ -179,13 +183,37 @@ export async function openSessionTab(
   }
 }
 
+/** The window holding an existing tab group, if still open. */
+async function groupWindowId(groupId: number | undefined): Promise<number | undefined> {
+  if (groupId === undefined) return undefined;
+  try {
+    const group = await chrome.tabGroups?.get?.(groupId);
+    if (group?.windowId !== undefined) return group.windowId;
+  } catch {
+    // Group may no longer exist or tabGroups.get may not be available.
+  }
+  const tabs = await chrome.tabs.query({ groupId });
+  const member = tabs.find((tab) => tab.groupId === groupId && tab.windowId !== undefined);
+  return member?.windowId;
+}
+
 /**
  * Creates the blank background tab a session tab starts as, in a normal window: the browser only groups tabs of normal
  * windows ("Grouping is not supported" for a popup or an app window), and a tab with no window named opens in the window
- * the browser last focused, which can be a popup (an extension page, a site's popup). The window is the one the owner
- * last focused when that is a normal window, else a normal window that is open, else a new one.
+ * the browser last focused, which can be a popup (an extension page, a site's popup). When the session already has a
+ * group in an open normal window, the tab is created there so it joins that group instead of creating a second one.
  */
-async function createTabInNormalWindow(): Promise<chrome.tabs.Tab> {
+async function createTabInNormalWindow(preferredWindowId?: number): Promise<chrome.tabs.Tab> {
+  if (preferredWindowId !== undefined) {
+    try {
+      const win = await chrome.windows.get(preferredWindowId);
+      if (win.type === 'normal' && win.id !== undefined) {
+        return await chrome.tabs.create({ url: 'about:blank', active: false, windowId: win.id });
+      }
+    } catch {
+      // Preferred window closed; fall back to normalWindowId().
+    }
+  }
   const windowId = await normalWindowId();
   if (windowId !== undefined) return await chrome.tabs.create({ url: 'about:blank', active: false, windowId });
   const window = await chrome.windows.create({ url: 'about:blank', type: 'normal', focused: false });
@@ -450,10 +478,10 @@ export async function attachToSessionGroup(
     if (created) {
       await store.rememberGroup(session.id, groupId, !fromPanel);
       details.collapsed = !fromPanel;
-    } else if (fromPanel) {
-      // As before for a panel-started session; for one that was taken for self-started, this is the expand on its claim.
+    } else if (fromPanel && stored.groupStartedCollapsed === true) {
+      // A group created collapsed before its claim arrived expands once; otherwise respect the owner's collapse state.
       details.collapsed = false;
-      if (stored.groupStartedCollapsed === true) await store.groupExpanded(session.id);
+      await store.groupExpanded(session.id);
     }
     await chrome.tabGroups.update(groupId, details);
   });

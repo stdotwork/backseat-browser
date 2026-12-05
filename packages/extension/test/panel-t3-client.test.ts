@@ -245,4 +245,17 @@ describe('the panel\'s connection to T3', () => {
     expect(client.snapshot().status).toBe('ready');
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('starts unhydrated and marks hydrated after start() checks storedSession', async () => {
+    const load = deferred<ReturnType<typeof session> | undefined>();
+    fakes.storedSession.mockReset().mockReturnValue(load.promise);
+    const client = new T3Client();
+    expect(client.snapshot().hydrated).toBe(false);
+    const starting = client.start();
+    expect(client.snapshot().hydrated).toBe(false);
+    load.resolve(undefined);
+    await starting;
+    expect(client.snapshot().hydrated).toBe(true);
+    expect(client.snapshot().status).toBe('off');
+  });
 });

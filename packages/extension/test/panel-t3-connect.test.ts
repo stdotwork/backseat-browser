@@ -35,6 +35,11 @@ describe('connecting to T3 Code without a click', () => {
     expect(when({ tried: true })).toBe(false);
   });
 
+  it('waits until stored session hydration finishes before auto-pairing', () => {
+    expect(when({ hydrated: false })).toBe(false);
+    expect(when({ hydrated: true })).toBe(true);
+  });
+
   it('shows no error text for a failed attempt the owner did not ask for, and shows it for a click', () => {
     const message = 'Error: worker.evaluate: Error: fake t3 supports only `thread`';
     expect(failureNote({ automatic: true, message })).toBeUndefined();

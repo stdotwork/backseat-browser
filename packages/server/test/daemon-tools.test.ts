@@ -263,4 +263,51 @@ describe('browser tools through the daemon', () => {
     control.send(big);
     expect(await controlClosed).toBe(1009);
   });
+
+  it('keeps each session bound to the browser it registered with when a second browser connects', async () => {
+    const handle = await start();
+    const browserA = await open(handle, EXTENSION_ORIGIN);
+    const seenA: string[] = [];
+    browserA.on('message', (data) => {
+      const message = JSON.parse(data.toString()) as Record<string, unknown>;
+      seenA.push(String(message.method));
+      browserA.send(
+        JSON.stringify({
+          type: 'browser.response',
+          protocolVersion: PROTOCOL_VERSION,
+          requestId: message.requestId,
+          ok: true,
+          result: message.method === 'tabs.list' ? { tabs: [{ id: 1, title: 'A', url: 'http://a.test/', active: true }] } : { registered: true },
+        }),
+      );
+    });
+    const { socket, session } = await register(handle, 'Pinned');
+
+    // A second browser connects after registration; the pinned session should stay on browserA.
+    const browserB = await open(handle, EXTENSION_ORIGIN);
+    const seenB: string[] = [];
+    browserB.on('message', (data) => {
+      const message = JSON.parse(data.toString()) as Record<string, unknown>;
+      seenB.push(String(message.method));
+      browserB.send(
+        JSON.stringify({
+          type: 'browser.response',
+          protocolVersion: PROTOCOL_VERSION,
+          requestId: message.requestId,
+          ok: true,
+          result: message.method === 'tabs.list' ? { tabs: [{ id: 2, title: 'B', url: 'http://b.test/', active: true }] } : { registered: true },
+        }),
+      );
+    });
+
+    const reply = await control(socket, session, { method: 'tabs', params: {} });
+    expect(reply).toMatchObject({ ok: true, result: { content: [{ type: 'text', text: '1 [current] A — http://a.test/' }] } });
+    expect(seenB).toEqual([]);
+
+    // Closing the control connection sends session.unregister to browserA, not browserB.
+    socket.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(seenA).toContain('session.unregister');
+    expect(seenB).toEqual([]);
+  });
 });

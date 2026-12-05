@@ -307,7 +307,8 @@ export class ChromeSitePermissionStore implements SitePermissionStore {
 
   async set(origin: string, setting: SitePermission): Promise<void> {
     await this.mutate((sites) => {
-      sites[origin] = setting;
+      if (setting === 'ask') delete sites[origin];
+      else sites[origin] = setting;
     });
   }
 

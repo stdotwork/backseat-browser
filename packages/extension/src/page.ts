@@ -341,6 +341,12 @@ export function forgetOwnerFilled(tabId: number): void {
   ownerFilled.delete(tabId);
 }
 
+export function replaceOwnerFilledTab(addedTabId: number, removedTabId: number): void {
+  const entry = ownerFilled.get(removedTabId);
+  ownerFilled.delete(removedTabId);
+  if (entry !== undefined) ownerFilled.set(addedTabId, entry);
+}
+
 /** `inspectFields`, with the fields the owner filled on this document answered as secrets. */
 async function inspectWithOwnerFilled(tabId: number, epoch: number, backendIds: number[]): Promise<Array<FieldAnswer | undefined>> {
   const answers = await inspectFields(tabId, backendIds);

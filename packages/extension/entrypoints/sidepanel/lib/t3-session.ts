@@ -10,6 +10,7 @@ import { panel, readStored, removeStored, writeStored } from './api';
 
 const SESSION_KEY = 't3.session';
 const RENEW_BEFORE_MS = 10 * 60_000;
+let renewing: { origin: string; accessToken: string; promise: Promise<T3Session> } | undefined;
 
 export interface T3Session {
   origin: string;
@@ -100,6 +101,7 @@ export async function pairWithT3(): Promise<T3Session> {
 }
 
 export async function forgetSession(): Promise<void> {
+  renewing = undefined;
   await removeStored(SESSION_KEY);
   await withKeys('readwrite', (store) => store.delete('dpop')).catch(() => undefined);
 }
@@ -111,16 +113,25 @@ function refusal(reply: Extract<T3SessionReply, { outcome: 'refused' | 'moved' }
 
 async function fresh(session: T3Session, keys: CryptoKeyPair): Promise<T3Session> {
   if (session.expiresAt - Date.now() > RENEW_BEFORE_MS) return session;
-  const reply = await panel<T3SessionReply>({
-    type: 'panel.t3Session',
-    kind: 'renew',
-    origin: session.origin,
-    accessToken: session.accessToken,
-    dpop: await proof(keys, 'POST', `${session.origin}/oauth/token`),
+  if (renewing !== undefined && renewing.origin === session.origin && renewing.accessToken === session.accessToken) {
+    return await renewing.promise;
+  }
+  const promise = (async (): Promise<T3Session> => {
+    const reply = await panel<T3SessionReply>({
+      type: 'panel.t3Session',
+      kind: 'renew',
+      origin: session.origin,
+      accessToken: session.accessToken,
+      dpop: await proof(keys, 'POST', `${session.origin}/oauth/token`),
+    });
+    if (reply.outcome === 'refused' || reply.outcome === 'moved') throw refusal(reply);
+    if (reply.outcome !== 'token') throw new Error('T3 sent no new session.');
+    return await keep({ origin: session.origin, accessToken: reply.accessToken, expiresAt: Date.now() + reply.expiresIn * 1000 });
+  })().finally(() => {
+    if (renewing?.promise === promise) renewing = undefined;
   });
-  if (reply.outcome === 'refused' || reply.outcome === 'moved') throw refusal(reply);
-  if (reply.outcome !== 'token') throw new Error('T3 sent no new session.');
-  return await keep({ origin: session.origin, accessToken: reply.accessToken, expiresAt: Date.now() + reply.expiresIn * 1000 });
+  renewing = { origin: session.origin, accessToken: session.accessToken, promise };
+  return await promise;
 }
 
 /** A one-use WebSocket address for T3's RPC endpoint, renewing the session first when it is close to expiry. */

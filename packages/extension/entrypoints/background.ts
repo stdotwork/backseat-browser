@@ -13,24 +13,25 @@ import {
 } from '@backseat-browser/protocol';
 import { defineBackground } from 'wxt/utils/define-background';
 
-import { initCdp } from '../src/cdp';
+import { detectBrowserName, resolveBrowserId } from '../src/browser-identity';
+import { initCdp, replaceCdpTab } from '../src/cdp';
 import { cancelPick, initElementPick } from '../src/element-pick';
 import { pickPortTab } from '../src/pick-port';
 import { handleDaemonReply, noteDaemonClose, noteDaemonProblem, noteSocketClosed, setDaemonConnector, setDaemonSocket } from '../src/daemon-link';
 import { forgetClosedTab, loadOpenerTrees, noteOpenedTab, replaceTreeTab } from '../src/opened-tabs';
 import { forgetOwnerUse, replaceOwnerUseTab } from '../src/owner-use';
-import { forgetOwnerFilled } from '../src/page';
+import { forgetOwnerFilled, replaceOwnerFilledTab } from '../src/page';
 import { handlePanelRequest } from '../src/panel';
 import { isSidePanelSender } from '../src/panel-security';
 import { forgetPanelTab, keepPanelOnItsTab, openPanelOn } from '../src/panel-tab';
 import { originOf } from '../src/permissions';
 import { handleRequest } from '../src/requests';
-import { sessionStore } from '../src/runtime';
+import { claimStore, resetPermissionBadge, sessionStore } from '../src/runtime';
 import { forgetSecrets, noteCommitted, replaceSecretsTab } from '../src/secret-text';
 import { adoptPopupTab } from '../src/tabs';
 
-const browserId = crypto.randomUUID();
-const browserName = navigator.userAgent.includes('Brave') ? 'Brave' : 'Chromium';
+const browserName = detectBrowserName();
+const RECONNECT_ALARM = 'daemon.reconnect';
 
 export default defineBackground(() => {
   let socket: WebSocket | undefined;
@@ -88,6 +89,10 @@ export default defineBackground(() => {
     keepaliveTimer = undefined;
   };
 
+  const clearReconnectAlarm = (): void => {
+    void Promise.resolve(chrome.alarms?.clear?.(RECONNECT_ALARM)).catch(() => undefined);
+  };
+
   const scheduleReconnect = (): void => {
     clearKeepalive();
     socket = undefined;
@@ -95,13 +100,16 @@ export default defineBackground(() => {
     const delay = Math.min(30_000, 500 * 2 ** Math.min(reconnectAttempt, 6)) + Math.random() * 250;
     reconnectAttempt += 1;
     reconnectTimer = setTimeout(() => void connect(), delay);
+    if (delay >= 1_000) {
+      void Promise.resolve(chrome.alarms?.create?.(RECONNECT_ALARM, { when: Date.now() + delay })).catch(() => undefined);
+    }
   };
 
   const connect = async (): Promise<void> => {
     if (connecting || (socket !== undefined && socket.readyState <= WebSocket.OPEN)) return;
     connecting = true;
     try {
-      const configuration = await nativeConfiguration();
+      const [configuration, browserId] = await Promise.all([nativeConfiguration(), resolveBrowserId()]);
       const url = new URL(`ws://127.0.0.1:${configuration.port}/`);
       url.searchParams.set('token', configuration.token);
       const current = new WebSocket(url);
@@ -113,6 +121,7 @@ export default defineBackground(() => {
       current.addEventListener('open', () => {
         wasOpen = true;
         reconnectAttempt = 0;
+        clearReconnectAlarm();
         setDaemonSocket(current);
         const hello: BrowserHelloMessage = {
           type: 'browser.hello',
@@ -162,6 +171,10 @@ export default defineBackground(() => {
   };
 
   setDaemonConnector(() => void connect());
+  void resetPermissionBadge().catch(() => undefined);
+  chrome.alarms?.onAlarm?.addListener((alarm) => {
+    if (alarm.name === RECONNECT_ALARM) void connect();
+  });
   initCdp();
   // Open panels ask again at once when a pick starts, ends or is captured.
   initElementPick(() => void Promise.resolve(chrome.runtime.sendMessage({ type: 'panel.changed' })).catch(() => undefined));
@@ -214,6 +227,10 @@ export default defineBackground(() => {
   chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
     replaceTreeTab(addedTabId, removedTabId);
     replaceSecretsTab(addedTabId, removedTabId);
+    replaceOwnerFilledTab(addedTabId, removedTabId);
+    replaceCdpTab(addedTabId, removedTabId);
+    void sessionStore.replaceTab(addedTabId, removedTabId).catch(() => undefined);
+    void claimStore.replaceTab(addedTabId, removedTabId).catch(() => undefined);
     // The owner sees one tab: a mark on the one swapped out stays on the one that took its place.
     void replaceOwnerUseTab(addedTabId, removedTabId).catch(() => undefined);
   });
