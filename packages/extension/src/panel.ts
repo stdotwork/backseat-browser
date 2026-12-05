@@ -1,5 +1,6 @@
 import {
   claimNote,
+  isSetupAgent,
   type AgentConversation,
   type AgentImage,
   type AgentsStatus,
@@ -450,7 +451,7 @@ function parsePanelRequest(value: unknown): PanelRequest {
     return { type: candidate.type };
   }
   if (candidate.type === 'panel.setup') return { type: 'panel.setup', refresh: candidate.refresh === true };
-  if (candidate.type === 'panel.addAgent' && (candidate.agent === 'claude' || candidate.agent === 'codex')) {
+  if (candidate.type === 'panel.addAgent' && isSetupAgent(candidate.agent)) {
     return { type: 'panel.addAgent', agent: candidate.agent };
   }
   if ((candidate.type === 'panel.agentGet' || candidate.type === 'panel.agentStop') && typeof candidate.id === 'string') {

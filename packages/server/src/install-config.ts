@@ -5,41 +5,131 @@ export interface McpCommand {
   args: string[];
 }
 
-export const CLAUDE_SERVER_NAME = 'backseat-browser';
-export const CODEX_SERVER_NAME = 'backseat-browser';
+export const SERVER_NAME = 'backseat-browser';
+export const CLAUDE_SERVER_NAME = SERVER_NAME;
+export const CODEX_SERVER_NAME = SERVER_NAME;
 /**
  * How long Codex waits for one Backseat Browser tool call. Its default is 60 seconds and a browser prompt waits up to 300, so the
  * entry sets 330, as direct runs do (`agents/commands.ts`): longer than Backseat Browser's own 310-second wait, so its error comes first.
  */
 export const CODEX_TOOL_TIMEOUT_SEC = 330;
 
-export function addClaudeServer(source: string, server: McpCommand): string {
-  const config = parseClaudeConfig(source);
-  const mcpServers = ensureMcpServers(config);
-  mcpServers[CLAUDE_SERVER_NAME] = {
-    type: 'stdio',
-    command: server.command,
-    args: server.args,
-    env: {},
-  };
+export type JsonConfigFormat = 'claude' | 'mcpServers' | 'vscode' | 'opencode';
+
+interface JsonFormatSpec {
+  containerKey: string;
+  entry: (server: McpCommand) => Record<string, unknown>;
+}
+
+const JSON_FORMATS: Record<JsonConfigFormat, JsonFormatSpec> = {
+  claude: {
+    containerKey: 'mcpServers',
+    entry: (server) => ({
+      type: 'stdio',
+      command: server.command,
+      args: server.args,
+      env: {},
+    }),
+  },
+  mcpServers: {
+    containerKey: 'mcpServers',
+    entry: (server) => ({
+      command: server.command,
+      args: server.args,
+    }),
+  },
+  vscode: {
+    containerKey: 'servers',
+    entry: (server) => ({
+      type: 'stdio',
+      command: server.command,
+      args: server.args,
+    }),
+  },
+  opencode: {
+    containerKey: 'mcp',
+    entry: (server) => ({
+      type: 'local',
+      command: [server.command, ...server.args],
+      enabled: true,
+    }),
+  },
+};
+
+export function addJsonServer(
+  source: string,
+  server: McpCommand,
+  format: JsonConfigFormat,
+  clientLabel = 'Agent',
+): string {
+  const spec = JSON_FORMATS[format];
+  const config = parseJsonConfig(source, clientLabel);
+  const container = ensureObjectKey(config, spec.containerKey);
+  container[SERVER_NAME] = spec.entry(server);
   return `${JSON.stringify(config, null, 2)}\n`;
+}
+
+export function removeJsonServer(
+  source: string,
+  format: JsonConfigFormat,
+  clientLabel = 'Agent',
+): string {
+  const spec = JSON_FORMATS[format];
+  const config = parseJsonConfig(source, clientLabel);
+  const container = config[spec.containerKey];
+  if (!isRecord(container) || !Object.hasOwn(container, SERVER_NAME)) return source;
+  delete container[SERVER_NAME];
+  return `${JSON.stringify(config, null, 2)}\n`;
+}
+
+export function hasJsonServer(
+  source: string,
+  format: JsonConfigFormat,
+  clientLabel = 'Agent',
+): boolean {
+  const spec = JSON_FORMATS[format];
+  const config = parseJsonConfig(source, clientLabel);
+  const container = config[spec.containerKey];
+  return isRecord(container) && Object.hasOwn(container, SERVER_NAME);
+}
+
+export function addClaudeServer(source: string, server: McpCommand): string {
+  return addJsonServer(source, server, 'claude', 'Claude Code');
 }
 
 export function removeClaudeServer(source: string): string {
-  const config = parseClaudeConfig(source);
-  const mcpServers = config.mcpServers;
-  if (!isRecord(mcpServers) || !Object.hasOwn(mcpServers, CLAUDE_SERVER_NAME)) return source;
-  delete mcpServers[CLAUDE_SERVER_NAME];
-  return `${JSON.stringify(config, null, 2)}\n`;
+  return removeJsonServer(source, 'claude', 'Claude Code');
+}
+
+export function parseClaudeConfig(source: string): Record<string, unknown> {
+  return parseJsonConfig(source, 'Claude Code');
+}
+
+export function parseJsonConfig(source: string, clientLabel = 'Agent'): Record<string, unknown> {
+  const parsed: unknown = source.trim() === '' ? {} : JSON.parse(source);
+  if (!isRecord(parsed)) throw new Error(`${clientLabel} config must contain a JSON object`);
+  return parsed;
+}
+
+function ensureObjectKey(config: Record<string, unknown>, key: string): Record<string, unknown> {
+  const existing = config[key];
+  if (existing === undefined) {
+    const created: Record<string, unknown> = {};
+    config[key] = created;
+    return created;
+  }
+  if (!isRecord(existing)) throw new Error(`${key} must be an object`);
+  return existing;
 }
 
 export function addCodexServer(source: string, server: McpCommand): string {
-  const block = codexServerBlock(server);
+  const eol = lineEnding(source);
+  const block = codexServerBlock(server, eol);
   const range = findCodexServerRange(source);
-  if (range === undefined) return appendCodexServer(source, block);
-  const before = ensureBlankLineBefore(source.slice(0, range.start));
+  if (range === undefined) return appendCodexServer(source, block, eol);
+  const before = ensureLineEnd(source.slice(0, range.start), eol);
   const after = removeCodexServer(source.slice(range.end));
-  return `${before}${block}${ensureBlankLineAfter(after)}`;
+  return `${before}${block}${ensureBlankLineAfter(after, eol)}`;
 }
 
 /**
@@ -49,23 +139,29 @@ export function addCodexServer(source: string, server: McpCommand): string {
 export function ensureCodexToolTimeout(source: string): string {
   const range = findCodexServerRange(source);
   if (range === undefined) return source;
+  const eol = lineEnding(source);
   let inMain = false;
   let insertAt: number | undefined;
-  for (const line of linesWithOffsets(source.slice(range.start, range.end))) {
-    const key = tableKey(line.text);
+  for (const line of scanTomlLines(source.slice(range.start, range.end))) {
+    const key = line.inMultiline ? undefined : tableKey(line.text);
     if (key !== undefined) {
       if (inMain) break;
       inMain = key.replace(/["'\s]/g, '') === `mcp_servers.${CODEX_SERVER_NAME}`;
       if (inMain) insertAt = range.start + line.start + line.text.length;
     } else if (inMain) {
-      const text = line.text.trim();
-      if (/^tool_timeout_sec\s*=/.test(text)) return source;
-      if (text !== '' && !text.startsWith('#')) insertAt = range.start + line.start + line.text.length;
+      if (line.inMultiline) {
+        insertAt = range.start + line.start + line.text.length;
+      } else {
+        const text = line.text.trim();
+        if (/^tool_timeout_sec\s*=/.test(text)) return source;
+        if (text !== '' && !text.startsWith('#')) insertAt = range.start + line.start + line.text.length;
+      }
     }
   }
   if (insertAt === undefined) return source;
   const before = source.slice(0, insertAt);
-  return `${before}${before.endsWith('\n') ? '' : '\n'}tool_timeout_sec = ${CODEX_TOOL_TIMEOUT_SEC}\n${source.slice(insertAt)}`;
+  const prefix = before.endsWith('\n') ? '' : eol;
+  return `${before}${prefix}tool_timeout_sec = ${CODEX_TOOL_TIMEOUT_SEC}${eol}${source.slice(insertAt)}`;
 }
 
 export function removeCodexServer(source: string): string {
@@ -75,35 +171,19 @@ export function removeCodexServer(source: string): string {
     if (range === undefined) return current;
     const before = current.slice(0, range.start);
     const after = current.slice(range.end);
-    current = after.length === 0 ? before.replace(/\n\n$/, '\n') : `${before}${after}`;
+    current = after.length === 0 ? before.replace(/(\r?\n)\1$/, '$1') : `${before}${after}`;
   }
 }
 
-function codexServerBlock(server: McpCommand): string {
+function codexServerBlock(server: McpCommand, eol: string): string {
   const args = server.args.map(tomlString).join(', ');
-  return `[mcp_servers.${CODEX_SERVER_NAME}]\ncommand = ${tomlString(server.command)}\nargs = [${args}]\ntool_timeout_sec = ${CODEX_TOOL_TIMEOUT_SEC}\n`;
-}
-
-export function parseClaudeConfig(source: string): Record<string, unknown> {
-  const parsed: unknown = source.trim() === '' ? {} : JSON.parse(source);
-  if (!isRecord(parsed)) throw new Error('Claude Code config must contain a JSON object');
-  return parsed;
-}
-
-function ensureMcpServers(config: Record<string, unknown>): Record<string, unknown> {
-  const existing = config.mcpServers;
-  if (existing === undefined) {
-    const created: Record<string, unknown> = {};
-    config.mcpServers = created;
-    return created;
-  }
-  if (!isRecord(existing)) throw new Error('mcpServers must be an object');
-  return existing;
+  return `[mcp_servers.${CODEX_SERVER_NAME}]${eol}command = ${tomlString(server.command)}${eol}args = [${args}]${eol}tool_timeout_sec = ${CODEX_TOOL_TIMEOUT_SEC}${eol}`;
 }
 
 export function findCodexServerRange(source: string): { start: number; end: number } | undefined {
-  const lines = linesWithOffsets(source);
+  const lines = scanTomlLines(source);
   const first = lines.findIndex((line) => {
+    if (line.inMultiline) return false;
     const key = tableKey(line.text);
     return key !== undefined && isBackseatBrowserHeader(key);
   });
@@ -111,41 +191,141 @@ export function findCodexServerRange(source: string): { start: number; end: numb
 
   let boundary = lines.length;
   for (let index = first + 1; index < lines.length; index += 1) {
-    const key = tableKey(lines[index]?.text ?? '');
+    const line = lines[index];
+    if (line === undefined || line.inMultiline) continue;
+    const key = tableKey(line.text);
     if (key !== undefined && !isBackseatBrowserHeader(key)) {
       boundary = index;
-      while (boundary > first + 1 && (lines[boundary - 1]?.text.trimStart().startsWith('#') ?? false)) {
+      while (
+        boundary > first + 1 &&
+        !(lines[boundary - 1]?.inMultiline ?? false) &&
+        (lines[boundary - 1]?.text.trimStart().startsWith('#') ?? false)
+      ) {
         boundary -= 1;
       }
       break;
     }
   }
 
-  let start = first;
-  while (start > 0 && (lines[start - 1]?.text.trimStart().startsWith('#') ?? false)) {
-    start -= 1;
-  }
-
   return {
-    start: lines[start]?.start ?? 0,
+    start: lines[first]?.start ?? 0,
     end: boundary < lines.length ? (lines[boundary]?.start ?? source.length) : source.length,
   };
 }
 
-function appendCodexServer(source: string, block: string): string {
+function lineEnding(source: string): '\r\n' | '\n' {
+  return source.includes('\r\n') ? '\r\n' : '\n';
+}
+
+function appendCodexServer(source: string, block: string, eol: string): string {
   if (source === '') return block;
-  return `${ensureBlankLineBefore(source)}${block}`;
+  return `${ensureBlankLineBefore(source, eol)}${block}`;
 }
 
-function ensureBlankLineBefore(value: string): string {
-  if (value === '') return '';
-  if (value.endsWith('\n\n')) return value;
-  return value.endsWith('\n') ? `${value}\n` : `${value}\n\n`;
+function ensureLineEnd(value: string, eol: string): string {
+  if (value === '' || value.endsWith('\n')) return value;
+  return `${value}${eol}`;
 }
 
-function ensureBlankLineAfter(value: string): string {
+function ensureBlankLineBefore(value: string, eol: string): string {
   if (value === '') return '';
-  return value.startsWith('\n') ? value : `\n${value}`;
+  if (value.endsWith('\r\n\r\n') || value.endsWith('\n\n')) return value;
+  return value.endsWith('\n') ? `${value}${eol}` : `${value}${eol}${eol}`;
+}
+
+function ensureBlankLineAfter(value: string, eol: string): string {
+  if (value === '') return '';
+  return value.startsWith('\r\n') || value.startsWith('\n') ? value : `${eol}${value}`;
+}
+
+type MultilineQuote = '"""' | "'''";
+
+interface TomlLine {
+  text: string;
+  start: number;
+  inMultiline: boolean;
+}
+
+function scanTomlLines(source: string): TomlLine[] {
+  const raw = linesWithOffsets(source);
+  const lines: TomlLine[] = [];
+  let multiline: MultilineQuote | undefined;
+  for (const entry of raw) {
+    lines.push({ text: entry.text, start: entry.start, inMultiline: multiline !== undefined });
+    multiline = advanceTomlMultiline(entry.text, multiline);
+  }
+  return lines;
+}
+
+function advanceTomlMultiline(line: string, state: MultilineQuote | undefined): MultilineQuote | undefined {
+  let multiline = state;
+  let index = 0;
+  while (index < line.length) {
+    const ch = line[index];
+    if (multiline === '"""') {
+      if (ch === '\\') {
+        index += 2;
+        continue;
+      }
+      if (line.startsWith('"""', index)) {
+        let end = index + 3;
+        while (end < line.length && line[end] === '"' && end - index < 5) end += 1;
+        multiline = undefined;
+        index = end;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (multiline === "'''") {
+      if (line.startsWith("'''", index)) {
+        let end = index + 3;
+        while (end < line.length && line[end] === "'" && end - index < 5) end += 1;
+        multiline = undefined;
+        index = end;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (ch === '#') break;
+    if (line.startsWith('"""', index)) {
+      multiline = '"""';
+      index += 3;
+      continue;
+    }
+    if (line.startsWith("'''", index)) {
+      multiline = "'''";
+      index += 3;
+      continue;
+    }
+    if (ch === '"') {
+      index += 1;
+      while (index < line.length) {
+        if (line[index] === '\\') index += 2;
+        else if (line[index] === '"') {
+          index += 1;
+          break;
+        } else {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === "'") {
+      index += 1;
+      while (index < line.length) {
+        if (line[index] === "'") {
+          index += 1;
+          break;
+        }
+        index += 1;
+      }
+      continue;
+    }
+    index += 1;
+  }
+  return multiline;
 }
 
 function linesWithOffsets(source: string): Array<{ text: string; start: number }> {

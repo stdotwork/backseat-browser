@@ -57,14 +57,17 @@ bundler):
   `STORE_EXTENSION_ID` once set in `packages/protocol/src/index.ts`).
 - It stops a running daemon whose `daemon.json` shows another helper or protocol version (after an authenticated
   health check, so a reused process number is never signalled), so the browser's next connection starts the new one.
-- `--agents` also adds Backseat Browser to Claude Code and Codex when found; the panel's Add buttons do the same one
-  agent at a time (`Setup.addAgent`). The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed
-  file on Windows, never a checkout path or the npx cache. `--print` describes without writing.
+- `--agents` also adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex,
+  Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity); the panel's Add buttons do the same
+  one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
+  The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed file on Windows, never a checkout path
+  or the npx cache. `--print` describes without writing.
 - `uninstall` (also from the installed `backseat-browser`) first removes every registration in `install.json` and the
   usual places and the native host launcher, so the browser can no longer start the helper, then stops the daemon,
   removes agent entries, the helper folder, stops a daemon that started in between, and removes the state folder; a
-  manifest that is not Backseat Browser's is left alone. With `--claude` or `--codex` it removes only those agents'
-  entries and keeps the rest, which the other agent and the browser still use.
+  manifest that is not Backseat Browser's is left alone. With one or more client flags (`--claude`, `--codex`,
+  `--claude-desktop`, `--cursor`, `--windsurf`, `--vscode`, `--opencode`, `--gemini`, `--antigravity`) it removes only
+  those entries and keeps the rest, which other clients and the browser still use.
 - With no browser link written, `setup` says how to name one (`--browser`, `--user-data-dir`) and exits 1. `--help`,
   `-h` and `help` print usage and exit 0, for the program and for each command.
 

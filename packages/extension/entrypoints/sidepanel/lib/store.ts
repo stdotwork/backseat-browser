@@ -19,6 +19,7 @@ import type { HelperState } from '../../../src/daemon-link';
 export interface SetupState {
   agents: SetupAgent[];
   t3: { state: T3RunState; origin?: string };
+  server?: { command: string; args: string[] };
 }
 
 export interface AutoAllowed {

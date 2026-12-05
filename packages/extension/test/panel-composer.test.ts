@@ -197,7 +197,9 @@ describe('the composer chip and the running header', () => {
   it('names the agent when a direct run uses the agent\'s own default model, and the model when it is known', () => {
     expect(choiceLabel(direct, { provider: 'claude', model: '', options: {} }).name).toBe('Claude Code');
     expect(choiceLabel(direct, { provider: 'codex', model: '', options: {} }).name).toBe('Codex');
-    expect(choiceLabel(direct, { provider: 'claude', model: 'claude-opus-5-5', options: {} }).name).toBe('Opus 5.5');
+    expect(choiceLabel(direct, { provider: 'claude', model: 'opus', options: {} }).name).toBe('Opus');
+    expect(choiceLabel(direct, { provider: 'claude', model: 'sonnet', options: {} }).name).toBe('Sonnet');
+    expect(choiceLabel(direct, { provider: 'claude', model: 'haiku', options: {} }).name).toBe('Haiku');
     expect(choiceLabel(direct, { provider: 'codex', model: 'gpt-5.2-codex', options: {} }).name).toBe('gpt-5.2-codex');
     const t3Default = [{ id: 'claudeAgent', name: 'Claude', driver: 'claudeAgent', models: [{ slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', shortName: 'Opus 5.5', options: [], isDefault: true }] }];
     expect(choiceLabel(t3Default, { provider: 'claudeAgent', model: 'claude-opus-5-5', options: {} }).name).toBe('Opus 5.5');

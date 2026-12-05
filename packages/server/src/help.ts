@@ -1,6 +1,7 @@
 // What `backseat-browser --help` prints. This file imports nothing, so asking for help loads no other part of the program.
 
 const BROWSERS = 'chromium|chrome|brave|edge|vivaldi';
+const AGENT_FLAGS = '--claude, --codex, --claude-desktop, --cursor, --windsurf, --vscode, --opencode, --gemini, --antigravity';
 
 const TOP = `backseat-browser: gives your coding agents your own browser as MCP tools.
 
@@ -30,29 +31,30 @@ Options:
   --user-data-dir <folder>
                       Also link the browser that uses this profile folder; repeat for more. Browsers running headless or
                       from a temporary folder are skipped unless you name their folder here.
-  --agents            Also add Backseat Browser to Claude Code and Codex, when found.
+  --agents            Also add Backseat Browser to supported MCP agents found on this machine.
   --print             Say what would be done and change nothing.
   -h, --help          Show this help.
 
 Exits 1 when no browser link was written.
 `,
-  uninstall: `Usage: backseat-browser uninstall [--claude] [--codex]
+  uninstall: `Usage: backseat-browser uninstall [--<agent>]...
 
 With no option, removes everything setup added: agent entries, browser links, the helper and its state, and stops the
-background program. With --claude or --codex, removes only that agent's entry and keeps all the rest.
+background program. With one or more agent flags, removes only those agents' entries and keeps all the rest.
 
 Options:
-  --claude      Remove only the Claude Code entry.
-  --codex       Remove only the Codex entry.
+  ${AGENT_FLAGS}
+                Remove only the named agent's entry.
   -h, --help    Show this help.
 `,
   install: `Usage: backseat-browser install [options]
 
-For developers working from a checkout: registers this checkout's \`backseat-browser mcp\` with Claude Code and Codex, and the native
+For developers working from a checkout: registers this checkout's \`backseat-browser mcp\` with supported MCP agents, and the native
 host with the browsers found. Users run \`backseat-browser setup\` instead.
 
 Options:
-  --claude, --codex   Register only these agents (default: every agent found).
+  ${AGENT_FLAGS}
+                      Register only these agents (default: every supported agent found).
   --browser <${BROWSERS}>
                       Register only this browser (default: every browser found).
   --print             Say what would be done and change nothing.

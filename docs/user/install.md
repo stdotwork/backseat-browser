@@ -74,7 +74,7 @@ Options for `setup` (to the test command, pass them as `| sh -s -- <options>`):
 | --- | --- |
 | `--browser <chromium\|chrome\|brave\|edge\|vivaldi>` | Register only this browser. Repeat for more. Use it when none is found. |
 | `--user-data-dir <folder>` | Also register the browser that uses this profile folder. Repeat for more. |
-| `--agents` | Also add Backseat Browser to Claude Code and Codex, when found. |
+| `--agents` | Also add Backseat Browser to supported MCP clients found on this machine. |
 | `--print` | Say what would be done and change nothing. |
 
 `setup` exits with status 1 when it registered no browser, and says which option to use.
@@ -93,15 +93,23 @@ name their folder this way.
 
 ## 3. Connect your agents
 
-### Claude Code and Codex
+### Supported MCP clients
 
-In the side panel, open **Settings → General → Connections** and press **Add** next to Claude Code or Codex, or
-pass `--agents` to `setup`. This adds a user-level MCP server named `backseat-browser` to that agent's own config
-(`~/.claude.json` for Claude Code; `~/.codex/config.toml` for Codex, or `$CODEX_HOME/config.toml` if that is set), so
-every session you start yourself gets the tools. Codex's entry sets a tool timeout of 330 seconds, because a call can
-wait for your answer to a prompt.
+In the side panel, open **Settings → General → Connections** and press **Add** next to any detected client, or pass
+`--agents` to `setup`. Backseat Browser supports:
 
-You do not need this for threads you start from the side panel: those get the tools by themselves.
+- **Claude Code** (`$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json`)
+- **Codex** (`$CODEX_HOME/config.toml` or `~/.codex/config.toml`, with `tool_timeout_sec = 330`)
+- **Claude Desktop** (`claude_desktop_config.json`)
+- **Cursor** (`~/.cursor/mcp.json`)
+- **Windsurf** (`~/.codeium/windsurf/mcp_config.json`)
+- **VS Code** (`Code/User/mcp.json`, under `servers`)
+- **OpenCode** (`$XDG_CONFIG_HOME/opencode/opencode.json` or `~/.config/opencode/opencode.json`, under `mcp`)
+- **Gemini CLI** (`~/.gemini/settings.json`)
+- **Antigravity** (`~/.gemini/antigravity/mcp_config.json`)
+
+This adds a user-level MCP server named `backseat-browser` to that client's config, so every session you start yourself
+gets the tools. You do not need this for threads you start from the side panel: those get the tools by themselves.
 
 ### T3 Code
 
@@ -156,9 +164,10 @@ On macOS the launcher is in `~/Library/Application Support/Backseat Browser`; on
 `backseat-browser.cmd` in `%LOCALAPPDATA%\Backseat Browser`. Once the package is on npm,
 `npx backseat-browser@latest uninstall` does the same.
 
-This removes everything `setup` added: the browser registrations, the Claude Code and Codex entries, the helper folder
-and its saved state, and stops the background program. To remove only one agent's entry and keep the rest, add
-`--claude` or `--codex`, or run `claude mcp remove -s user backseat-browser` or `codex mcp remove backseat-browser`.
+This removes everything `setup` added: the browser registrations, every supported agent entry, the helper folder
+and its saved state, and stops the background program. To remove only one client's entry and keep the rest, pass its
+flag (such as `--claude`, `--codex`, `--cursor`, `--vscode`, `--opencode`, `--windsurf`, `--claude-desktop`, `--gemini`
+or `--antigravity`), or run `claude mcp remove -s user backseat-browser` or `codex mcp remove backseat-browser`.
 
 Then remove the extension on the browser's extensions page.
 
