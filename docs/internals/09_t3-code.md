@@ -15,8 +15,8 @@ holds no session and is not connecting. A failed pairing is not tried again in t
 shows no error: the row stays the plain Connect row (`failureNote`), no banner, no loop; the error text shows only
 when the owner clicks Connect and that fails. A Disconnect holds until the panel is opened again. It is the same
 `t3.pair` as the click, so the daemon's process check applies to it unchanged, and with T3 stopped, missing or not
-checked it does nothing. Where Connect is unavailable (anything but Linux) the one attempt fails quietly and the row
-stays as it is.
+checked it does nothing. Where Connect is unavailable (platforms other than Linux, macOS and Windows) the one attempt
+fails quietly and the row stays as it is.
 
 Connect signs a DPoP proof and calls the daemon's `t3.pair`. The daemon checks that the recorded T3 process owns the
 listener, mints a five-minute pairing credential with `t3 auth pairing create`, and spends it at T3's `/oauth/token`
@@ -24,8 +24,8 @@ itself, so the credential never reaches the extension. The result is a DPoP-boun
 scopes, the same access T3's own apps get. The signing key is non-extractable and stays in the extension's IndexedDB;
 the token is in `chrome.storage.local`, renewed by T3 for up to 30 days. Renewal and WebSocket tickets go through the
 daemon's `t3.session`, which sends them with `confirmedFetch` and sends nothing when T3 now runs at another address
-than the stored one; the panel then asks the owner to connect again. Those requests are checked on Linux only, as
-`confirmedFetch` is, so Connect is unavailable elsewhere.
+than the stored one; the panel then asks the owner to connect again. Those requests are checked on Linux, macOS and
+Windows, as `confirmedFetch` is, and Connect is unavailable on other platforms.
 
 ## What is not checked: the WebSocket
 
@@ -40,13 +40,24 @@ but the panel no longer uses it.
 
 The address comes from `<T3 home>/userdata/server-runtime.json` (only `origin`, `pid` and `startedAt`; its server must
 be alive, and the address a loopback `http` one). Every request opens its own connection and is sent on it only after
-`/proc/net/tcp{,6}` and `/proc/<pid>/fd` show that the recorded pid accepted that connection and that the process did
-not start after T3's `startedAt` (`t3-connection.ts`). That comparison has no tolerance: the start time read from
-`/proc` is rounded down by at most 1.01 s, so a process started less than that after the record can still pass, and a
-forward wall-clock step after T3 started can refuse T3 until it restarts. A backward wall-clock step makes processes
-look as if they started earlier, so a process that reused T3's recorded pid could pass the start-time check; it still
-has to hold the accepted connection, and programs running as the owner are outside Backseat Browser's trust model
-anyway. Where there is no `/proc` (any platform but Linux), Backseat Browser sends nothing.
+the OS confirms that the recorded pid accepted that connection and that the process did not start after T3's
+`startedAt` (`t3-connection.ts`):
+
+- **Linux**: `/proc/net/tcp{,6}` and `/proc/<pid>/fd` confirm the recorded pid holds the accepted socket; `/proc/stat`
+  and `/proc/<pid>/stat` give the process start time rounded down by at most 1.01 s and never after the real start.
+- **macOS**: `/usr/sbin/lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED -Fn` confirms the recorded pid holds the
+  established connection; `/bin/ps -o lstart= -p <pid>` (run with `LC_ALL=C` and `TZ=UTC`) gives the process start time
+  rounded down to whole seconds (at most 1.0 s early and never after the real start).
+- **Windows**: `%SystemRoot%\System32\netstat.exe -ano -p TCP` (or `-p TCPv6` for IPv6) confirms the recorded pid owns
+  the connection regardless of Windows display language; PowerShell `(Get-Process -Id <pid>).StartTime` gives the UTC
+  start time with sub-millisecond precision.
+
+The start-time comparison has no extra tolerance: on Linux and macOS the reported start time is rounded down (by at most
+1.01 s on Linux and 1.0 s on macOS), so a process started less than that after the record can still pass, and a forward
+wall-clock step after T3 started can refuse T3 until it restarts. A backward wall-clock step makes processes look as if
+they started earlier, so a process that reused T3's recorded pid could pass the start-time check; it still has to hold
+the accepted connection, and programs running as the owner are outside Backseat Browser's trust model anyway. On any
+other platform, or whenever a lookup fails, Backseat Browser fails closed and sends nothing.
 
 ## Finding `t3`
 
@@ -89,8 +100,18 @@ MCP servers they start inherit it. When an MCP server registers it sends its pid
 its parent chain reaches the T3 server recorded in `server-runtime.json` (not started after its record) without
 passing through the daemon and without any process naming a different thread. A process with no id does not break the
 chain, because Codex's shared app-server has none. So a command an agent starts with another thread's id is refused,
-since its own shell names the real one, and a direct run from the panel never counts. Anything else, and every
-platform but Linux, means no thread and normal prompts.
+since its own shell names the real one, and a direct run from the panel never counts.
+
+- **Linux**: reads `/proc/<pid>/environ`, `/proc/<pid>/stat`, `/proc/<pid>/fd` and `/proc/net/tcp{,6}`.
+- **macOS**: uses `/usr/sbin/lsof` for the peer socket, `/bin/ps -o ppid=` for parents, `/bin/ps -o lstart=` for T3's
+  start time, and `/bin/ps eww -o command=` (stripping the command line from `ps ww -o command=`) for each process's
+  environment; fails closed if any process's environment cannot be read.
+- **Windows**: Windows does not expose another process's environment block without native memory reading
+  (`ReadProcessMemory` on the target's PEB), so `t3ThreadOfPeer` fails closed and returns no proven thread. Panel-started
+  T3 threads still bind their claim directly to `threadId`, so Full access works for panel-started threads on Windows
+  (via `t3.pair` and `t3.threadMode`), while unlinked T3 threads started outside the panel fall back to normal prompts.
+
+Anything else, and any platform outside Linux and macOS for unlinked threads, means no proven thread and normal prompts.
 
 This widens what Full access reaches. A process in a T3 terminal also carries that thread's id, so an agent the owner
 starts there counts as that thread. The check stops a mislabelled command, not a program running as the owner that
