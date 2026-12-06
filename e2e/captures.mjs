@@ -210,7 +210,7 @@ try {
 
   // The panel opens on the new-thread screen; until the helper connects, one setup card sits over a usable composer.
   const panel = await open();
-  await panel.locator('[data-setup-card]').getByText('Run this in a terminal').waitFor({ timeout: 20_000 });
+  await panel.locator('[data-setup-card]').getByText('Run this once in a terminal').waitFor({ timeout: 20_000 });
   await shoot(panel, '01-first-run-helper-missing');
   await panel.locator('.composer-input').fill(MESSAGE);
   await shoot(panel, '02-first-run-task-typed');
@@ -299,12 +299,12 @@ try {
   await panel.locator('.model-popover').waitFor();
   await shoot(panel, '08-model-picker-t3');
   await panel.keyboard.press('Escape');
-  await panel.locator('.hero-picker > button').click();
-  await panel.locator('.project-popover').getByText('No project').click().catch(() => undefined);
+  await panel.locator('.no-project-link').click().catch(() => undefined);
   await sleep(300);
   await panel.locator('.composer-input').fill(MESSAGE);
   await shoot(panel, '09-new-thread-t3-typed');
   await panel.locator('.composer-input').fill('');
+  if (await panel.locator('.project-popover').isVisible()) await panel.locator('.hero-picker > button').click();
 
   // ---- A real browser permission prompt from a connected agent session -----------------------------------------------
   ({ client: mcp } = await connectMcp(home, 'claude-code'));

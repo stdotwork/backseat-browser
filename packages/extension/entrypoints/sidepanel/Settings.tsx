@@ -22,10 +22,28 @@ import { t3, type T3State } from './lib/t3-client';
 import { currentPalette, freeThemeName, importCustomTheme, previewTheme, removeCustomTheme, saveCustomTheme, setScheme, setTheme, STOCK_THEME, useAppearance, type SchemeChoice } from './lib/theme';
 import { SITE_CHOICES, siteStatus } from './prompt-choices';
 import { AgentRow, HelperStep, T3Row } from './Setup';
-import { Bar, CloseButton } from './Frame';
+import { ApprovalStack } from './Approval';
+import { askerName, Bar, CloseButton } from './Frame';
+import { promptCardId, PromptCards, secretCardId } from './PromptCards';
 import { ICON, IconButton, timeAgo, useDismiss } from './ui';
 
 export type SettingsTab = 'general' | 'sites';
+
+/** Intercepts Escape while a sheet is open so it closes the sheet rather than all of Settings. */
+function useSheetEscape(onClose: () => void): void {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, []);
+}
 
 /** A sheet's bar: the panel's one bar, with the sheet's place under Settings and Close, as T3's dialogs have. */
 function SheetHead({ title, onClose }: { title: string; onClose: () => void }): ReactNode {
@@ -105,6 +123,7 @@ function ThemeEditor({ start, editing, onClose }: { start: ThemeDefinition | und
     previewTheme({ colors, appearance, ...(css === '' ? {} : { css }) });
   }, [colors, appearance, css]);
   useEffect(() => () => previewTheme(), []);
+  useSheetEscape(onClose);
   const save = (): void => {
     const { id, label } = freeThemeName(name, editing ? start?.id : undefined);
     const main: ThemeAppearance = both ? 'light' : appearance;
@@ -178,6 +197,9 @@ function ThemeEditor({ start, editing, onClose }: { start: ThemeDefinition | und
         </label>
       </div>
       <footer className="sheet-foot">
+        <button type="button" className="row-btn" onClick={onClose}>
+          Cancel
+        </button>
         <button type="button" className="primary-btn" onClick={save}>
           Save theme
         </button>
@@ -190,6 +212,7 @@ function ThemeImport({ onClose }: { onClose: () => void }): ReactNode {
   const [text, setText] = useState('');
   const [error, setError] = useState<string>();
   const file = useRef<HTMLInputElement>(null);
+  useSheetEscape(onClose);
   const add = (raw: string): void => {
     try {
       importCustomTheme(parseThemeFile(JSON.parse(raw)));
@@ -202,14 +225,16 @@ function ThemeImport({ onClose }: { onClose: () => void }): ReactNode {
     <div className="sheet" role="dialog" aria-label="Add theme">
       <SheetHead title="Add theme" onClose={onClose} />
       <div className="sheet-body">
-        <p className="muted-line">Import a theme file exported from T3 Code.</p>
+        <p className="muted-line">Import a theme file exported from T3 Code or Backseat Browser.</p>
         <input
           ref={file}
           type="file"
           accept=".json,application/json"
           hidden
           onChange={(event) => {
-            void event.target.files?.[0]?.text().then(add);
+            const picked = event.target.files?.[0];
+            event.target.value = '';
+            void picked?.text().then(add);
           }}
         />
         <button type="button" className="row-btn wide" onClick={() => file.current?.click()}>
@@ -222,6 +247,9 @@ function ThemeImport({ onClose }: { onClose: () => void }): ReactNode {
         {error === undefined ? null : <p className="error-line">{error}</p>}
       </div>
       <footer className="sheet-foot">
+        <button type="button" className="row-btn" onClick={onClose}>
+          Cancel
+        </button>
         <button type="button" className="primary-btn" disabled={text.trim() === ''} onClick={() => add(text)}>
           Add theme
         </button>
@@ -252,7 +280,7 @@ function exportTheme(theme: ThemeDefinition): void {
   link.href = url;
   link.download = `${theme.id}.json`;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function Appearance(): ReactNode {
@@ -429,8 +457,8 @@ function Sites({ live, state }: { live: LiveState; state: T3State }): ReactNode 
         <>
           <h3>Recently allowed by Full access</h3>
           <ul className="auto-list">
-            {recent.map((entry) => (
-              <li key={`${entry.at}-${entry.tabId}-${entry.tool}`}>
+            {recent.map((entry, index) => (
+              <li key={`${entry.at}-${entry.tabId}-${entry.tool}-${index}`}>
                 <span>
                   {TOOL_WORDS[entry.tool] ?? entry.tool} <strong>{hostOf(entry.origin)}</strong>
                 </span>
@@ -565,28 +593,44 @@ export function Settings({
   onClose: () => void;
 }): ReactNode {
   return (
-    <div className="screen">
-      {/* T3's settings bar: "Settings / <page>" and Close, with no sidebar toggle. */}
-      <Bar crumbs={['Settings', TABS.find((entry) => entry.id === tab)?.label ?? 'General']} actions={<CloseButton label="Close settings" id="btn-settings-back" onClick={onClose} />} />
-      <nav className="settings-tabs" aria-label="Settings">
-        {TABS.map((entry) => (
-          <button type="button" key={entry.id} className={entry.id === tab ? 'active' : ''} aria-current={entry.id === tab ? 'page' : undefined} onClick={() => onTab(entry.id)}>
-            {entry.label}
-          </button>
-        ))}
-      </nav>
-      <div className="settings-scroll" data-settings-page-scroll>
-        {tab === 'general' ? (
-          <>
-            <div className="settings-page settings-top">
-              {state.status === 'ready' ? <DefaultProject state={state} /> : null}
-              <Connections live={live} state={state} startOpen={connections === true} />
-            </div>
-            <Appearance />
-          </>
+    <ApprovalStack
+      order={[...live.prompts.map((prompt) => promptCardId(prompt.id)), ...live.secrets.map((request) => secretCardId(request.id))]}
+      keys={live.prompts.map((prompt) => promptCardId(prompt.id))}
+    >
+      <div className="screen">
+        {/* T3's settings bar: "Settings / <page>" and Close, with no sidebar toggle. */}
+        <Bar crumbs={['Settings', TABS.find((entry) => entry.id === tab)?.label ?? 'General']} actions={<CloseButton label="Close settings" id="btn-settings-back" onClick={onClose} />} />
+        <nav className="settings-tabs" aria-label="Settings">
+          {TABS.map((entry) => (
+            <button type="button" key={entry.id} className={entry.id === tab ? 'active' : ''} aria-current={entry.id === tab ? 'page' : undefined} onClick={() => onTab(entry.id)}>
+              {entry.label}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-scroll" data-settings-page-scroll>
+          {tab === 'general' ? (
+            <>
+              <div className="settings-page settings-top">
+                {state.status === 'ready' ? <DefaultProject state={state} /> : null}
+                <Connections live={live} state={state} startOpen={connections === true} />
+              </div>
+              <Appearance />
+            </>
+          ) : null}
+          {tab === 'sites' ? <Sites live={live} state={state} /> : null}
+        </div>
+        {live.prompts.length > 0 || live.secrets.length > 0 ? (
+          <div className="dock">
+            <PromptCards
+              prompts={live.prompts}
+              secrets={live.secrets}
+              currentTabId={live.currentTab?.id}
+              askerName={askerName(live, state)}
+              onManageSites={tab === 'sites' ? undefined : () => onTab('sites')}
+            />
+          </div>
         ) : null}
-        {tab === 'sites' ? <Sites live={live} state={state} /> : null}
       </div>
-    </div>
+    </ApprovalStack>
   );
 }

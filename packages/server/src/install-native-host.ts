@@ -1,17 +1,19 @@
 import { execFile } from 'node:child_process';
 import { access, chmod, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import path, { delimiter } from 'node:path';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { EXTENSION_IDS, NATIVE_HOST_NAME } from '@backseat-browser/protocol';
 
+import { envVar } from './agents/locate.js';
+import { windowsSystemExecutable } from './agents/process.js';
 import { helperLayout, launcherScript, pathsOf, type Host } from './helper-layout.js';
 import { isRecord } from './install-config.js';
 
-export type SupportedBrowser = 'chromium' | 'chrome' | 'brave' | 'edge' | 'vivaldi';
+export type SupportedBrowser = 'chromium' | 'chrome' | 'brave' | 'edge' | 'vivaldi' | 'arc' | 'opera';
 
-export const BROWSERS: readonly SupportedBrowser[] = ['chromium', 'chrome', 'brave', 'edge', 'vivaldi'];
+export const BROWSERS: readonly SupportedBrowser[] = ['chromium', 'chrome', 'brave', 'edge', 'vivaldi', 'arc', 'opera'];
 
 export function isSupportedBrowser(value: string | undefined): value is SupportedBrowser {
   return BROWSERS.includes(value as SupportedBrowser);
@@ -19,20 +21,67 @@ export function isSupportedBrowser(value: string | undefined): value is Supporte
 
 /** Where a browser keeps its profile on Linux (under the config folder) and macOS (under Application Support). */
 const PROFILE_FOLDERS: Record<'linux' | 'darwin', Record<SupportedBrowser, string>> = {
-  linux: { chromium: 'chromium', chrome: 'google-chrome', brave: 'BraveSoftware/Brave-Browser', edge: 'microsoft-edge', vivaldi: 'vivaldi' },
-  darwin: { chromium: 'Chromium', chrome: 'Google/Chrome', brave: 'BraveSoftware/Brave-Browser', edge: 'Microsoft Edge', vivaldi: 'Vivaldi' },
+  linux: {
+    chromium: 'chromium',
+    chrome: 'google-chrome',
+    brave: 'BraveSoftware/Brave-Browser',
+    edge: 'microsoft-edge',
+    vivaldi: 'vivaldi',
+    arc: 'arc',
+    opera: 'opera',
+  },
+  darwin: {
+    chromium: 'Chromium',
+    chrome: 'Google/Chrome',
+    brave: 'BraveSoftware/Brave-Browser',
+    edge: 'Microsoft Edge',
+    vivaldi: 'Vivaldi',
+    arc: 'Arc/User Data',
+    opera: 'com.operasoftware.Opera',
+  },
 };
 /**
- * Windows: the vendor folder under %LOCALAPPDATA% (profile) and the HKCU key (native hosts).
- * Chromium's `launch_context_win.cc` reads `Software\Google\Chrome\NativeMessagingHosts` (plus `Software\Chromium` for
- * Chromium-branded builds); Brave and Vivaldi do not override it, so on Windows they read Chrome's key.
+ * Windows: the vendor folder under %LOCALAPPDATA% (profile), %APPDATA% (Opera), executable subpaths, and the HKCU key
+ * (native hosts). Chromium's `launch_context_win.cc` reads `Software\Google\Chrome\NativeMessagingHosts` (plus
+ * `Software\Chromium` for Chromium-branded builds); Brave, Vivaldi, Arc, and Opera read Chrome's key on Windows.
  */
-const WINDOWS: Record<SupportedBrowser, { profile: string; registry: string }> = {
-  chromium: { profile: 'Chromium\\User Data', registry: 'Software\\Chromium' },
-  chrome: { profile: 'Google\\Chrome\\User Data', registry: 'Software\\Google\\Chrome' },
-  brave: { profile: 'BraveSoftware\\Brave-Browser\\User Data', registry: 'Software\\Google\\Chrome' },
-  edge: { profile: 'Microsoft\\Edge\\User Data', registry: 'Software\\Microsoft\\Edge' },
-  vivaldi: { profile: 'Vivaldi\\User Data', registry: 'Software\\Google\\Chrome' },
+const WINDOWS: Record<SupportedBrowser, { profile: string; roamingProfile?: string; registry: string; binaries: readonly string[] }> = {
+  chromium: {
+    profile: 'Chromium\\User Data',
+    registry: 'Software\\Chromium',
+    binaries: ['Chromium\\Application\\chrome.exe'],
+  },
+  chrome: {
+    profile: 'Google\\Chrome\\User Data',
+    registry: 'Software\\Google\\Chrome',
+    binaries: ['Google\\Chrome\\Application\\chrome.exe'],
+  },
+  brave: {
+    profile: 'BraveSoftware\\Brave-Browser\\User Data',
+    registry: 'Software\\Google\\Chrome',
+    binaries: ['BraveSoftware\\Brave-Browser\\Application\\brave.exe'],
+  },
+  edge: {
+    profile: 'Microsoft\\Edge\\User Data',
+    registry: 'Software\\Microsoft\\Edge',
+    binaries: ['Microsoft\\Edge\\Application\\msedge.exe'],
+  },
+  vivaldi: {
+    profile: 'Vivaldi\\User Data',
+    registry: 'Software\\Google\\Chrome',
+    binaries: ['Vivaldi\\Application\\vivaldi.exe'],
+  },
+  arc: {
+    profile: 'Packages\\TheBrowserCompany.Arc_ttt1ap7aakyb4\\LocalCache\\Local\\Arc\\User Data',
+    registry: 'Software\\Google\\Chrome',
+    binaries: [],
+  },
+  opera: {
+    profile: 'Programs\\Opera',
+    roamingProfile: 'Opera Software\\Opera Stable',
+    registry: 'Software\\Google\\Chrome',
+    binaries: ['Programs\\Opera\\opera.exe', 'Opera\\opera.exe'],
+  },
 };
 const LINUX_EXECUTABLES: Record<SupportedBrowser, readonly string[]> = {
   chromium: ['chromium', 'chromium-browser'],
@@ -40,6 +89,18 @@ const LINUX_EXECUTABLES: Record<SupportedBrowser, readonly string[]> = {
   brave: ['brave', 'brave-browser', 'brave-browser-stable'],
   edge: ['microsoft-edge', 'microsoft-edge-stable'],
   vivaldi: ['vivaldi', 'vivaldi-stable'],
+  arc: [],
+  opera: ['opera', 'opera-stable'],
+};
+/** Linux Snap & Flatpak profile directories where sandboxed browsers read `NativeMessagingHosts`. */
+const LINUX_SANDBOX_PROFILES: Record<SupportedBrowser, readonly string[]> = {
+  chromium: ['snap/chromium/common/chromium', '.var/app/org.chromium.Chromium/config/chromium'],
+  chrome: ['.var/app/com.google.Chrome/config/google-chrome'],
+  brave: ['snap/brave/current/.config/BraveSoftware/Brave-Browser', '.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser'],
+  edge: ['.var/app/com.microsoft.Edge/config/microsoft-edge'],
+  vivaldi: ['.var/app/com.vivaldi.Vivaldi/config/vivaldi'],
+  arc: [],
+  opera: ['snap/opera/current/.config/opera'],
 };
 const MAC_APPS: Record<SupportedBrowser, string> = {
   chromium: 'Chromium.app',
@@ -47,6 +108,8 @@ const MAC_APPS: Record<SupportedBrowser, string> = {
   brave: 'Brave Browser.app',
   edge: 'Microsoft Edge.app',
   vivaldi: 'Vivaldi.app',
+  arc: 'Arc.app',
+  opera: 'Opera.app',
 };
 
 /** The browser's own profile folder (its "user data dir"). A browser reads native host manifests from `NativeMessagingHosts` in it. */
@@ -112,17 +175,21 @@ const execFileAsync = promisify(execFile);
 /** Runs `reg.exe` (Windows only); tests pass their own. */
 export type RegistryRunner = (args: string[]) => Promise<void>;
 const runReg: RegistryRunner = async (args) => {
-  await execFileAsync('reg', args, { windowsHide: true });
+  await execFileAsync(windowsSystemExecutable('reg.exe'), args, { windowsHide: true });
 };
 
 /** Writes the manifests (and registry keys) in `plan`, pointing at `launcherPath`. Returns what it wrote. */
 export async function applyRegistrations(plan: readonly HostRegistration[], launcherPath: string, run: RegistryRunner = runReg): Promise<HostRegistration[]> {
   const manifest = `${JSON.stringify(hostManifest(launcherPath), null, 2)}\n`;
   const written: HostRegistration[] = [];
+  const writtenManifests = new Set<string>();
   for (const entry of plan) {
-    await mkdir(directoryOf(entry.manifestPath), { recursive: true, mode: 0o700 });
-    await writeFile(entry.manifestPath, manifest, { mode: 0o644 });
-    await chmod(entry.manifestPath, 0o644).catch(() => undefined);
+    if (!writtenManifests.has(entry.manifestPath)) {
+      await mkdir(directoryOf(entry.manifestPath), { recursive: true, mode: 0o700 });
+      await writeFile(entry.manifestPath, manifest, { mode: 0o644 });
+      await chmod(entry.manifestPath, 0o644).catch(() => undefined);
+      writtenManifests.add(entry.manifestPath);
+    }
     if (entry.kind === 'registry') await run(['add', entry.key, '/ve', '/t', 'REG_SZ', '/d', entry.manifestPath, '/f']);
     written.push(entry);
   }
@@ -132,17 +199,27 @@ export async function applyRegistrations(plan: readonly HostRegistration[], laun
 /** Removes what `applyRegistrations` wrote. A manifest that is not Backseat Browser's is left alone. */
 export async function removeRegistrations(entries: readonly HostRegistration[], run: RegistryRunner = runReg): Promise<HostRegistration[]> {
   const removed: HostRegistration[] = [];
+  const manifestsToRemove = new Set<string>();
+  const removedManifests = new Set<string>();
   for (const entry of entries) {
     let gone = false;
     if (entry.kind === 'registry') {
       await run(['delete', entry.key, '/f']).then(() => (gone = true), () => undefined);
     }
-    if (await isOurManifest(entry.manifestPath)) {
+    manifestsToRemove.add(entry.manifestPath);
+    if (entry.kind === 'file' && (await isOurManifest(entry.manifestPath))) {
       await unlink(entry.manifestPath).then(() => (gone = true), () => undefined);
-      // The folder setup may have created; it stays when another product's manifest is in it.
       await rmdir(directoryOf(entry.manifestPath)).catch(() => undefined);
+      removedManifests.add(entry.manifestPath);
     }
     if (gone) removed.push(entry);
+  }
+  for (const manifestPath of manifestsToRemove) {
+    if (removedManifests.has(manifestPath)) continue;
+    if (await isOurManifest(manifestPath)) {
+      await unlink(manifestPath).catch(() => undefined);
+      await rmdir(directoryOf(manifestPath)).catch(() => undefined);
+    }
   }
   return removed;
 }
@@ -158,6 +235,8 @@ async function isOurManifest(manifestPath: string): Promise<boolean> {
 
 function directoryOf(file: string): string {
   const cut = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'));
+  if (cut < 0) return '.';
+  if (cut === 0) return file.slice(0, 1);
   return file.slice(0, cut);
 }
 
@@ -168,12 +247,14 @@ export interface FindBrowsersDeps {
   onPath(names: readonly string[]): Promise<boolean>;
 }
 
-export function realFindDeps(env: NodeJS.ProcessEnv): FindBrowsersDeps {
+export function realFindDeps(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): FindBrowsersDeps {
   const exists = async (target: string): Promise<boolean> => access(target).then(() => true, () => false);
+  const sep = platform === 'win32' ? ';' : ':';
   return {
     exists,
     onPath: async (names) => {
-      for (const directory of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
+      if (names.length === 0) return false;
+      for (const directory of (envVar(env, 'PATH', platform) ?? '').split(sep).filter(Boolean)) {
         for (const name of names) if (await exists(`${directory}/${name}`)) return true;
       }
       return false;
@@ -181,22 +262,72 @@ export function realFindDeps(env: NodeJS.ProcessEnv): FindBrowsersDeps {
   };
 }
 
+/** Existing Linux Snap or Flatpak profile folders that need their own NativeMessagingHosts manifest. */
+export async function sandboxBrowserProfiles(
+  browsers: readonly SupportedBrowser[],
+  host: Host,
+  deps: FindBrowsersDeps = realFindDeps(host.env, host.platform),
+): Promise<string[]> {
+  if (host.platform !== 'linux') return [];
+  const p = pathsOf(host);
+  const found: string[] = [];
+  for (const browser of browsers) {
+    for (const rel of LINUX_SANDBOX_PROFILES[browser]) {
+      const folder = p.join(host.home, rel);
+      if (await deps.exists(folder)) found.push(folder);
+    }
+  }
+  return found;
+}
+
 /** Every browser whose program or profile folder is on this machine. */
-export async function findBrowsers(host: Host, deps: FindBrowsersDeps = realFindDeps(host.env)): Promise<SupportedBrowser[]> {
+export async function findBrowsers(host: Host, deps: FindBrowsersDeps = realFindDeps(host.env, host.platform)): Promise<SupportedBrowser[]> {
   const found: SupportedBrowser[] = [];
   const p = pathsOf(host);
   for (const browser of BROWSERS) {
     let present = await deps.exists(userDataDirectory(browser, host));
-    if (!present && host.platform === 'linux') present = await deps.onPath(LINUX_EXECUTABLES[browser]);
+    if (!present && host.platform === 'linux') {
+      present = await deps.onPath(LINUX_EXECUTABLES[browser]);
+      if (!present) {
+        for (const rel of LINUX_SANDBOX_PROFILES[browser]) {
+          if (await deps.exists(p.join(host.home, rel))) {
+            present = true;
+            break;
+          }
+        }
+      }
+    }
     if (!present && host.platform === 'darwin') {
       present = (await deps.exists(p.join('/Applications', MAC_APPS[browser]))) || (await deps.exists(p.join(host.home, 'Applications', MAC_APPS[browser])));
+    }
+    if (!present && host.platform === 'win32') {
+      const win = WINDOWS[browser];
+      if (win.roamingProfile !== undefined) {
+        const appData = envVar(host.env, 'APPDATA', 'win32')?.trim() || p.join(host.home, 'AppData', 'Roaming');
+        present = await deps.exists(p.join(appData, win.roamingProfile));
+      }
+      if (!present && win.binaries.length > 0) {
+        const roots = [
+          envVar(host.env, 'ProgramFiles', 'win32')?.trim(),
+          envVar(host.env, 'ProgramFiles(x86)', 'win32')?.trim(),
+          envVar(host.env, 'LOCALAPPDATA', 'win32')?.trim(),
+        ].filter((entry): entry is string => entry !== undefined && entry !== '');
+        outer: for (const root of roots) {
+          for (const rel of win.binaries) {
+            if (await deps.exists(p.join(root, rel))) {
+              present = true;
+              break outer;
+            }
+          }
+        }
+      }
     }
     if (present) found.push(browser);
   }
   return found;
 }
 
-const BROWSER_PROGRAM = /(chrom|brave|vivaldi|msedge|microsoft-edge)/i;
+const BROWSER_PROGRAM = /(chrom|brave|vivaldi|msedge|microsoft[- ]edge|\barc\b|opera)/i;
 
 /**
  * The `--user-data-dir` of a browser's main process, from its command line; undefined for helpers, other programs and
@@ -286,12 +417,34 @@ export async function installProfiles(browsers: readonly SupportedBrowser[], hos
   return browsers.length > 0 ? await runningProfiles(host, deps) : [];
 }
 
-/** `ps` joins the arguments with spaces, so a path with spaces is cut at the next ` --` flag. Best effort. */
-function splitMacCommand(line: string): string[] {
-  const program = /^(.*?\.app\/Contents\/MacOS\/[^ ]+|\S+)/.exec(line.trim())?.[1];
+/** `ps` joins the arguments with spaces, so a path with spaces is cut at the next ` --` or ` -` flag. Best effort. */
+export function splitMacCommand(line: string): string[] {
+  const trimmed = line.trim();
+  if (trimmed === '') return [];
+  // macOS app binaries inside `.app/Contents/MacOS/` often contain spaces (e.g. `Google Chrome`, `Microsoft Edge`).
+  const appMatch = /^(.*?\.app\/Contents\/MacOS\/.+?)(?=\s+-|$)/.exec(trimmed);
+  const program = appMatch?.[1] ?? /^\S+/.exec(trimmed)?.[0];
   if (program === undefined) return [];
-  const flags = line.trim().slice(program.length).split(/ (?=--)/).map((part) => part.trim()).filter(Boolean);
+  const rest = trimmed.slice(program.length).trim();
+  if (rest === '') return [program];
+  const flags: string[] = [];
+  for (const raw of rest.split(/\s+(?=--|-psn_)/)) {
+    const part = raw.trim();
+    if (part === '') continue;
+    if (part.startsWith('--user-data-dir ')) {
+      flags.push('--user-data-dir', stripTrailingPositional(part.slice('--user-data-dir '.length)));
+    } else if (part.startsWith('--user-data-dir=')) {
+      flags.push(`--user-data-dir=${stripTrailingPositional(part.slice('--user-data-dir='.length))}`);
+    } else {
+      flags.push(part);
+    }
+  }
   return [program, ...flags];
+}
+
+function stripTrailingPositional(value: string): string {
+  // Drop a trailing URL or `about:` argument that `ps` glued after `--user-data-dir` with no `--` separator.
+  return value.replace(/\s+(?:https?:\/\/|file:\/\/|about:|chrome:\/\/)\S*$/i, '').trim();
 }
 
 // -- Developer path: a launcher that runs a checkout's built `dist/cli.js`. --
@@ -309,8 +462,6 @@ export async function nativeHostBrowsers(
   const found = await findBrowsers(host, deps);
   return found.length === 0 ? { browsers: ['chromium'], found: false } : { browsers: found, found: true };
 }
-
-// -- Developer path: a launcher that runs a checkout's built `dist/cli.js`. --
 
 export interface InstallNativeHostOptions {
   browsers: readonly SupportedBrowser[];

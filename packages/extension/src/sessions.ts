@@ -218,6 +218,7 @@ export class SessionStore {
         const session = sessions[id];
         if (session === undefined) continue;
         session.sharedTabIds = session.sharedTabIds.filter((value) => value !== tabId);
+        if (session.currentTabId === tabId) delete session.currentTabId;
         delete session.approvedOrigins[String(tabId)];
         delete session.currentOrigins[String(tabId)];
       }
@@ -271,11 +272,47 @@ export class SessionStore {
     });
   }
 
+  async replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
+    await this.mutate((sessions) => {
+      const oldKey = String(removedTabId);
+      const newKey = String(addedTabId);
+      for (const session of Object.values(sessions)) {
+        if (session.sharedTabIds.includes(removedTabId)) {
+          const next: number[] = [];
+          for (const id of session.sharedTabIds) {
+            const mapped = id === removedTabId ? addedTabId : id;
+            if (!next.includes(mapped)) next.push(mapped);
+          }
+          session.sharedTabIds = next;
+        }
+        if (session.currentTabId === removedTabId) session.currentTabId = addedTabId;
+        if (Object.hasOwn(session.approvedOrigins, oldKey)) {
+          const moved = session.approvedOrigins[oldKey] ?? [];
+          const existing = session.approvedOrigins[newKey] ?? [];
+          const merged = [...existing];
+          for (const origin of moved) if (!merged.includes(origin)) merged.push(origin);
+          if (merged.length > 0) session.approvedOrigins[newKey] = merged;
+          delete session.approvedOrigins[oldKey];
+        }
+        if (Object.hasOwn(session.currentOrigins, oldKey)) {
+          const moved = session.currentOrigins[oldKey];
+          if (moved !== undefined && !Object.hasOwn(session.currentOrigins, newKey)) {
+            session.currentOrigins[newKey] = moved;
+          }
+          delete session.currentOrigins[oldKey];
+        }
+      }
+    });
+  }
+
   async unshare(id: string, tabId: number): Promise<StoredSession> {
     return await this.mutate((sessions) => {
       const session = sessions[id];
       if (session === undefined) throw new Error('Session is not registered');
       session.sharedTabIds = session.sharedTabIds.filter((value) => value !== tabId);
+      if (session.currentTabId === tabId) delete session.currentTabId;
+      delete session.approvedOrigins[String(tabId)];
+      delete session.currentOrigins[String(tabId)];
       return session;
     });
   }

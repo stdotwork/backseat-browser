@@ -1,7 +1,12 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { helpFor } from './help.js';
+import { homeDirectoryOf } from './helper-layout.js';
 import type { Agent } from './install.js';
 import type { SupportedBrowser } from './install-native-host.js';
+import { HELPER_VERSION } from './version.js';
 
 export async function main(args: string[] = process.argv.slice(2)): Promise<void> {
   const [command, ...rest] = args;
@@ -30,7 +35,8 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
         const { runNativeHost } = await import('./native-host.js');
         await runNativeHost();
       } else {
-        throw new UsageError('Usage: backseat-browser native-host [install [--browser chromium|chrome|brave|edge|vivaldi]]');
+        const { BROWSERS } = await import('./install-native-host.js');
+        throw new UsageError(`Usage: backseat-browser native-host [install [--browser ${BROWSERS.join('|')}]]`);
       }
       return;
     case 'mcp': {
@@ -40,11 +46,9 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       return;
     }
     case '--version':
-    case 'version': {
-      const { HELPER_VERSION } = await import('./version.js');
+    case 'version':
       process.stdout.write(`${HELPER_VERSION ?? 'development build'}\n`);
       return;
-    }
     default:
       throw new UsageError('Usage: backseat-browser <setup|uninstall|daemon|native-host|mcp|version>   (developers also: install)\nRun `backseat-browser --help` for what each does.');
   }
@@ -71,16 +75,16 @@ async function runDaemon(args: string[]): Promise<void> {
   if (running !== null && (await daemonIsHealthy(running))) {
     throw new UsageError(`A Backseat Browser daemon is already running on 127.0.0.1:${running.port} for ${stateDir}.`);
   }
-  const handle = await startDaemon({ port, stateDir });
-  process.stderr.write(`Backseat Browser daemon listening on 127.0.0.1:${handle.port}\n`);
-
   let stopping = false;
+  let handle: Awaited<ReturnType<typeof startDaemon>> | undefined;
   const stop = async (): Promise<void> => {
     if (stopping) return;
     stopping = true;
-    await handle.close();
+    await handle?.close();
     process.exit(0);
   };
+  handle = await startDaemon({ port, stateDir, onShutdown: () => void stop() });
+  process.stderr.write(`Backseat Browser daemon listening on 127.0.0.1:${handle.port}\n`);
   process.once('SIGINT', () => void stop());
   process.once('SIGTERM', () => void stop());
 }
@@ -176,13 +180,12 @@ interface SetupArguments {
   print: boolean;
 }
 
-const SETUP_USAGE = 'Usage: backseat-browser setup [--print] [--agents] [--browser chromium|chrome|brave|edge|vivaldi]... [--user-data-dir <folder>]...';
-
 function parseSetupArguments(
   args: string[],
   browsers: readonly SupportedBrowser[],
   isSupportedBrowser: (value: string | undefined) => value is SupportedBrowser,
 ): SetupArguments {
+  const setupUsage = `Usage: backseat-browser setup [--print] [--agents] [--browser ${browsers.join('|')}]... [--user-data-dir <folder>]...`;
   const parsed: SetupArguments = { browsers: [], userDataDirs: [], agents: false, print: false };
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index] ?? '';
@@ -202,14 +205,14 @@ function parseSetupArguments(
       const folder = value();
       if (folder === '') throw new UsageError('--user-data-dir needs a folder');
       parsed.userDataDirs.push(folder);
-    } else throw new UsageError(SETUP_USAGE);
+    } else throw new UsageError(setupUsage);
   }
   return parsed;
 }
 
 /** `backseat-browser setup`: installs the packed helper for this user and registers it with every browser found. */
 async function runSetup(args: string[]): Promise<void> {
-  const [{ currentHost }, { setupHelper }, { BROWSERS, isSupportedBrowser }, { stateDirectory }, { HELPER_VERSION, runningCliPath }] = await Promise.all([
+  const [{ currentHost }, { setupHelper }, { BROWSERS, isSupportedBrowser }, { stateDirectory }, { runningCliPath }] = await Promise.all([
     import('./helper-layout.js'),
     import('./helper-setup.js'),
     import('./install-native-host.js'),
@@ -263,7 +266,7 @@ function parseAgentInstallArguments(
       browser = value;
     } else {
       throw new UsageError(
-        'Usage: backseat-browser install [--claude] [--codex] [--browser chromium|chrome|brave|edge|vivaldi] [--print]   (developer path: use `backseat-browser setup`)',
+        `Usage: backseat-browser install [--claude] [--codex] [--browser ${browsers.join('|')}] [--print]   (developer path: use \`backseat-browser setup\`)`,
       );
     }
   }
@@ -281,9 +284,7 @@ function parseAgentUninstallArguments(args: string[]): Agent[] | undefined {
 }
 
 function homeDirectory(): string {
-  const home = process.env.HOME?.trim();
-  if (home === undefined || home === '') throw new Error('HOME is not set');
-  return home;
+  return homeDirectoryOf(process.env);
 }
 
 async function runInstall(args: string[]): Promise<void> {
@@ -305,7 +306,7 @@ async function runInstall(args: string[]): Promise<void> {
       if (!isSupportedBrowser(value)) throw new UsageError(`--browser must be ${BROWSERS.join(', ')}`);
       browser = value;
     } else {
-      throw new UsageError('Usage: backseat-browser native-host install [--browser chromium|chrome|brave|edge|vivaldi]');
+      throw new UsageError(`Usage: backseat-browser native-host install [--browser ${BROWSERS.join('|')}]`);
     }
   }
 
@@ -341,7 +342,20 @@ function daemonPort(args: string[]): number | undefined {
 
 class UsageError extends Error {}
 
-void main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-});
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined || entry === '') return false;
+  if (HELPER_VERSION !== undefined) return true;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  void main().catch((error: unknown) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

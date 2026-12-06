@@ -1,7 +1,7 @@
 import { Check, Copy, Plug } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { HELPER_COMMAND, HELPER_REQUIREMENT } from '../../src/helper-command';
+import { detectPlatform, helperCommandFor, HELPER_REQUIREMENT, helperTerminalName, type Platform } from '../../src/helper-command';
 import { classifyHelperProblem } from '../../src/helper-problem';
 import { errorText, panel } from './lib/api';
 import type { LiveState } from './lib/store';
@@ -17,12 +17,14 @@ const Ready = ({ text = 'Ready' }: { text?: string }): ReactNode => (
   </span>
 );
 
-export function CommandLine(): ReactNode {
+export function CommandLine({ command = helperCommandFor() }: { command?: string } = {}): ReactNode {
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <div className="command-line">
       <code>
-        {HELPER_COMMAND.split(/(?<=[/|])/).map((part, index) => (
+        {command.split(/(?<=[/|])/).map((part, index) => (
           // A long command breaks after a slash, not in the middle of a word. Copy still copies the whole command.
           <span key={index}>
             {index > 0 ? <wbr /> : null}
@@ -35,10 +37,14 @@ export function CommandLine(): ReactNode {
         aria-label={copied ? 'Copied' : 'Copy command'}
         title={copied ? 'Copied' : 'Copy'}
         onClick={() => {
-          void navigator.clipboard.writeText(HELPER_COMMAND).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          });
+          void navigator.clipboard
+            .writeText(command)
+            .then(() => {
+              clearTimeout(timer.current);
+              setCopied(true);
+              timer.current = setTimeout(() => setCopied(false), 1500);
+            })
+            .catch(() => undefined);
         }}
       >
         {copied ? <Check size={ICON.sm} aria-hidden="true" /> : <Copy size={ICON.sm} aria-hidden="true" />}
@@ -62,7 +68,7 @@ export interface HelperNote {
  * What the panel tells the owner about the helper, and the one thing to do: the setup command, or one browser page.
  * It names the error the connection last hit; the plain "run this" text is only for a helper the browser has no record of.
  */
-export function helperNote(live: LiveState): HelperNote {
+export function helperNote(live: LiveState, platform: Platform = detectPlatform()): HelperNote {
   const { helper } = live;
   if (live.build === 'stuck') {
     return { text: 'This extension is still an old build and could not reload itself. Reload Backseat Browser on your browser’s extensions page.', short: 'the extension is an old build', command: false };
@@ -89,7 +95,7 @@ export function helperNote(live: LiveState): HelperNote {
       return { text: 'The browser reported a problem with the helper. Running this again usually fixes it:', short: detail ?? 'the browser reported a problem', command: true, ...(detail === undefined ? {} : { detail }) };
     default:
       // The usual first run: nothing has failed, so the browser's "host not found" is not worth showing.
-      return { text: `It connects this browser to your agents. Run this in a terminal, from any folder. ${HELPER_REQUIREMENT}`, short: 'it is not installed', command: true };
+      return { text: `It connects this browser to your agents. Run this once in ${helperTerminalName(platform)}, from any folder. ${HELPER_REQUIREMENT}`, short: 'it is not installed', command: true };
   }
 }
 

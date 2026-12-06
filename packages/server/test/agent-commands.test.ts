@@ -49,7 +49,8 @@ describe('t3 arguments', () => {
   it('builds send, show and probe commands', () => {
     expect(t3SendArgs('th1')).toEqual(['thread', 'send', '--json', 'th1', '-']);
     expect(t3ShowArgs('th1')).toEqual(['thread', 'show', '--json', '--messages', '20', 'th1']);
-    expect(t3ProbeArgs()).toEqual(['thread', 'list', '--json', '--project', '/']);
+    expect(t3ProbeArgs('linux')).toEqual(['thread', 'list', '--json', '--project', '/']);
+    expect(t3ProbeArgs('win32')).toEqual(['thread', 'list', '--json', '--project', 'C:\\']);
   });
 });
 

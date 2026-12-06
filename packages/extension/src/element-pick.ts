@@ -2,7 +2,7 @@ import { fieldWords, type AxNode } from '@backseat-browser/protocol';
 
 import { renderView } from '../../server/src/reader/format';
 import { RefTable } from '../../server/src/reader/refs';
-import { documentEpoch, ensureAttached, onOverlayEvent, privateWorld, sendCommand } from './cdp';
+import { documentEpoch, ensureAttached, onOverlayEvent, privateWorld, sendCommand, setRecoveryOrigin } from './cdp';
 import { readTab } from './page';
 import { originOf, restrictedPageReason } from './permissions';
 import { base64ToBlob, blobToBase64 } from './screenshot';
@@ -108,6 +108,7 @@ export async function startPick(tabId: number, url: string): Promise<PickState> 
   if (origin === undefined || reason !== undefined) {
     throw new Error(`An element can be picked only on a regular http(s) page${reason === undefined ? '' : `: ${reason}`}.`);
   }
+  setRecoveryOrigin(tabId, origin);
   await ensureAttached(tabId);
   await sendCommand(tabId, 'Overlay.enable');
   await sendCommand(tabId, 'Overlay.setInspectMode', { mode: 'searchForNode', highlightConfig: HIGHLIGHT });

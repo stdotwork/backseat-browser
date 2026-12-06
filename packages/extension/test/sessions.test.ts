@@ -81,4 +81,44 @@ describe('approved origins per tab', () => {
     expect(hasApprovedOrigin(approved, 1, 'https://two.test')).toBe(false);
     expect(hasApprovedOrigin(approved, 2, 'https://one.test')).toBe(false);
   });
+
+  it('cleans up approvedOrigins, currentOrigins, and currentTabId on unshare and remaps them on replaceTab', async () => {
+    const data: Record<string, unknown> = {};
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        session: {
+          get: async (key: string) => ({ [key]: structuredClone(data[key]) }),
+          set: async (values: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(values)) data[k] = structuredClone(v);
+          },
+        },
+      },
+    };
+    const { SessionStore } = await import('../src/sessions');
+    const store = new SessionStore();
+    await store.register({ id: 's1', name: 'Agent' });
+    await store.share('s1', 10, 'https://a.test');
+    expect(await store.get('s1')).toMatchObject({
+      sharedTabIds: [10],
+      currentTabId: 10,
+      approvedOrigins: { '10': ['https://a.test'] },
+      currentOrigins: { '10': 'https://a.test' },
+    });
+
+    await store.replaceTab(20, 10);
+    expect(await store.get('s1')).toMatchObject({
+      sharedTabIds: [20],
+      currentTabId: 20,
+      approvedOrigins: { '20': ['https://a.test'] },
+      currentOrigins: { '20': 'https://a.test' },
+    });
+    expect((await store.get('s1'))?.approvedOrigins['10']).toBeUndefined();
+
+    await store.unshare('s1', 20);
+    const after = await store.get('s1');
+    expect(after?.sharedTabIds).toEqual([]);
+    expect(after?.currentTabId).toBeUndefined();
+    expect(after?.approvedOrigins).toEqual({});
+    expect(after?.currentOrigins).toEqual({});
+  });
 });

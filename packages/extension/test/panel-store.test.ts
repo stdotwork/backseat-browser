@@ -5,11 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ panel: vi.fn(), readStored: vi.fn(), writeStored: vi.fn() }));
 vi.mock('../entrypoints/sidepanel/lib/api', () => api);
+const reactMock = vi.hoisted(() => ({
+  useState: (value: unknown): [unknown, (next: unknown) => void] => [value, () => undefined],
+  useEffect: (_effect: () => void | (() => void), _deps?: readonly unknown[]): void => undefined,
+}));
 // Reading the module's state without rendering: the hook returns the current value.
 vi.mock('react', () => ({
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
-  useEffect: () => undefined,
-  useState: (value: unknown) => [value, () => undefined],
+  useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => reactMock.useEffect(effect, deps),
+  useState: (value: unknown) => reactMock.useState(value),
 }));
 
 interface Deferred<T> {
@@ -35,6 +39,10 @@ const tick = async (): Promise<void> => {
 beforeEach(() => {
   vi.resetModules();
   api.panel.mockReset();
+  api.readStored.mockReset();
+  api.writeStored.mockReset();
+  reactMock.useState = (value: unknown) => [value, () => undefined];
+  reactMock.useEffect = () => undefined;
   vi.stubGlobal('location', { href: 'chrome-extension://x/sidepanel.html' });
   vi.stubGlobal('window', {});
 });
@@ -242,5 +250,76 @@ describe('which tabs the panel offers to share', () => {
     expect(files.length).toBeGreaterThan(10);
     const own = files.filter((name) => readFileSync(join(dir, name), 'utf8').includes('/^https?:/'));
     expect(own, 'a file tests the scheme itself instead of canShareTab').toEqual([]);
+  });
+});
+
+describe('useStored', () => {
+  it('resets immediately to fallback and ready=false when key changes and ignores stale reads', async () => {
+    let slot: unknown;
+    let initialized = false;
+    let lastDeps: readonly unknown[] | undefined;
+    let cleanup: (() => void) | undefined;
+    const pending: Array<() => void | (() => void)> = [];
+
+    reactMock.useState = (initial: unknown) => {
+      if (!initialized) {
+        slot = initial;
+        initialized = true;
+      }
+      return [
+        slot,
+        (next: unknown) => {
+          slot = typeof next === 'function' ? (next as (prev: unknown) => unknown)(slot) : next;
+        },
+      ];
+    };
+    reactMock.useEffect = (effect: () => void | (() => void), deps?: readonly unknown[]) => {
+      const changed = lastDeps === undefined || deps === undefined || deps.length !== lastDeps.length || deps.some((value, index) => !Object.is(value, lastDeps?.[index]));
+      if (changed) {
+        lastDeps = deps;
+        pending.push(effect);
+      }
+    };
+
+    const { useStored } = await load();
+    const render = <T,>(key: string, fallback: T): [T, (value: T) => void, boolean] => {
+      pending.length = 0;
+      const result = useStored(key, fallback);
+      const effect = pending.pop();
+      if (effect !== undefined) {
+        cleanup?.();
+        const nextCleanup = effect();
+        cleanup = typeof nextCleanup === 'function' ? nextCleanup : undefined;
+      }
+      return result;
+    };
+
+    const directRead = deferred<{ provider: string } | undefined>();
+    const t3Read = deferred<{ provider: string } | undefined>();
+    api.readStored.mockImplementation((key: string) => (key === 'composer.choice.direct' ? directRead.promise : t3Read.promise));
+
+    const [initialValue, , initialReady] = render<{ provider: string } | undefined>('composer.choice.direct', undefined);
+    expect(initialValue).toBeUndefined();
+    expect(initialReady).toBe(false);
+
+    directRead.resolve({ provider: 'claude' });
+    await tick();
+
+    const [loadedDirect, , loadedDirectReady] = render<{ provider: string } | undefined>('composer.choice.direct', undefined);
+    expect(loadedDirect).toEqual({ provider: 'claude' });
+    expect(loadedDirectReady).toBe(true);
+
+    // Switching keys resets synchronously on that render before the new key's read resolves.
+    const [switchedValue, , switchedReady] = render<{ provider: string } | undefined>('composer.choice.t3', undefined);
+    expect(switchedValue).toBeUndefined();
+    expect(switchedReady).toBe(false);
+
+    t3Read.resolve(undefined);
+    await tick();
+
+    const [finalValue, , finalReady] = render<{ provider: string } | undefined>('composer.choice.t3', undefined);
+    expect(finalValue).toBeUndefined();
+    expect(finalReady).toBe(true);
+    cleanup?.();
   });
 });

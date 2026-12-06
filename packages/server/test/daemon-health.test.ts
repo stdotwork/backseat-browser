@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { stopDaemon } from '../src/client.js';
 import { startDaemon, type DaemonHandle } from '../src/daemon.js';
 
 let daemon: DaemonHandle | undefined;
@@ -38,12 +39,27 @@ describe('background daemon', () => {
     const missingToken = await fetch(url);
     expect(missingToken.status).toBe(401);
 
+    const queryToken = await fetch(`${url}?token=${encodeURIComponent(daemon.token)}`);
+    expect(queryToken.status).toBe(401);
+
     expect(
       await rawGet(url, {
         authorization: `Bearer ${daemon.token}`,
         host: 'attacker.example',
       }),
     ).toBe(403);
+  });
+
+  it('shuts down cleanly on authenticated POST /shutdown and via stopDaemon()', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'backseat-browser-daemon-shutdown-'));
+    daemon = await startDaemon({ port: 0, stateDir: directory });
+
+    const shutdownUrl = `http://127.0.0.1:${daemon.port}/shutdown`;
+    expect((await fetch(shutdownUrl, { method: 'POST' })).status).toBe(401);
+    expect(await stopDaemon(directory)).toBe(true);
+    await expect(stat(join(directory, 'daemon.json'))).rejects.toThrow();
+    await expect(stat(join(directory, 'extension.json'))).rejects.toThrow();
+    daemon = undefined;
   });
 });
 

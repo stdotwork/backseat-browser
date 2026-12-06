@@ -151,6 +151,8 @@ const UPLOAD_PATH = /^\/api\/attachments\/upload\/[A-Za-z0-9_.-]+$/;
 
 export interface T3State {
   status: T3Status;
+  /** True once `start()` has checked stored session state (or `pair()`/`disconnect()` ran). */
+  hydrated: boolean;
   error?: string;
   origin?: string;
   providers: Provider[];
@@ -195,7 +197,7 @@ interface Watch {
   listeners: Set<(view: ThreadView) => void>;
 }
 
-const EMPTY: T3State = { status: 'off', providers: [], projects: [], threads: [], threadStop: false, voice: false, speech: DEFAULT_SPEECH, snoozePresets: DEFAULT_SNOOZE_PRESETS };
+const EMPTY: T3State = { status: 'off', hydrated: false, providers: [], projects: [], threads: [], threadStop: false, voice: false, speech: DEFAULT_SPEECH, snoozePresets: DEFAULT_SNOOZE_PRESETS };
 
 const SUBSCRIBE_TIMEOUT_MS = 15_000;
 
@@ -299,8 +301,17 @@ export class T3Client {
 
   /** Connects with the session this panel already holds, if any. */
   async start(): Promise<void> {
-    this.session = await storedSession();
-    if (this.session !== undefined) await this.connect();
+    try {
+      this.session = await storedSession();
+      if (this.session !== undefined) {
+        this.set({ hydrated: true });
+        await this.connect();
+        return;
+      }
+    } catch {
+      // Fall through so hydration completes and the panel can still pair.
+    }
+    this.set({ hydrated: true });
   }
 
   async pair(): Promise<void> {
@@ -308,6 +319,7 @@ export class T3Client {
     this.stopped = false;
     this.supersede();
     this.session = session;
+    this.set({ hydrated: true });
     await this.connect();
   }
 
@@ -318,7 +330,7 @@ export class T3Client {
     this.session = undefined;
     await forgetSession();
     await revoke().catch(() => undefined);
-    this.current = EMPTY;
+    this.current = { ...EMPTY, hydrated: true };
     for (const listener of this.listeners) listener();
   }
 
@@ -380,7 +392,7 @@ export class T3Client {
         this.generation += 1;
         await forgetSession();
         this.session = undefined;
-        this.current = { ...EMPTY, error: error.message };
+        this.current = { ...EMPTY, hydrated: true, error: error.message };
         for (const listener of this.listeners) listener();
         return;
       }
@@ -696,7 +708,7 @@ export class T3Client {
 
   async createProject(workspaceRoot: string): Promise<string> {
     const projectId = crypto.randomUUID();
-    const title = workspaceRoot.replace(/\/+$/, '').split('/').at(-1) || workspaceRoot;
+    const title = workspaceRoot.replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) || workspaceRoot;
     await this.rpc('projects.mutate', {
       type: 'project.create',
       commandId: crypto.randomUUID(),

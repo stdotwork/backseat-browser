@@ -33,8 +33,8 @@ export function t3ShowArgs(threadId: string): string[] {
  * `t3 thread list` for a folder that is not a project: a running server answers that no project matches, a
  * stopped one that it is not running. It is the cheapest `t3` call that reaches the server.
  */
-export function t3ProbeArgs(): string[] {
-  return ['thread', 'list', '--json', '--project', '/'];
+export function t3ProbeArgs(platform: NodeJS.Platform = process.platform): string[] {
+  return ['thread', 'list', '--json', '--project', platform === 'win32' ? 'C:\\' : '/'];
 }
 
 /** What a failed `t3` command's stderr says about the server. */

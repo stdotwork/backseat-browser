@@ -1,10 +1,10 @@
-import { spawn as spawnProcess } from 'node:child_process';
+import { spawn as spawnProcess, type ChildProcess } from 'node:child_process';
 
 import { T3_PANEL_CLIENT_LABEL, type T3Pairing, type T3SessionReply, type T3VoiceStatus } from '@backseat-browser/protocol';
 
 import { firstLine } from './commands.js';
 import { findT3 } from './locate.js';
-import { run, STOP_GRACE_MS, type Spawn } from './process.js';
+import { run, STOP_GRACE_MS, stopProcess, type Spawn } from './process.js';
 import { T3ConnectionError } from './t3-connection.js';
 import { findT3Environment, type T3Environment } from './t3-environment.js';
 
@@ -20,6 +20,7 @@ const BOOTSTRAP_TOKEN = 'urn:t3:params:oauth:token-type:environment-bootstrap';
 const REQUEST_TIMEOUT_MS = 10_000;
 const SESSION_KINDS = new Set(['renew', 'ticket', 'media-ticket', 'voice-status']);
 const TICKET_USE = { ticket: 'rpc', 'media-ticket': 'media' } as const;
+const SHUTTING_DOWN = 'Backseat Browser is shutting down.';
 
 export interface T3PairingOptions {
   env: NodeJS.ProcessEnv;
@@ -35,9 +36,20 @@ export interface T3PairingOptions {
  */
 export class T3PanelPairing {
   private readonly spawn: Spawn;
+  private readonly graceMs: number;
+  /** The short `t3` commands running now, so shutdown can stop them. */
+  private readonly commands = new Set<ChildProcess>();
+  private closed = false;
 
   constructor(private readonly options: T3PairingOptions) {
     this.spawn = options.spawn ?? ((command, args, spawnOptions) => spawnProcess(command, args, spawnOptions));
+    this.graceMs = options.graceMs ?? STOP_GRACE_MS;
+  }
+
+  /** Stops every running `t3` command and returns once they have closed. */
+  async close(): Promise<void> {
+    this.closed = true;
+    await Promise.all([...this.commands].map(async (child) => await stopProcess(child, this.graceMs)));
   }
 
   async pair(value: unknown): Promise<T3Pairing> {
@@ -183,11 +195,23 @@ export class T3PanelPairing {
 
   /** A failure names the command's own first error line. stdout is never part of an error: it can hold the credential. */
   private async runT3(path: string, args: string[]): Promise<{ stdout: string }> {
-    const result = await run(this.spawn, path, args, {
-      env: this.options.env,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      graceMs: this.options.graceMs ?? STOP_GRACE_MS,
-    });
+    // Checked right before the spawn, which registers the child in the same tick, so `close` cannot miss it.
+    if (this.closed) throw new Error(SHUTTING_DOWN);
+    let started: ChildProcess | undefined;
+    let result: { code: number | null; stdout: string; stderr: string };
+    try {
+      result = await run(this.spawn, path, args, {
+        env: this.options.env,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+        graceMs: this.graceMs,
+        onSpawn: (child) => {
+          started = child;
+          this.commands.add(child);
+        },
+      });
+    } finally {
+      if (started !== undefined) this.commands.delete(started);
+    }
     if (result.code !== 0) throw new Error(firstLine(result.stderr) || `t3 exited with code ${String(result.code)}`);
     return result;
   }

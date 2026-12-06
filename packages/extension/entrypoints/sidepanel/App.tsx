@@ -7,7 +7,7 @@ import { ApprovalStack } from './Approval';
 import { approvalInline, QuestionCard, QueuedMessages, T3ApprovalCard, t3CardId, Timeline } from './Thread';
 import { Composer, dictateInto, OwnerUseChip, TabChip, ThreadModelPicker, useComposerAttachments, useElementPicks } from './Composer';
 import { useDictation } from './Dictation';
-import { askerName, Banner, bindClaim, TopBar, useCatalog, useNeedsOwner, useT3, withdrawClaim, type Screen } from './Frame';
+import { askerName, Banner, bindClaim, directProviderName, TopBar, useCatalog, useNeedsOwner, useT3, withdrawClaim, type Screen } from './Frame';
 import { NewThread } from './NewThread';
 import { promptCardId, PromptCards, secretCardId } from './PromptCards';
 import { ThreadList } from './ThreadList';
@@ -28,7 +28,10 @@ type TabScreen = { name: 'home' } | ({ name: 'thread' } & TabThread);
 const DIRECT_RUN_MS = 400;
 const DIRECT_RETRY_MS = 3_000;
 
-function useThreadView(screen: Extract<Screen, { name: 'thread' }>, listedAt: number | undefined): ThreadView | undefined {
+function useThreadView(
+  screen: Extract<Screen, { name: 'thread' }>,
+  listedAt: number | undefined,
+): { view: ThreadView | undefined; loadError: string | undefined; retry: () => void } {
   const [t3View, setT3View] = useState<ThreadView>();
   useEffect(() => {
     setT3View(undefined);
@@ -37,31 +40,47 @@ function useThreadView(screen: Extract<Screen, { name: 'thread' }>, listedAt: nu
   }, [screen.id, screen.source]);
   // The list poll leaves the steps out to stay small, so the open direct run is fetched on its own.
   const [conversation, setConversation] = useState<AgentConversation>();
-  useEffect(() => setConversation(undefined), [screen.id, screen.source]);
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setConversation(undefined);
+    setLoadError(undefined);
+  }, [screen.id, screen.source]);
   // Followed closely only while it runs. A finished run is fetched again when the list says it changed.
   useEffect(() => {
     if (screen.source !== 'direct') return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async (): Promise<void> => {
-      const result = await panel<{ conversation: AgentConversation }>({ type: 'panel.agentGet', id: screen.id }).catch(() => undefined);
-      if (!active) return;
-      if (result !== undefined) setConversation(result.conversation);
-      const status = result?.conversation.status;
-      if (result === undefined) timer = setTimeout(() => void load(), DIRECT_RETRY_MS);
-      else if (status === 'running' || status === 'waiting') timer = setTimeout(() => void load(), document.hidden ? DIRECT_RETRY_MS : DIRECT_RUN_MS);
+      try {
+        const result = await panel<{ conversation: AgentConversation }>({ type: 'panel.agentGet', id: screen.id });
+        if (!active) return;
+        setConversation(result.conversation);
+        setLoadError(undefined);
+        const status = result.conversation.status;
+        if (status === 'running' || status === 'waiting') timer = setTimeout(() => void load(), document.hidden ? DIRECT_RETRY_MS : DIRECT_RUN_MS);
+      } catch (failure) {
+        if (!active) return;
+        setLoadError(errorText(failure));
+        timer = setTimeout(() => void load(), DIRECT_RETRY_MS);
+      }
     };
     void load();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [screen.id, screen.source, listedAt]);
-  return useMemo(() => (screen.source === 't3' ? t3View : conversation === undefined ? undefined : directThreadView(conversation)), [screen.source, t3View, conversation]);
+  }, [screen.id, screen.source, listedAt, attempt]);
+  const retry = useCallback(() => {
+    setLoadError(undefined);
+    setAttempt((count) => count + 1);
+  }, []);
+  const view = useMemo(() => (screen.source === 't3' ? t3View : conversation === undefined ? undefined : directThreadView(conversation)), [screen.source, t3View, conversation]);
+  return { view, loadError: screen.source === 'direct' ? loadError : undefined, retry };
 }
 
 function ThreadScreen({ screen, live, state, onNav }: { screen: Extract<Screen, { name: 'thread' }>; live: LiveState; state: T3State; onNav: (screen: Screen) => void }): ReactNode {
-  const view = useThreadView(screen, screen.source === 'direct' ? live.conversations.find((entry) => entry.id === screen.id)?.updatedAt : undefined);
+  const { view, loadError, retry } = useThreadView(screen, screen.source === 'direct' ? live.conversations.find((entry) => entry.id === screen.id)?.updatedAt : undefined);
   const conversationKey = screen.source === 't3' ? `t3:${screen.id}` : screen.id;
   const [heldTabs, setHeldTabs] = useState<PanelTab[]>([]);
   const [text, setText] = useState('');
@@ -73,7 +92,7 @@ function ThreadScreen({ screen, live, state, onNav }: { screen: Extract<Screen, 
   const [pickProblem, setPickProblem] = useState<string>();
   const latestText = useRef(text);
   latestText.current = text;
-  const directAgent = view?.provider === 'codex' ? 'Codex' : 'Claude Code';
+  const directAgent = directProviderName(view?.provider);
   const target = useMemo(() => (screen.source === 't3' ? ({ kind: 't3' } as const) : ({ kind: 'direct', agent: directAgent } as const)), [screen.source, directAgent]);
   const attachments = useComposerAttachments(target);
   const picks = useElementPicks(live, setPickProblem);
@@ -181,7 +200,25 @@ function ThreadScreen({ screen, live, state, onNav }: { screen: Extract<Screen, 
         needsYou={needsYou}
       />
       <Banner live={live} state={state} onConnections={() => onNav({ name: 'settings', tab: 'general', connections: true })} />
-      {view === undefined ? <div className="timeline" /> : <Timeline view={view} approval={inline && approval?.entryId !== undefined && approvalCard !== undefined ? { entryId: approval.entryId, card: approvalCard } : undefined} />}
+      {view === undefined ? (
+        <div className="timeline">
+          {loadError === undefined ? null : (
+            <div className="notice error">
+              <p>Could not load this thread: {loadError}</p>
+              <div className="notice-actions">
+                <button type="button" className="row-btn" onClick={retry}>
+                  Retry
+                </button>
+                <button type="button" className="row-btn" onClick={() => onNav({ name: 'threads' })}>
+                  Back to threads
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <Timeline view={view} approval={inline && approval?.entryId !== undefined && approvalCard !== undefined ? { entryId: approval.entryId, card: approvalCard } : undefined} />
+      )}
       <div className="dock">
         <PromptCards prompts={live.prompts} secrets={live.secrets} currentTabId={tab?.id} askerName={askerName(live, state)} onManageSites={() => onNav({ name: 'settings', tab: 'sites' })} />
         {inline ? null : approvalCard}
@@ -332,7 +369,17 @@ export function App(): ReactNode {
       </Suspense>
     );
   }
-  if (screen.name === 'threads') return <ThreadList live={live} state={state} onOpen={show} onClose={() => setScreen(backRef.current)} onSettings={() => nav({ name: 'settings', tab: 'general' })} />;
+  if (screen.name === 'threads') {
+    return (
+      <ThreadList
+        live={live}
+        state={state}
+        onOpen={show}
+        onClose={() => setScreen(backRef.current)}
+        onSettings={(tab = 'general') => nav({ name: 'settings', tab })}
+      />
+    );
+  }
   if (screen.name === 'thread') return <ThreadScreen key={screen.id} screen={screen} live={live} state={state} onNav={nav} />;
   return <NewThread live={live} state={state} onOpen={show} onNav={nav} />;
 }

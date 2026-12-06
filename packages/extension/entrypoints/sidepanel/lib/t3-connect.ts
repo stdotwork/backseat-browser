@@ -25,9 +25,9 @@ export const connectT3 = async (): Promise<void> => await t3.pair();
 
 let triedByItself = false;
 
-/** Whether the panel should connect by itself now: on, T3 running, no session held or being made, and not tried yet. */
-export function shouldConnectByItself(input: { enabled: boolean; found: string | undefined; status: T3State['status']; tried: boolean }): boolean {
-  return input.enabled && !input.tried && input.found === 'running' && input.status === 'off';
+/** Whether the panel should connect by itself now: on, hydrated, T3 running, no session held or being made, and not tried yet. */
+export function shouldConnectByItself(input: { enabled: boolean; found: string | undefined; status: T3State['status']; tried: boolean; hydrated?: boolean }): boolean {
+  return input.enabled && input.hydrated !== false && !input.tried && input.found === 'running' && input.status === 'off';
 }
 
 export interface T3Connect {
@@ -52,10 +52,10 @@ export function useT3Connect(live: LiveState, state: T3State): T3Connect {
   }, []);
   const connect = useCallback((): void => attempt(false), [attempt]);
   useEffect(() => {
-    if (!shouldConnectByItself({ enabled: CONNECT_T3_BY_ITSELF, found, status: state.status, tried: triedByItself })) return;
+    if (!shouldConnectByItself({ enabled: CONNECT_T3_BY_ITSELF, found, status: state.status, tried: triedByItself, hydrated: state.hydrated })) return;
     triedByItself = true;
     attempt(true);
-  }, [found, state.status, attempt]);
+  }, [found, state.status, state.hydrated, attempt]);
   const offered = found === 'running' && state.status !== 'ready' && state.status !== 'lost';
   return { offered, busy: busy || state.status === 'connecting', connect, ...(error === undefined ? (state.error === undefined ? {} : { error: state.error }) : { error }) };
 }

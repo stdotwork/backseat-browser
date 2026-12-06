@@ -264,8 +264,11 @@ describe('per-site permission prompts', () => {
     expect(await store.list()).toEqual([
       { origin: 'https://one.test', setting: 'allow' },
       { origin: 'https://three.test', setting: 'read' },
-      { origin: 'https://two.test', setting: 'ask' },
     ]);
+    // Setting a previously stored origin back to 'ask' deletes its entry rather than growing storage.
+    await store.set('https://one.test', 'ask');
+    expect(await store.get('https://one.test')).toBeUndefined();
+    expect(await store.list()).toEqual([{ origin: 'https://three.test', setting: 'read' }]);
   });
 
   it('cancels a session\'s waiting prompts when its MCP client disconnects', async () => {

@@ -153,7 +153,7 @@ export async function checkProductInstall() {
     assert(copied.length === 1 && copied[0] === shownCommand, `The welcome button copied ${JSON.stringify(copied)}, not the command it shows (${shownCommand})`);
     const welcomeTab = await welcome.evaluate(async () => (await chrome.tabs.getCurrent()).id);
     const sidePanel = await sidePanelOn(welcome, welcomeTab);
-    await sidePanel.until('the setup card with the command over a composer', `${SETUP_CARD}?.querySelector('.command-line') != null && ${SETUP_CARD}.textContent.includes('Run this in a terminal') && ${COMPOSER} != null`);
+    await sidePanel.until('the setup card with the command over a composer', `${SETUP_CARD}?.querySelector('.command-line') != null && ${SETUP_CARD}.textContent.includes('Run this once in a terminal') && ${COMPOSER} != null`);
     const startOrWelcome = await sidePanel.evaluate("[...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Start') || document.body.innerText.includes('Welcome to Backseat Browser') || document.body.innerText.includes('Your own agents')");
     assert(startOrWelcome === false, 'The side panel still shows a setup screen, a Start button or the agents section');
     // The owner writes the task while the helper is not there yet; Send waits for it.
@@ -288,7 +288,7 @@ export async function checkProductInstall() {
       assert(out.code === 0 && out.stdout.startsWith(args[0] === 'setup' || args[0] === 'uninstall' ? `Usage: backseat-browser ${args[0]}` : 'backseat-browser:'), `backseat-browser ${args.join(' ')} exited ${out.code}:\n${out.stdout}${out.stderr}`);
     }
     const none = await attempt(['setup']);
-    assert(none.code === 1 && none.stdout.includes('--browser <chromium|chrome|brave|edge|vivaldi>') && none.stdout.includes('--user-data-dir <folder>'), `setup with no browser exited ${none.code}:\n${none.stdout}${none.stderr}`);
+    assert(none.code === 1 && none.stdout.includes('--browser <chromium|chrome|brave|edge|vivaldi|arc|opera>') && none.stdout.includes('--user-data-dir <folder>'), `setup with no browser exited ${none.code}:\n${none.stdout}${none.stderr}`);
     const printOnly = await attempt(['setup', '--print']);
     assert(printOnly.code === 0, `setup --print with no browser exited ${printOnly.code}`);
     console.log('Product install: --help prints usage and exits 0; setup with no browser names --browser and --user-data-dir and exits 1; setup --print exits 0');

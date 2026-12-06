@@ -32,7 +32,7 @@ describe('backseat-browser --help', () => {
 
   it('names what setup needs when no browser is found, and every browser it accepts', () => {
     const setup = helpFor(['setup', '--help']);
-    expect(setup).toContain('--browser <chromium|chrome|brave|edge|vivaldi>');
+    expect(setup).toContain('--browser <chromium|chrome|brave|edge|vivaldi|arc|opera>');
     expect(setup).toContain('--user-data-dir <folder>');
     expect(setup).toContain('Exits 1 when no browser link was written');
   });
