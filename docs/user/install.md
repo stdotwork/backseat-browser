@@ -13,9 +13,10 @@ administrator rights are needed.
   [Codex](https://developers.openai.com/codex/cli), [T3 Code](https://t3.codes), or any other MCP client (a program
   that can use tools over MCP, the Model Context Protocol).
 
-Linux and Windows have been run. On macOS, the install is unit-tested and checked in CI, but nobody has used it on a
-macOS desktop yet, so expect problems there and please
-[report them](https://github.com/stdotwork/backseat-browser/issues).
+Linux, Windows and macOS have been run. On macOS that was macOS 15 on Apple Silicon, in Chromium, from the install
+script to the uninstall; it was not run in Chrome, Brave, Edge, Vivaldi, Arc or Opera on macOS, or on an Intel Mac, so
+expect some problems there and please [report them](https://github.com/stdotwork/backseat-browser/issues). What was
+and was not checked is in [Platforms](../internals/02_installing-the-helper.md#platforms).
 
 The side panel connects to T3 Code on Linux, macOS and Windows. T3 Code's Full access works for every T3 thread on
 Linux and macOS. On Windows it works for threads started from the side panel; a T3 thread started outside the panel
