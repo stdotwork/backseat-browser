@@ -12,7 +12,7 @@ Backseat Browser never runs a model. The panel hands your message to an agent in
 
 - **Through T3 Code**, when [T3 Code](https://t3.codes) runs on the same machine. The panel connects to it by itself
   (or press **Connect** on the "T3 Code is running" row) and becomes a T3 Code client: threads run in T3 Code, show
-  up in its sidebar, and use its projects, models and permission modes. Connecting to T3 Code works on Linux only.
+  up in its sidebar, and use its projects, models and permission modes. Connecting to T3 Code works on Linux, macOS and Windows.
   **Settings → General → Connections → Disconnect from T3 Code** ends it until you open the panel again.
 - **Directly**, when the panel is not connected to T3 Code. The helper runs Claude Code or Codex itself, one process
   per turn, started in your home folder or the folder you pick under the heading, with Backseat Browser's tools and no
@@ -77,8 +77,10 @@ at least one session is connected.
 The gear opens Settings.
 
 - **General**: the project a new tab's thread starts in (no project, the last used one, or a fixed one, with T3 Code
-  connected); **Connections**, for the helper, adding Backseat Browser to your own Claude Code and Codex, and T3 Code;
-  and **Appearance**.
+  connected); **Connections**, for the helper, adding Backseat Browser to your own agents, and T3 Code; and
+  **Appearance**. "Your own agents" lists only the supported agents found on this machine (Claude Code, Codex, Claude
+  Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity), each with an Add button. Below them are a
+  copyable "Use with any MCP client" configuration and an optional `AGENTS.md` tip.
 - **Sites**: site settings, and the last requests T3 Code's Full access let through. See
   [permissions](./permissions.md#site-settings).
 

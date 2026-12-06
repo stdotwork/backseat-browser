@@ -98,5 +98,5 @@ reports no helper registered, and "Connecting" while no attempt has failed yet.
 
 ## Platforms
 
-The macOS and Windows registrations are written and unit-tested (`helper-install.test.ts`) but have not been run on
-those systems. Linux was run, with Node 26.13.1 only.
+Linux and Windows have been run. The macOS registrations are unit-tested (`helper-install.test.ts`) and the install is
+checked in CI, but have not been used on a macOS desktop.
