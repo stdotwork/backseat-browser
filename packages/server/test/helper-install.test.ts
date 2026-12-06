@@ -51,10 +51,22 @@ describe('where the helper lives', () => {
     expect(unix).toContain(`exec "$NODE" '/h/cli.js' "$@"`);
     expect(launcherScript({ platform: 'linux' }, '/n', '/h/cli.js', 'host')).toContain(`'/h/cli.js' native-host\n`);
     const windows = launcherScript({ platform: 'win32' }, 'C:\\node\\node.exe', 'C:\\h\\cli.js', 'host');
-    expect(windows).toBe('@echo off\r\nsetlocal\r\nset "NODE=C:\\node\\node.exe"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "C:\\h\\cli.js" native-host\r\n');
+    expect(windows).toBe('@echo off\r\nsetlocal\r\nset "NODE=C:\\node\\node.exe"\r\nif not exist "%NODE%" set "NODE=node"\r\n(goto) 2>nul & endlocal & "%NODE%" "C:\\h\\cli.js" native-host\r\n');
     const percent = launcherScript({ platform: 'win32' }, 'C:\\100%\\node.exe', 'C:\\a%b\\cli.js', 'cli');
     expect(percent).toContain('set "NODE=C:\\100%%\\node.exe"');
-    expect(percent).toContain('"%NODE%" "C:\\a%%b\\cli.js" %*');
+    expect(percent).toContain('(goto) 2>nul & endlocal & "%NODE%" "C:\\a%%b\\cli.js" %*\r\n');
+  });
+
+  it('detaches the Windows batch file before running Node, so uninstall can delete the script and keep Node exit codes', () => {
+    for (const kind of ['cli', 'host'] as const) {
+      const script = launcherScript({ platform: 'win32' }, 'C:\\n\\node.exe', 'C:\\h\\cli.js', kind);
+      const lines = script.split('\r\n');
+      expect(lines.at(-1)).toBe('');
+      const last = lines.at(-2) ?? '';
+      // `(goto) 2>nul` closes batch context before Node runs, `endlocal` avoids leaking NODE, and Node's exit code flows straight out.
+      expect(last.startsWith('(goto) 2>nul & endlocal & "%NODE%" ')).toBe(true);
+      expect(script).not.toMatch(/enabledelayedexpansion|exit\s+\/b/i);
+    }
   });
 
   it('points an agent entry at the launcher once installed, and at the checkout otherwise', () => {

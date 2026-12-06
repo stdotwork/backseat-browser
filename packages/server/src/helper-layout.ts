@@ -71,7 +71,11 @@ function nonEmpty(value: string | undefined): string | undefined {
 export function launcherScript(host: Pick<Host, 'platform'>, node: string, cli: string, kind: 'cli' | 'host'): string {
   if (host.platform === 'win32') {
     const rest = kind === 'host' ? 'native-host' : '%*';
-    return `@echo off\r\nsetlocal\r\nset "NODE=${cmdEscapePercent(node)}"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "${cmdEscapePercent(cli)}" ${rest}\r\n`;
+    // `(goto) 2>nul` leaves the batch file context before Node starts, so `cmd.exe` never re-reads the `.cmd` file
+    // after `uninstall` deletes it (which otherwise prints "The system cannot find the path specified." and exits 1).
+    // `%NODE%` is expanded before `endlocal` restores the caller's environment, and Node's own exit code becomes the
+    // launcher's exit code without needing `enabledelayedexpansion` (which would strip `!` from arguments).
+    return `@echo off\r\nsetlocal\r\nset "NODE=${cmdEscapePercent(node)}"\r\nif not exist "%NODE%" set "NODE=node"\r\n(goto) 2>nul & endlocal & "%NODE%" "${cmdEscapePercent(cli)}" ${rest}\r\n`;
   }
   const rest = kind === 'host' ? 'native-host' : '"$@"';
   return `#!/bin/sh\nNODE=${shellQuote(node)}\n[ -x "$NODE" ] || NODE=node\nexec "$NODE" ${shellQuote(cli)} ${rest}\n`;
