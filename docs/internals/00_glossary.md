@@ -54,4 +54,4 @@ The words the other pages use, each with the page that says more.
 | Direct run | Claude Code or Codex run by the daemon without T3, one process a turn. See [direct runs and claims](./10_direct-runs-and-claims.md). |
 | Claim code | A one-use random code the extension issues for the tabs a panel-started agent gets. |
 | Full access | T3's runtime mode. While T3 confirms it for the session's threads, a request that would prompt goes through. See [T3 Code](./09_t3-code.md#full-access). |
-| Proven thread | The T3 thread the daemon checked an MCP server runs for, through its process chain (Linux only). |
+| Proven thread | The T3 thread the daemon checked an MCP server runs for, through its process chain (Linux and macOS; on Windows only panel-started threads are bound, by thread id). |

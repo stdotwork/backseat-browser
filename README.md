@@ -34,10 +34,10 @@ any other program that can use MCP (Model Context Protocol) tools.
 - **Passwords stay out.** Password fields and other secret values are removed in the browser before a page reaches
   the agent. When an agent needs a password typed, you type it in the side panel. [What is and is not
   covered](./docs/user/privacy.md).
-- **Works with your agents.** Claude Code, Codex, T3 Code, or any other program that can use MCP tools, through five
-  tools: `tabs`, `read`, `screenshot`, `act` and `run_js`.
+- **Works with your agents.** Claude Code, Codex, Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI,
+  Antigravity, T3 Code, or any other program that can use MCP tools, through five tools: `tabs`, `read`, `screenshot`, `act` and `run_js`.
 - **A side panel for threads.** Start or continue a thread with your current tab. With T3 Code running, the panel
-  is a T3 Code client (Linux only for now); without it, it runs Claude Code or Codex directly.
+  is a T3 Code client (on Linux, macOS and Windows); without it, it runs Claude Code or Codex directly.
 - **Low token cost.** The five tool definitions are about 600 tokens. In a benchmark on local test pages with a real
   model, agents used 0.22x to 0.57x the tool tokens they used with Chrome DevTools MCP, Playwright MCP,
   agent-browser and Playwriter. Against Chrome DevTools MCP's `--slim` mode it used 0.89x on local pages but 1.20x
@@ -46,9 +46,9 @@ any other program that can use MCP (Model Context Protocol) tools.
 ## Install
 
 Backseat Browser is early. The extension is not in a browser store yet and the helper is not on npm yet, so for now
-you build the extension from this repository. Only Linux has been run; macOS and Windows are written but untested.
+you build the extension from this repository. It has been run on Linux and Windows. macOS is unit-tested and its install is checked in CI, but nobody has used it on a macOS desktop yet.
 
-You need a Chromium-based browser (Chrome, Chromium, Brave, Edge or Vivaldi). Building needs the Node.js and pnpm
+You need a Chromium-based browser (Chrome, Chromium, Brave, Edge, Vivaldi, Arc or Opera). Building needs the Node.js and pnpm
 versions pinned in `package.json` (Node.js 26.13.1, pnpm 12.21.0); the installed helper runs on Node.js 20 or newer.
 
 1. **Build the extension and the helper** in a clone of this repository:
@@ -67,8 +67,9 @@ versions pinned in `package.json` (Node.js 26.13.1, pnpm 12.21.0); the installed
 
    It copies the helper into a folder of your own and registers it with your browsers; the side panel finds it a
    few seconds later. Once the package is on npm, this step becomes `npx backseat-browser@latest setup`.
-3. **Add your agents.** In the side panel, open Settings → General → Connections and press Add next to Claude
-   Code or Codex.
+3. **Add your agents.** In the side panel, open Settings → General → Connections and press Add next to a detected
+   agent (Claude Code, Codex, Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI or Antigravity). For any
+   other MCP client, copy the "Use with any MCP client" snippet from the same place.
 
 [Install](./docs/user/install.md) covers T3 Code, other agents, other browser profiles, updating and removing it.
 

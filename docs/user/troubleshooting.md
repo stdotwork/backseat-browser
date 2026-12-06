@@ -8,7 +8,7 @@ helper last ran into and what to do about it. The common cases:
 Install the helper as [install](./install.md#2-install-the-helper) describes (the panel shows the test build's
 command; from a clone, `node packages/helper/dist/cli.js setup` does the same). The panel checks again every few
 seconds and needs no reload. If the shell says `npx` or `node` is not found, install Node.js 20 or newer from
-<https://nodejs.org>. The test command also needs `curl` and `tar`.
+<https://nodejs.org>. The macOS and Linux test command also needs `curl` and `tar`; the Windows PowerShell one needs `tar.exe`.
 
 ## The helper is not registered, or registered for another extension
 
@@ -71,7 +71,7 @@ screenshots, then let the agent try again. When part of the click had already re
 
 ## Which version do I have?
 
-Run the helper's launcher with `--version` (on Linux, `~/.local/share/backseat-browser/backseat-browser --version`),
+Run the helper's launcher with `--version` (on Linux, `~/.local/share/backseat-browser/backseat-browser --version`; on Windows, `backseat-browser.cmd --version` in `%LOCALAPPDATA%\Backseat Browser`),
 or look at `install.json` in the [helper folder](./install.md#2-install-the-helper).
 
 Still stuck? [Open an issue](https://github.com/stdotwork/backseat-browser/issues/new/choose) with the browser, system,

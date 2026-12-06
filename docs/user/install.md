@@ -6,16 +6,20 @@ administrator rights are needed.
 
 ## Requirements
 
-- A Chromium-based browser: Chrome, Chromium, Brave, Edge or Vivaldi.
+- A Chromium-based browser: Chrome, Chromium, Brave, Edge, Vivaldi, Arc or Opera.
 - Node.js 20 or newer to run the helper. Building from a clone needs the exact versions pinned in `package.json`
   (Node.js 26.13.1 and pnpm 12.21.0).
 - At least one agent: [Claude Code](https://claude.com/product/claude-code),
   [Codex](https://developers.openai.com/codex/cli), [T3 Code](https://t3.codes), or any other MCP client (a program
   that can use tools over MCP, the Model Context Protocol).
 
-Only Linux has been run. The macOS and Windows installs are written and unit-tested but have not been run on those
-systems, so expect problems there and please [report them](https://github.com/stdotwork/backseat-browser/issues).
-Connecting the side panel to T3 Code, and T3 Code's Full access, work on Linux only.
+Linux and Windows have been run. On macOS, the install is unit-tested and checked in CI, but nobody has used it on a
+macOS desktop yet, so expect problems there and please
+[report them](https://github.com/stdotwork/backseat-browser/issues).
+
+The side panel connects to T3 Code on Linux, macOS and Windows. T3 Code's Full access works for every T3 thread on
+Linux and macOS. On Windows it works for threads started from the side panel; a T3 thread started outside the panel
+gets the normal prompts.
 
 ## 1. Add the extension
 
@@ -46,15 +50,21 @@ node packages/helper/dist/cli.js setup
 This runs the built helper's `setup`, which copies it into a folder of your own (below), so it keeps working wherever
 the clone is. The side panel finds it a few seconds after `setup` finishes, with no reload or browser restart.
 
-The side panel's setup card shows a different command, the test build's install script:
+The side panel's setup card shows a different command, the test build's install script. On macOS and Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/stdotwork/backseat-browser/main/scripts/install-test-build.sh | sh
 ```
 
-It downloads a packed helper from this repository's `helper-test-build` prerelease and runs the same `setup`. It
-needs `curl`, `tar` and a POSIX shell, so it does not work on Windows, and the helper it downloads may be older than
-your clone. Use the command above when you built from a clone. Once the package is on npm, both are replaced by:
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/stdotwork/backseat-browser/main/scripts/install-test-build.ps1 | iex
+```
+
+Both download a packed helper from this repository's `helper-test-build` prerelease and run the same `setup`. The
+macOS and Linux script needs `curl`, `tar` and a POSIX shell; the Windows script needs `tar.exe`, which current
+Windows includes. Either way, the helper it downloads may be older than your clone. Use the command above when you built from a clone. Once the package is on npm, both are replaced by:
 
 ```sh
 npx backseat-browser@latest setup
@@ -68,11 +78,11 @@ npx backseat-browser@latest setup
 | macOS | `~/Library/Application Support/Backseat Browser` | The same, under `~/Library/Application Support/<browser>` |
 | Windows | `%LOCALAPPDATA%\Backseat Browser` | A key under `HKCU\Software\<browser>\NativeMessagingHosts` |
 
-Options for `setup` (to the test command, pass them as `| sh -s -- <options>`):
+Options for `setup` (to the macOS and Linux test command, pass them as `| sh -s -- <options>`):
 
 | Option | What it does |
 | --- | --- |
-| `--browser <chromium\|chrome\|brave\|edge\|vivaldi>` | Register only this browser. Repeat for more. Use it when none is found. |
+| `--browser <chromium\|chrome\|brave\|edge\|vivaldi\|arc\|opera>` | Register only this browser. Repeat for more. Use it when none is found. |
 | `--user-data-dir <folder>` | Also register the browser that uses this profile folder. Repeat for more. |
 | `--agents` | Also add Backseat Browser to supported MCP clients found on this machine. |
 | `--print` | Say what would be done and change nothing. |
@@ -138,6 +148,9 @@ On macOS the launcher is `backseat-browser` in the helper folder in the table ab
 `backseat-browser.cmd`, but agent entries run Node directly: the command is the path of `node.exe` and the arguments
 are the installed `cli.js` (`%LOCALAPPDATA%\Backseat Browser\cli.js`, written out in full) and `mcp`.
 
+Settings → General → Connections also has a "Use with any MCP client" row that copies this configuration for you,
+and an optional `AGENTS.md` tip you can paste into your agent's instructions.
+
 If your client has a tool timeout, set it above 310 seconds: that is how long Backseat Browser itself waits, including
 for your answer to a prompt. [Tools](./tools.md) lists what the agent gets.
 
@@ -178,6 +191,7 @@ Then remove the extension on the browser's extensions page.
 | `debugger` | Reads the page's accessibility tree and sends clicks, keys and scrolls through the browser's debugging protocol. Every tool works on a page this way. |
 | `nativeMessaging` | Starts and talks to the helper. |
 | `sidePanel` | The side panel. |
+| `alarms` | Wakes the browser's background worker to reconnect to the helper after the browser has stopped it. |
 | `tabs` and `tabGroups` | Lists and opens tabs, and keeps each agent's tabs in its own tab group. |
 | `webNavigation` | Sees when a page loads, changes site or opens another tab, so approvals follow the site a tab is really on. |
 | `storage` | Keeps your site settings, theme and drafts. |
