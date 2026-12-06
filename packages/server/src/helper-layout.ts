@@ -71,7 +71,11 @@ function nonEmpty(value: string | undefined): string | undefined {
 export function launcherScript(host: Pick<Host, 'platform'>, node: string, cli: string, kind: 'cli' | 'host'): string {
   if (host.platform === 'win32') {
     const rest = kind === 'host' ? 'native-host' : '%*';
-    return `@echo off\r\nsetlocal\r\nset "NODE=${cmdEscapePercent(node)}"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "${cmdEscapePercent(cli)}" ${rest}\r\n`;
+    // `& exit /b` is on the same line as the Node call, so `cmd.exe` has already read it: it never goes back to the
+    // `.cmd` file once Node returns. Without it, `uninstall` (which deletes this file) ends with "The system cannot
+    // find the path specified." and exit code 1. `exit /b` with no code keeps Node's exit code (the `%ERRORLEVEL%`
+    // text would be expanded before Node runs, so it must not be written out).
+    return `@echo off\r\nsetlocal\r\nset "NODE=${cmdEscapePercent(node)}"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "${cmdEscapePercent(cli)}" ${rest} & exit /b\r\n`;
   }
   const rest = kind === 'host' ? 'native-host' : '"$@"';
   return `#!/bin/sh\nNODE=${shellQuote(node)}\n[ -x "$NODE" ] || NODE=node\nexec "$NODE" ${shellQuote(cli)} ${rest}\n`;

@@ -51,10 +51,24 @@ describe('where the helper lives', () => {
     expect(unix).toContain(`exec "$NODE" '/h/cli.js' "$@"`);
     expect(launcherScript({ platform: 'linux' }, '/n', '/h/cli.js', 'host')).toContain(`'/h/cli.js' native-host\n`);
     const windows = launcherScript({ platform: 'win32' }, 'C:\\node\\node.exe', 'C:\\h\\cli.js', 'host');
-    expect(windows).toBe('@echo off\r\nsetlocal\r\nset "NODE=C:\\node\\node.exe"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "C:\\h\\cli.js" native-host\r\n');
+    expect(windows).toBe('@echo off\r\nsetlocal\r\nset "NODE=C:\\node\\node.exe"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "C:\\h\\cli.js" native-host & exit /b\r\n');
     const percent = launcherScript({ platform: 'win32' }, 'C:\\100%\\node.exe', 'C:\\a%b\\cli.js', 'cli');
     expect(percent).toContain('set "NODE=C:\\100%%\\node.exe"');
-    expect(percent).toContain('"%NODE%" "C:\\a%%b\\cli.js" %*');
+    expect(percent).toContain('"%NODE%" "C:\\a%%b\\cli.js" %* & exit /b\r\n');
+  });
+
+  it('ends the Windows launcher on the Node line, so uninstall can delete the script it was started from', () => {
+    for (const kind of ['cli', 'host'] as const) {
+      const lines = launcherScript({ platform: 'win32' }, 'C:\\n\\node.exe', 'C:\\h\\cli.js', kind).split('\r\n');
+      // The script ends with one line break, so the last element is empty and the line before it is the Node call.
+      expect(lines.at(-1)).toBe('');
+      const last = lines.at(-2) ?? '';
+      // `cmd.exe` must not need the file again after Node returns, and Node's own exit code must be the script's.
+      expect(last.startsWith('"%NODE%" ')).toBe(true);
+      expect(last.endsWith(' & exit /b')).toBe(true);
+      // Written out, `%ERRORLEVEL%` would be read before Node runs and always give 0; `&&` would skip it on failure.
+      expect(last).not.toMatch(/ERRORLEVEL|&&|\|\|/i);
+    }
   });
 
   it('points an agent entry at the launcher once installed, and at the checkout otherwise', () => {
