@@ -118,7 +118,7 @@ try {
   // setup
   const installed = backseatbrowser(['setup', ...browserArguments]);
   check(installed.code === 0 && installed.out.includes(`Installed Backseat Browser ${version} in ${root}`) && installed.out.includes('Registered the browser link'), `setup installs and registers\n${installed.out}`);
-  for (const file of ['cli.js', `backseat-browser${script}`, `native-host${script}`, 'install.json']) check(exists(join(root, file)), `setup wrote ${join(root, file)}`);
+  for (const file of ['cli.js', 'package.json', `backseat-browser${script}`, `native-host${script}`, 'install.json']) check(exists(join(root, file)), `setup wrote ${join(root, file)}`);
   check(!installed.out.includes('_npx') && !readFileSafe(launcher).includes('_npx'), 'the install does not depend on the npx cache');
   const marker = JSON.parse(readFileSafe(join(root, 'install.json')) || '{}');
   check(marker.name === 'backseat-browser' && marker.version === version && typeof marker.node === 'string' && exists(marker.node), `install.json records the version and an existing Node (${marker.node})`);

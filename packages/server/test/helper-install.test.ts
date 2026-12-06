@@ -262,6 +262,8 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall on Linux (run
     const layout = helperLayout(currentHost({ HOME: home }, 'linux'));
     expect(await readFile(layout.cli, 'utf8')).toContain('console.log("bundle")');
     expect(await readFile(layout.launcher, 'utf8')).toContain(`exec "$NODE" '${layout.cli}' "$@"`);
+    // Node 20 before 20.19 runs the ES module bundle only when the folder's package.json says `module`.
+    expect(JSON.parse(await readFile(layout.packageJson, 'utf8'))).toEqual({ type: 'module' });
     expect((await stat(layout.hostLauncher)).mode & 0o111).not.toBe(0);
     const manifestPaths = result.registrations.map((entry) => entry.manifestPath);
     expect(manifestPaths).toEqual([
@@ -356,7 +358,7 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall on Linux (run
       removeAgent: async (agent) => (removedFrom.push(agent), `removed ${agent}`),
     });
     expect(removedFrom).toEqual(['codex']);
-    expect((await readdir(layout.root)).sort()).toEqual(['backseat-browser', 'cli.js', 'install.json', 'native-host']);
+    expect((await readdir(layout.root)).sort()).toEqual(['backseat-browser', 'cli.js', 'install.json', 'native-host', 'package.json']);
     await stat(join(home, '.config/chromium/NativeMessagingHosts/com.backseatbrowser.native.json'));
     await stat(join(home, 'elsewhere/NativeMessagingHosts/com.backseatbrowser.native.json'));
     await stat(join(stateDir, 'daemon.json'));

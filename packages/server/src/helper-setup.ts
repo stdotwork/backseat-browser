@@ -105,6 +105,9 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
       await unlink(staged).catch(() => undefined);
     }
   }
+  // The bundle is an ES module. Node 20.19 and 22.7 and newer detect that on their own; older Node 20 and 22 only run a `.js`
+  // file as a module when the nearest package.json says so, and fail with "Cannot use import statement outside a module".
+  await writeFile(layout.packageJson, `${JSON.stringify({ type: 'module' })}\n`, { mode: 0o644 });
   await writeFile(layout.launcher, launcherScript(host, options.node, layout.cli, 'cli'), { mode: 0o755 });
   await writeFile(layout.hostLauncher, launcherScript(host, options.node, layout.cli, 'host'), { mode: 0o755 });
   await chmod(layout.launcher, 0o755).catch(() => undefined);
@@ -213,7 +216,7 @@ export async function uninstallHelper(options: UninstallOptions): Promise<void> 
     }
   }
 
-  await removeFiles([layout.cli, layout.launcher, layout.marker, p.join(layout.root, 'cli.js.map')]);
+  await removeFiles([layout.cli, layout.launcher, layout.marker, layout.packageJson, p.join(layout.root, 'cli.js.map')]);
   await rmdir(layout.root).catch(() => undefined);
   say(removedFiles === 0 ? `Helper: nothing installed in ${layout.root}.` : `Removed the helper from ${layout.root}`);
 

@@ -46,7 +46,8 @@ bundler):
   `$XDG_DATA_HOME` or `~/.local/share/backseat-browser` on Linux, `~/Library/Application Support/Backseat Browser` on
   macOS, `%LOCALAPPDATA%\Backseat Browser` on Windows) and writes the launchers `backseat-browser` and `native-host`
   (`.cmd` on Windows) that run it with the Node that ran `setup`, or `node` on PATH if that one is gone.
-  `install.json` records the version and everything `setup` wrote.
+  A `package.json` of `{"type":"module"}` beside `cli.js` lets Node 20 before 20.19 and Node 22 before 22.7, which do not
+  detect module syntax themselves, run the bundle. `install.json` records the version and everything `setup` wrote.
 - It registers the native host for every browser it finds (`install-native-host.ts`): Chromium, Chrome, Brave, Edge,
   Vivaldi, Arc and Opera. Linux and macOS write `NativeMessagingHosts/com.backseatbrowser.native.json` in the browser's
   profile folder (Linux honours `XDG_CONFIG_HOME` and checks Snap/Flatpak profile folders when present), and also in the
