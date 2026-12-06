@@ -36,6 +36,8 @@ export interface HelperLayout {
   launcher: string;
   /** The program the browser starts for native messaging. */
   hostLauncher: string;
+  /** Marks the folder's `cli.js` as an ES module, so Node versions that do not detect module syntax can run it. */
+  packageJson: string;
   /** What setup installed, and every file and registry key it added, so uninstall can remove exactly that. */
   marker: string;
   /** Windows keeps the native host manifest here; the registry points at it. */
@@ -54,6 +56,7 @@ export function helperLayout(host: Host): HelperLayout {
     cli: p.join(root, 'cli.js'),
     launcher: p.join(root, `backseat-browser${script}`),
     hostLauncher: p.join(root, `native-host${script}`),
+    packageJson: p.join(root, 'package.json'),
     marker: p.join(root, 'install.json'),
     windowsManifest: p.join(root, 'com.backseatbrowser.native.json'),
   };
