@@ -98,5 +98,27 @@ reports no helper registered, and "Connecting" while no attempt has failed yet.
 
 ## Platforms
 
-Linux and Windows have been run. The macOS registrations are unit-tested (`helper-install.test.ts`) and the install is
-checked in CI, but have not been used on a macOS desktop.
+Linux, Windows and macOS have been run.
+
+The macOS run was on macOS 15 (Apple Silicon) with Node.js 25.9, in a fresh HOME, in headless Chrome for Testing 159
+with the built extension loaded and nothing else debugging its pages. It went through: the welcome tab; the real side
+panel opened from its button (no tab sender) with the setup card and no folder picker; `scripts/install-test-build.sh`
+from a `file://` tarball with `--user-data-dir` for the test profile (plus the registration for the installed Chrome,
+which no browser used); the running browser finding the helper through native messaging with no reload and the setup
+card going away; Settings → Connections listing only the agents present (Claude Code, Claude Desktop, Cursor, VS Code,
+OpenCode) with the manual snippet; the panel's Add for Claude Desktop, Cursor, VS Code and OpenCode, with each config
+file read back; the theme editor's Cancel and Escape; an MCP server started from the written launcher entry reading a
+local page with the permission prompt docked in Settings and the password redacted; `act` typing with punctuation and
+`Meta+a` followed by Backspace or typing; `screenshot`; and `uninstall --vscode` and `uninstall`, which removed the
+helper folder, daemon, state, manifests and entries. `runningProfiles` and `splitMacCommand` were run on real `ps`
+output of a headed browser with a profile folder whose path has spaces, and `findBrowsers` on the real `/Applications`.
+The T3 Code connection check (`confirmedFetch`, `darwinProcessView`, `t3ThreadOfPeer`) was run against real
+`/usr/sbin/lsof` and `/bin/ps` with a stand-in server process: it accepted the real owner and refused a wrong owner
+pid, a record newer than the process, a spoofed listener (nothing was sent to it), a forged or missing thread id and a
+client outside the T3 process tree.
+
+Not run on macOS: Chrome, Brave, Edge, Vivaldi, Arc or Opera as the browser; Intel Macs; the T3 Code app itself; the
+agent apps (only their config files were read back); a headed browser with the extension. A test browser started in a
+fresh HOME on macOS needs `--use-mock-keychain --password-store=basic` (Playwright adds both), or all its network
+requests wait for a Keychain that is not there, including the extension's connection to the helper. The macOS
+registrations are also unit-tested (`helper-install.test.ts`) and the install is checked in CI.

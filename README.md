@@ -46,7 +46,7 @@ any other program that can use MCP (Model Context Protocol) tools.
 ## Install
 
 Backseat Browser is early. The extension is not in a browser store yet and the helper is not on npm yet, so for now
-you build the extension from this repository. It has been run on Linux and Windows. macOS is unit-tested and its install is checked in CI, but nobody has used it on a macOS desktop yet.
+you build the extension from this repository. It has been run on Linux, Windows and macOS; what was run on macOS, and what was not, is in [Platforms](docs/internals/02_installing-the-helper.md#platforms).
 
 You need a Chromium-based browser (Chrome, Chromium, Brave, Edge, Vivaldi, Arc or Opera). Building needs the Node.js and pnpm
 versions pinned in `package.json` (Node.js 26.13.1, pnpm 12.21.0); the installed helper runs on Node.js 20 or newer.
