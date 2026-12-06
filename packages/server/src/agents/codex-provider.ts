@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { parse } from 'smol-toml';
 
+import { homeDirectoryOf } from '../helper-layout.js';
 import { tomlString } from '../toml.js';
 
 /** The variable a provider's bearer token reaches Codex through. Codex does not pass it on to MCP servers. */
@@ -93,7 +93,7 @@ function urlHoldsCredential(value: string): boolean {
  * stops the run, because falling back to another provider would send the owner's work somewhere they did not choose.
  */
 export async function readCodexProvider(env: NodeJS.ProcessEnv): Promise<CodexProvider | undefined> {
-  const path = join(env.CODEX_HOME?.trim() || join(env.HOME?.trim() || homedir(), '.codex'), 'config.toml');
+  const path = join(env.CODEX_HOME?.trim() || join(homeDirectoryOf(env), '.codex'), 'config.toml');
   let text: string;
   try {
     text = await readFile(path, 'utf8');

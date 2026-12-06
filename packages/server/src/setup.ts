@@ -1,10 +1,9 @@
-import { homedir } from 'node:os';
-
 import type { SetupAgent, SetupStatus } from '@backseat-browser/protocol';
 
 import type { Agents } from './agents/conversations.js';
 import { findExecutable } from './agents/locate.js';
 import { findT3Environment } from './agents/t3-environment.js';
+import { homeDirectoryOf } from './helper-layout.js';
 import { agentConfigPath, hasAgentServer, installAgent, type Agent } from './install.js';
 import type { McpCommand } from './install-config.js';
 
@@ -33,7 +32,7 @@ export class Setup {
 
   async status(refresh = false): Promise<SetupStatus> {
     const { env } = this.options;
-    const home = homeOf(env);
+    const home = homeDirectoryOf(env);
     const [agents, t3] = await Promise.all([
       Promise.all(
         SETUP_AGENTS.map(async (id) => ({
@@ -56,12 +55,14 @@ export class Setup {
   async addAgent(value: unknown): Promise<SetupStatus> {
     if (value !== 'claude' && value !== 'codex') throw new Error('Choose Claude Code or Codex.');
     const agent: Agent = value;
-    await installAgent({ agent, home: homeOf(this.options.env), env: this.options.env, server: this.options.server });
+    const executable = this.options.find === undefined ? await findExecutable(agent, this.options.env) : undefined;
+    await installAgent({
+      agent,
+      home: homeDirectoryOf(this.options.env),
+      env: this.options.env,
+      server: this.options.server,
+      executable,
+    });
     return await this.status();
   }
-}
-
-function homeOf(env: NodeJS.ProcessEnv): string {
-  const home = env.HOME?.trim();
-  return home === undefined || home === '' ? homedir() : home;
 }

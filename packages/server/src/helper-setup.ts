@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { chmod, copyFile, mkdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 
 import { PROTOCOL_VERSION } from '@backseat-browser/protocol';
@@ -11,13 +12,14 @@ import {
   planRegistrations,
   removeRegistrations,
   runningProfiles,
+  sandboxBrowserProfiles,
   type FindBrowsersDeps,
   type HostRegistration,
   type ProcessDeps,
   type RegistryRunner,
   type SupportedBrowser,
 } from './install-native-host.js';
-import { agentName, findAgents, installAgent, type Agent } from './install.js';
+import { agentConfigPath, agentName, findAgents, installAgent, type Agent } from './install.js';
 import { stopDaemon } from './client.js';
 import { readRawDaemonState } from './state.js';
 
@@ -76,19 +78,25 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
   if (options.bundle === undefined || options.version === undefined) throw new Error(NOT_BUNDLED);
 
   const browsers = options.browsers === undefined ? await findBrowsers(host, options.findDeps) : [...options.browsers];
-  const profiles = [...new Set([...(options.userDataDirs ?? []), ...(await runningProfiles(host, options.processDeps))])];
+  const sandboxProfiles = await sandboxBrowserProfiles(browsers, host, options.findDeps);
+  const profiles = [...new Set([...(options.userDataDirs ?? []), ...sandboxProfiles, ...(await runningProfiles(host, options.processDeps))])];
   const plan = planRegistrations(browsers, host, profiles);
 
   if (options.print === true) {
     say(`Would install Backseat Browser ${options.version} in ${layout.root}`);
     for (const entry of plan) say(`Would register the browser link: ${entry.kind === 'registry' ? entry.key : entry.manifestPath}`);
     if (plan.length === 0) say(NO_BROWSER);
+    if (options.agents === true) {
+      const foundAgents = await findAgents(host.home, host.env);
+      if (foundAgents.length === 0) say('No supported agent CLI found.');
+      for (const agent of foundAgents) say(`${agentName(agent)}: would add Backseat Browser in ${agentConfigPath(agent, host.home, host.env)}`);
+    }
     return { layout, registrations: plan, browsers, stoppedDaemon: false };
   }
 
   await mkdir(layout.root, { recursive: true, mode: 0o700 });
   if (options.bundle !== layout.cli) {
-    const staged = `${layout.cli}.${process.pid}.tmp`;
+    const staged = `${layout.cli}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     try {
       await copyFile(options.bundle, staged);
       await chmod(staged, 0o755);
@@ -127,7 +135,9 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
 
   if (options.agents === true) {
     const server = mcpCommand(host, layout.cli, options.node, true);
-    for (const agent of await findAgents(host.home, host.env)) {
+    const foundAgents = await findAgents(host.home, host.env);
+    if (foundAgents.length === 0) say('No supported agent CLI found.');
+    for (const agent of foundAgents) {
       const result = await installAgent({ agent, home: host.home, env: host.env, server });
       say(`${agentName(agent)}: added Backseat Browser in ${result.configPath}`);
     }
@@ -194,7 +204,11 @@ export async function uninstallHelper(options: UninstallOptions): Promise<void> 
   await options.pause?.('daemon');
 
   for (const agent of options.agents ?? (await findAgents(host.home, host.env))) {
-    say(await options.removeAgent(agent));
+    try {
+      say(await options.removeAgent(agent));
+    } catch (error) {
+      say(`${agentName(agent)}: could not remove entry (${error instanceof Error ? error.message : String(error)})`);
+    }
   }
 
   await removeFiles([layout.cli, layout.launcher, layout.marker, p.join(layout.root, 'cli.js.map')]);

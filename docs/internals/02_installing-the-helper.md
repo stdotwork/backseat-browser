@@ -47,19 +47,21 @@ bundler):
   macOS, `%LOCALAPPDATA%\Backseat Browser` on Windows) and writes the launchers `backseat-browser` and `native-host`
   (`.cmd` on Windows) that run it with the Node that ran `setup`, or `node` on PATH if that one is gone.
   `install.json` records the version and everything `setup` wrote.
-- It registers the native host for every browser it finds (`install-native-host.ts`): Chromium, Chrome, Brave, Edge
-  and Vivaldi. Linux and macOS write `NativeMessagingHosts/com.backseatbrowser.native.json` in the browser's profile
-  folder (Linux honours `XDG_CONFIG_HOME`), and also in the profile folder of a browser process running with its own
-  `--user-data-dir`, which a browser reads instead of its usual folder (`runningProfiles`: `/proc` on Linux, `ps` on
-  macOS). Browsers running headless and profiles under a temporary folder are test browsers and are skipped;
-  `--user-data-dir <folder>` names a folder to serve whatever it is, running or not. Windows adds an HKCU key per
-  distinct native-host location (`Software\Google\Chrome\NativeMessagingHosts\com.backseatbrowser.native` for Chrome,
-  Brave and Vivaldi — Brave and Vivaldi inherit Chromium's `launch_context_win.cc` lookup and read Chrome's key on
-  Windows — `Software\Chromium\...` for Chromium, and `Software\Microsoft\Edge\...` for Edge, through `reg.exe`)
-  pointing at one manifest file in the helper folder. The manifest allows `EXTENSION_IDS` (the manifest `key`'s ID, plus
+- It registers the native host for every browser it finds (`install-native-host.ts`): Chromium, Chrome, Brave, Edge,
+  Vivaldi, Arc and Opera. Linux and macOS write `NativeMessagingHosts/com.backseatbrowser.native.json` in the browser's
+  profile folder (Linux honours `XDG_CONFIG_HOME` and checks Snap/Flatpak profile folders when present), and also in the
+  profile folder of a browser process running with its own `--user-data-dir`, which a browser reads instead of its usual
+  folder (`runningProfiles`: `/proc` on Linux, `ps` on macOS). Browsers running headless and profiles under a temporary
+  folder are test browsers and are skipped; `--user-data-dir <folder>` names a folder to serve whatever it is, running
+  or not. Windows checks both profile folders and standard install paths, and adds an HKCU key per distinct native-host
+  location (`Software\Google\Chrome\NativeMessagingHosts\com.backseatbrowser.native` for Chrome, Brave, Vivaldi, Arc and
+  Opera — they inherit Chromium's `launch_context_win.cc` lookup and read Chrome's key on Windows —
+  `Software\Chromium\...` for Chromium, and `Software\Microsoft\Edge\...` for Edge, through `reg.exe`) pointing at one
+  manifest file in the helper folder. The manifest allows `EXTENSION_IDS` (the manifest `key`'s ID, plus
   `STORE_EXTENSION_ID` once set in `packages/protocol/src/index.ts`).
-- It stops a running daemon whose `daemon.json` shows another helper or protocol version (after an authenticated
-  health check, so a reused process number is never signalled), so the browser's next connection starts the new one.
+- It stops a running daemon whose `daemon.json` shows another helper or protocol version (after an authenticated health
+  check, via authenticated `POST /shutdown` with `SIGTERM` fallback, so a reused process number is never signalled and
+  Windows daemons run cleanup), so the browser's next connection starts the new one.
 - `--agents` also adds Backseat Browser to Claude Code and Codex when found; the panel's Add buttons do the same one
   agent at a time (`Setup.addAgent`). The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed
   file on Windows, never a checkout path or the npx cache. `--print` describes without writing.

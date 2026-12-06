@@ -35,6 +35,8 @@ export interface DaemonOptions {
   setup?: Setup;
   /** The panel's own T3 pairing; tests pass their own. */
   pairing?: T3PanelPairing;
+  /** Called when an authenticated client asks the daemon to shut down cleanly (`POST /shutdown`). */
+  onShutdown?: () => void;
 }
 
 export interface DaemonHandle {
@@ -76,7 +78,13 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const setup = options.setup ?? new Setup({ env: process.env, server, agents });
   const pairing = options.pairing ?? new T3PanelPairing({ env: process.env });
   const panel: PanelServices = { agents, setup, pairing };
-  const httpServer = createServer((request, response) => handleHttpRequest(request, response, token));
+  let closeDaemon: (() => Promise<void>) | undefined;
+  const httpServer = createServer((request, response) =>
+    handleHttpRequest(request, response, token, () => {
+      if (options.onShutdown !== undefined) options.onShutdown();
+      else void closeDaemon?.();
+    }),
+  );
   const sockets = {
     extension: new WebSocketServer({ noServer: true, maxPayload: MAX_BROWSER_MESSAGE_BYTES }),
     control: new WebSocketServer({ noServer: true, maxPayload: MAX_CONTROL_MESSAGE_BYTES }),
@@ -184,34 +192,41 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   }
 
   let closed = false;
+  closeDaemon = async () => {
+    if (closed) return;
+    closed = true;
+    await Promise.all([agents.close(), pairing.close()]);
+    await clearDaemonState(stateDir, token);
+    await clearExtensionState(stateDir, extensionToken);
+    await closeServer(httpServer, sockets);
+  };
   return {
     port: address.port,
     token,
     extensionToken,
     state,
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      await Promise.all([agents.close(), pairing.close()]);
-      await clearDaemonState(stateDir, token);
-      await clearExtensionState(stateDir, extensionToken);
-      await closeServer(httpServer, sockets);
-    },
+    close: closeDaemon,
   };
 }
 
-function handleHttpRequest(request: IncomingMessage, response: ServerResponse, token: string): void {
+function handleHttpRequest(request: IncomingMessage, response: ServerResponse, token: string, onShutdown: () => void): void {
   if (!isLoopbackHostHeader(singleHeader(request.headers.host))) {
     sendJson(response, 403, { error: 'Forbidden host' });
     return;
   }
   const url = requestUrl(request);
-  if (!tokensMatch(token, requestToken(request, url))) {
+  if (!tokensMatch(token, bearerToken(request))) {
     sendJson(response, 401, { error: 'Unauthorized' });
     return;
   }
   if (request.method === 'GET' && url.pathname === '/health') {
     sendJson(response, 200, { ok: true });
+    return;
+  }
+  if (request.method === 'POST' && url.pathname === '/shutdown') {
+    sendJson(response, 200, { ok: true });
+    // Defer shutdown until after the HTTP response flushes so the caller observes 200 cleanly.
+    setImmediate(onShutdown);
     return;
   }
   sendJson(response, 404, { error: 'Not found' });
@@ -326,10 +341,13 @@ function requestUrl(request: IncomingMessage): URL {
   return new URL(request.url ?? '/', 'http://127.0.0.1');
 }
 
-function requestToken(request: IncomingMessage, url: URL): string | undefined {
+function bearerToken(request: IncomingMessage): string | undefined {
   const authorization = singleHeader(request.headers.authorization);
-  if (authorization?.startsWith('Bearer ')) return authorization.slice('Bearer '.length);
-  return url.searchParams.get('token') ?? undefined;
+  return authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : undefined;
+}
+
+function requestToken(request: IncomingMessage, url: URL): string | undefined {
+  return bearerToken(request) ?? url.searchParams.get('token') ?? undefined;
 }
 
 function rejectUpgrade(socket: Duplex, status: number, text: string): void {

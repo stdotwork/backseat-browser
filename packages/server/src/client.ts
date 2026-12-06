@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { open, mkdir, stat, unlink } from 'node:fs/promises';
+import { open, mkdir, readFile, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -21,7 +21,7 @@ import { runningCliPath } from './version.js';
 import { readDaemonState, readRawDaemonState, stateDirectory, type DaemonState } from './state.js';
 
 const START_TIMEOUT_MS = 10_000;
-const LOCK_STALE_MS = 30_000;
+const LOCK_STALE_MS = 15_000;
 const CONTROL_TIMEOUT_MS = 5_000;
 // Longer than the daemon waits on the browser, so the daemon's own error arrives first.
 export const TOOL_TIMEOUT_MS = 310_000;
@@ -39,11 +39,21 @@ export async function ensureDaemon(env: NodeJS.ProcessEnv = process.env): Promis
     const running = await readDaemonState(directory);
     if (running !== null && (await daemonIsHealthy(running))) return running;
 
-    startDaemonProcess(env);
+    const child = startDaemonProcess(env);
+    let exitedEarly: string | undefined;
+    child.once('error', (error) => {
+      exitedEarly = error.message;
+    });
+    child.once('exit', (code, signal) => {
+      exitedEarly = `exited with ${code !== null ? `code ${code}` : `signal ${signal ?? 'unknown'}`}`;
+    });
     const deadline = Date.now() + START_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const started = await readDaemonState(directory);
       if (started !== null && (await daemonIsHealthy(started))) return started;
+      if (exitedEarly !== undefined) {
+        throw new Error(`Backseat Browser daemon failed to start (${exitedEarly})`);
+      }
       await sleep(100);
     }
     throw new Error(`Backseat Browser daemon did not start within ${START_TIMEOUT_MS / 1_000} seconds`);
@@ -347,15 +357,23 @@ export async function daemonIsHealthy(state: DaemonState): Promise<boolean> {
 
 /**
  * Stops the daemon the state folder names, if it answers its own token. A process that only reuses the number is left
- * alone. Returns true when a daemon was running and has stopped.
+ * alone. Prefers an authenticated `POST /shutdown` so Windows daemons run cleanup (closing child agents and removing
+ * state files) instead of hard-exiting via `TerminateProcess`; falls back to `SIGTERM` for older daemons.
  */
 export async function stopDaemon(directory: string): Promise<boolean> {
   const raw = await readRawDaemonState(directory);
   if (raw === null || !(await daemonIsHealthy(raw as DaemonState))) return false;
+  const graceful = await requestDaemonShutdown(raw as DaemonState);
+  if (graceful) {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (!(await daemonIsHealthy(raw as DaemonState))) return true;
+      await sleep(50);
+    }
+  }
   try {
     process.kill(raw.pid, 'SIGTERM');
   } catch {
-    return false;
+    return !(await daemonIsHealthy(raw as DaemonState));
   }
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (!(await daemonIsHealthy(raw as DaemonState))) return true;
@@ -364,13 +382,28 @@ export async function stopDaemon(directory: string): Promise<boolean> {
   return false;
 }
 
-function startDaemonProcess(env: NodeJS.ProcessEnv): void {
+async function requestDaemonShutdown(state: DaemonState): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${state.port}/shutdown`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${state.token}` },
+      signal: AbortSignal.timeout(1_500),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function startDaemonProcess(env: NodeJS.ProcessEnv): ChildProcess {
   const child = spawn(process.execPath, [runningCliPath(), 'daemon'], {
     env,
     detached: true,
     stdio: 'ignore',
+    windowsHide: true,
   });
   child.unref();
+  return child;
 }
 
 async function acquireStartLock(directory: string): Promise<() => Promise<void>> {
@@ -397,9 +430,26 @@ async function acquireStartLock(directory: string): Promise<() => Promise<void>>
 async function removeStaleLock(lockPath: string): Promise<void> {
   try {
     const info = await stat(lockPath);
-    if (Date.now() - info.mtimeMs > LOCK_STALE_MS) await unlink(lockPath);
+    const expired = Date.now() - info.mtimeMs > LOCK_STALE_MS;
+    if (!expired) {
+      const pid = Number((await readFile(lockPath, 'utf8')).trim());
+      if (!Number.isInteger(pid) || pid <= 0 || isProcessAlive(pid)) return;
+      // Re-check mtime before unlinking so a fresh lock written concurrently is not removed.
+      const recheck = await stat(lockPath);
+      if (recheck.mtimeMs !== info.mtimeMs) return;
+    }
+    await unlink(lockPath);
   } catch {
     // Another process may have released the lock between stat and unlink.
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 

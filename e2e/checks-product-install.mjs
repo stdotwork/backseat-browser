@@ -288,7 +288,7 @@ export async function checkProductInstall() {
       assert(out.code === 0 && out.stdout.startsWith(args[0] === 'setup' || args[0] === 'uninstall' ? `Usage: backseat-browser ${args[0]}` : 'backseat-browser:'), `backseat-browser ${args.join(' ')} exited ${out.code}:\n${out.stdout}${out.stderr}`);
     }
     const none = await attempt(['setup']);
-    assert(none.code === 1 && none.stdout.includes('--browser <chromium|chrome|brave|edge|vivaldi>') && none.stdout.includes('--user-data-dir <folder>'), `setup with no browser exited ${none.code}:\n${none.stdout}${none.stderr}`);
+    assert(none.code === 1 && none.stdout.includes('--browser <chromium|chrome|brave|edge|vivaldi|arc|opera>') && none.stdout.includes('--user-data-dir <folder>'), `setup with no browser exited ${none.code}:\n${none.stdout}${none.stderr}`);
     const printOnly = await attempt(['setup', '--print']);
     assert(printOnly.code === 0, `setup --print with no browser exited ${printOnly.code}`);
     console.log('Product install: --help prints usage and exits 0; setup with no browser names --browser and --user-data-dir and exits 1; setup --print exits 0');

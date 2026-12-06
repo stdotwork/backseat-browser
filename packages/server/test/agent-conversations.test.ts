@@ -169,7 +169,7 @@ describe('Agents.status', () => {
     expect(status.t3).toMatchObject({ state: 'running', path: join(bin, 't3') });
     expect(status.claude).toBe(join(bin, 'claude'));
     expect(status.codex).toBeUndefined();
-    expect(calls[0]?.args).toEqual(['thread', 'list', '--json', '--project', '/']);
+    expect(calls[0]?.args).toEqual(['thread', 'list', '--json', '--project', process.platform === 'win32' ? 'C:\\' : '/']);
   });
 
   it('reports T3 stopped with the first stderr line', async () => {

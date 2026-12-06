@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { startDaemon } from './daemon.js';
-import { currentHost } from './helper-layout.js';
+import { currentHost, homeDirectoryOf } from './helper-layout.js';
 import { helpFor } from './help.js';
 import { setupHelper, uninstallHelper } from './helper-setup.js';
 import {
@@ -57,7 +60,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       } else if (rest.length === 0) {
         await runNativeHost();
       } else {
-        throw new UsageError('Usage: backseat-browser native-host [install [--browser chromium|chrome|brave|edge|vivaldi]]');
+        throw new UsageError(`Usage: backseat-browser native-host [install [--browser ${BROWSERS.join('|')}]]`);
       }
       return;
     case 'mcp':
@@ -88,16 +91,16 @@ async function runDaemon(args: string[]): Promise<void> {
   if (running !== null && (await daemonIsHealthy(running))) {
     throw new UsageError(`A Backseat Browser daemon is already running on 127.0.0.1:${running.port} for ${stateDir}.`);
   }
-  const handle = await startDaemon({ port, stateDir });
-  process.stderr.write(`Backseat Browser daemon listening on 127.0.0.1:${handle.port}\n`);
-
   let stopping = false;
+  let handle: Awaited<ReturnType<typeof startDaemon>> | undefined;
   const stop = async (): Promise<void> => {
     if (stopping) return;
     stopping = true;
-    await handle.close();
+    await handle?.close();
     process.exit(0);
   };
+  handle = await startDaemon({ port, stateDir, onShutdown: () => void stop() });
+  process.stderr.write(`Backseat Browser daemon listening on 127.0.0.1:${handle.port}\n`);
   process.once('SIGINT', () => void stop());
   process.once('SIGTERM', () => void stop());
 }
@@ -175,7 +178,7 @@ interface SetupArguments {
   print: boolean;
 }
 
-const SETUP_USAGE = 'Usage: backseat-browser setup [--print] [--agents] [--browser chromium|chrome|brave|edge|vivaldi]... [--user-data-dir <folder>]...';
+const SETUP_USAGE = `Usage: backseat-browser setup [--print] [--agents] [--browser ${BROWSERS.join('|')}]... [--user-data-dir <folder>]...`;
 
 function parseSetupArguments(args: string[]): SetupArguments {
   const parsed: SetupArguments = { browsers: [], userDataDirs: [], agents: false, print: false };
@@ -247,7 +250,7 @@ function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
       browser = value;
     } else {
       throw new UsageError(
-        'Usage: backseat-browser install [--claude] [--codex] [--browser chromium|chrome|brave|edge|vivaldi] [--print]   (developer path: use `backseat-browser setup`)',
+        `Usage: backseat-browser install [--claude] [--codex] [--browser ${BROWSERS.join('|')}] [--print]   (developer path: use \`backseat-browser setup\`)`,
       );
     }
   }
@@ -265,9 +268,7 @@ function parseAgentUninstallArguments(args: string[]): Agent[] | undefined {
 }
 
 function homeDirectory(): string {
-  const home = process.env.HOME?.trim();
-  if (home === undefined || home === '') throw new Error('HOME is not set');
-  return home;
+  return homeDirectoryOf(process.env);
 }
 
 async function runInstall(args: string[]): Promise<void> {
@@ -284,7 +285,7 @@ async function runInstall(args: string[]): Promise<void> {
       if (!isSupportedBrowser(value)) throw new UsageError(`--browser must be ${BROWSERS.join(', ')}`);
       browser = value;
     } else {
-      throw new UsageError('Usage: backseat-browser native-host install [--browser chromium|chrome|brave|edge|vivaldi]');
+      throw new UsageError(`Usage: backseat-browser native-host install [--browser ${BROWSERS.join('|')}]`);
     }
   }
 
@@ -320,7 +321,20 @@ function daemonPort(args: string[]): number | undefined {
 
 class UsageError extends Error {}
 
-void main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-});
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined || entry === '') return false;
+  if (HELPER_VERSION !== undefined) return true;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  void main().catch((error: unknown) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

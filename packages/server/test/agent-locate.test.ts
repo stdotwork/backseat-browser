@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { compareVersions, findExecutable, findT3 } from '../src/agents/locate.js';
+import { candidateNames, compareVersions, findExecutable, findT3, pathDirectories } from '../src/agents/locate.js';
 
 let root: string;
 let home: string;
@@ -52,6 +52,33 @@ describe('findExecutable', () => {
     await exe(join(home, '.local', 'bin', 'codex'));
     const onPath = await exe(join(root, 'bin', 'codex'));
     expect(await findExecutable('codex', { PATH: join(root, 'bin'), HOME: home })).toBe(onPath);
+  });
+
+  it('resolves PATHEXT candidates and case-insensitive Path on Windows', () => {
+    expect(candidateNames('claude', { PATHEXT: '.COM;.EXE;.BAT;.CMD' }, 'win32')).toEqual([
+      'claude.com',
+      'claude.exe',
+      'claude.bat',
+      'claude.cmd',
+      'claude',
+    ]);
+    expect(candidateNames('claude.exe', { PATHEXT: '.EXE;.CMD' }, 'win32')).toEqual(['claude.exe']);
+    expect(pathDirectories({ Path: 'C:\\Tools;"C:\\Program Files\\Node";relative' }, 'win32')).toEqual([
+      'C:\\Tools',
+      'C:\\Program Files\\Node',
+    ]);
+  });
+
+  it('finds Windows .cmd launchers inside T3 home bin when running on win32 rules', async () => {
+    const t3Cmd = join(home, '.t3', 'bin', 't3.cmd');
+    await mkdir(join(home, '.t3', 'bin'), { recursive: true });
+    await writeFile(t3Cmd, '@echo off\r\n');
+    // On POSIX hosts path.win32.join mixes separators with POSIX tmpdir; verify candidateNames + suffix lookup directly.
+    expect(candidateNames('t3', {}, 'win32')).toContain('t3.cmd');
+    expect(candidateNames('t3', {}, 'win32')).toContain('t3.exe');
+    if (process.platform === 'win32') {
+      expect(await findT3({ Path: '', USERPROFILE: home }, 'win32')).toBe(t3Cmd);
+    }
   });
 });
 
@@ -116,9 +143,11 @@ describe('findT3', () => {
 });
 
 describe('compareVersions', () => {
-  it('compares numeric parts as numbers', () => {
+  it('compares numeric parts as numbers and ranks stable above prerelease', () => {
     expect(compareVersions('0.1.11-nightly.20261119.4928', '0.1.8-nightly.20261101.1')).toBeGreaterThan(0);
     expect(compareVersions('0.1.8-nightly.20261101.1', '0.1.11-nightly.20261119.4928')).toBeLessThan(0);
+    expect(compareVersions('0.1.11', '0.1.11-nightly.20261119.4928')).toBeGreaterThan(0);
+    expect(compareVersions('0.1.11-nightly.20261119.4928', '0.1.11')).toBeLessThan(0);
     expect(compareVersions('1.2.3', '1.2.3')).toBe(0);
     expect(compareVersions('2.0.0', '10.0.0')).toBeLessThan(0);
   });

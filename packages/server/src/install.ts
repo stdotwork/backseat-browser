@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   access,
   chmod,
@@ -10,8 +10,10 @@ import {
   writeFile,
   constants as fsConstants,
 } from 'node:fs/promises';
-import { delimiter, dirname, join } from 'node:path';
+import path, { dirname, join } from 'node:path';
 
+import { candidateNames, pathDirectories } from './agents/locate.js';
+import { spawnCommand, stopProcess } from './agents/process.js';
 import {
   CLAUDE_SERVER_NAME,
   CODEX_SERVER_NAME,
@@ -34,12 +36,15 @@ export interface InstallAgentOptions {
   home: string;
   env: NodeJS.ProcessEnv;
   server: McpCommand;
+  /** Optional resolved CLI path when the caller located it outside PATH (e.g. desktop native-host daemon). */
+  executable?: string | undefined;
 }
 
 export interface UninstallAgentOptions {
   agent: Agent;
   home: string;
   env: NodeJS.ProcessEnv;
+  executable?: string | undefined;
 }
 
 export interface AgentInstallResult {
@@ -58,7 +63,7 @@ export interface AgentUninstallResult {
 const AGENTS: readonly Agent[] = ['claude', 'codex'];
 export async function installAgent(options: InstallAgentOptions): Promise<AgentInstallResult> {
   const configPath = agentConfigPath(options.agent, options.home, options.env);
-  const executable = await executableOnPath(options.agent, options.env);
+  const executable = options.executable ?? (await executableOnPath(options.agent, options.env));
   if (executable === undefined) {
     await editAgentConfig(options.agent, configPath, options.server, 'install');
     return { agent: options.agent, configPath, method: 'file' };
@@ -77,7 +82,7 @@ export async function installAgent(options: InstallAgentOptions): Promise<AgentI
 
 export async function uninstallAgent(options: UninstallAgentOptions): Promise<AgentUninstallResult> {
   const configPath = agentConfigPath(options.agent, options.home, options.env);
-  const executable = await executableOnPath(options.agent, options.env);
+  const executable = options.executable ?? (await executableOnPath(options.agent, options.env));
   const present = await hasAgentServer(options.agent, configPath);
   if (executable !== undefined) {
     if (present) await removeAgentWithCli(options.agent, executable, options.env);
@@ -88,9 +93,16 @@ export async function uninstallAgent(options: UninstallAgentOptions): Promise<Ag
   return { agent: options.agent, configPath, method: 'file', removed };
 }
 
-/** Where the agent keeps its user config. Codex keeps it in `CODEX_HOME` when that is set and not empty, else in `~/.codex`. */
+/**
+ * Where the agent keeps its user config.
+ * Claude Code uses `CLAUDE_CONFIG_DIR` when set and non-empty, else `~`.
+ * Codex uses `CODEX_HOME` when set and non-empty, else `~/.codex`.
+ */
 export function agentConfigPath(agent: Agent, home: string, env: NodeJS.ProcessEnv): string {
-  if (agent === 'claude') return join(home, '.claude.json');
+  if (agent === 'claude') {
+    const claudeDir = env.CLAUDE_CONFIG_DIR?.trim();
+    return join(claudeDir === undefined || claudeDir === '' ? home : claudeDir, '.claude.json');
+  }
   const codexHome = env.CODEX_HOME?.trim();
   return join(codexHome === undefined || codexHome === '' ? join(home, '.codex') : codexHome, 'config.toml');
 }
@@ -185,15 +197,24 @@ async function removeAgentWithCli(
   await runCommand(executable, args, env);
 }
 
-async function executableOnPath(name: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
-  const paths = (env.PATH ?? '').split(delimiter).filter(Boolean);
-  for (const directory of paths) {
-    const candidate = join(directory, name);
-    try {
-      await access(candidate, fsConstants.X_OK);
-      return candidate;
-    } catch {
-      // Keep looking for another PATH entry.
+const AGENT_CLI_TIMEOUT_MS = 30_000;
+
+export async function executableOnPath(
+  name: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | undefined> {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const candidates = candidateNames(name, env, platform);
+  for (const directory of pathDirectories(env, platform)) {
+    for (const candidateName of candidates) {
+      const candidate = p.join(directory, candidateName);
+      try {
+        await access(candidate, platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK);
+        if ((await stat(candidate)).isFile()) return candidate;
+      } catch {
+        // Keep looking for another PATH entry.
+      }
     }
   }
   return undefined;
@@ -205,23 +226,35 @@ async function runCommand(
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnCommand(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let stdout = '';
     let stderr = '';
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
+    let settled = false;
+    const finish = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error !== undefined) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      const error = new Error(`${executable} ${args.join(' ')} did not finish within ${AGENT_CLI_TIMEOUT_MS / 1_000} seconds`);
+      void stopProcess(child, 2_000).finally(() => finish(error));
+    }, AGENT_CLI_TIMEOUT_MS);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
       stdout += chunk;
     });
-    child.stderr.on('data', (chunk: string) => {
+    child.stderr?.on('data', (chunk: string) => {
       stderr += chunk;
     });
-    child.once('error', reject);
+    child.once('error', (error) => finish(error));
     child.once('close', (code) => {
-      if (code === 0) resolve();
+      if (code === 0) finish();
       else {
         const details = stderr.trim() || stdout.trim();
-        reject(new Error(`${executable} ${args.join(' ')} exited ${code ?? 'without a status'}${details ? `: ${details}` : ''}`));
+        finish(new Error(`${executable} ${args.join(' ')} exited ${code ?? 'without a status'}${details ? `: ${details}` : ''}`));
       }
     });
   });
@@ -238,7 +271,7 @@ async function readOptional(path: string): Promise<string | undefined> {
 
 async function writeConfig(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
+  const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   let mode = 0o600;
   try {
     mode = (await stat(path)).mode & 0o777;
