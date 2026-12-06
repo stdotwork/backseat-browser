@@ -164,7 +164,7 @@ export async function refreshSetup(refresh = false): Promise<void> {
 export async function refreshConversations(): Promise<void> {
   if (!live.helper.connected) return;
   try {
-    const { conversations } = await panel<{ conversations: AgentConversation[] }>({ type: 'panel.agents' });
+    const { conversations } = await panel<{ conversations: AgentConversation[] }>({ type: 'panel.agentList' });
     merge({ conversations });
   } catch {
     // Shown as a lost helper by the setup poll.
@@ -296,7 +296,10 @@ export function startPolling(): void {
   chrome.storage?.onChanged?.addListener((changes) => {
     if (Object.keys(changes).some((key) => !OWN_KEY.test(key))) refreshSoon();
   });
-  chrome.tabs?.onActivated?.addListener(refreshSoon);
+  chrome.tabs?.onActivated?.addListener((info) => {
+    if (fixedTabId !== undefined && info.tabId !== fixedTabId) return;
+    refreshSoon();
+  });
   chrome.tabs?.onUpdated?.addListener((tabId, info) => {
     if (fixedTabId !== undefined && tabId !== fixedTabId) return;
     if (info.title !== undefined || info.url !== undefined || info.groupId !== undefined || info.status === 'complete') refreshSoon();

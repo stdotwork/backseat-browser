@@ -19,34 +19,43 @@ export const ICON = { xs: 12, sm: 14, md: 16, lg: 20 } as const;
  * every control's ink centre on the row's middle line (`centres`). The frame is the nearest `[data-ink-frame]`, else the row.
  */
 export function useInkAlign<T extends HTMLElement>(options: InkAlign): RefObject<T | null> {
-  return useInkLayout<T>((row) => alignInk(row, options));
+  return useInkLayout<T>((row) => alignInk(row, options), `${options.edges === true ? '1' : '0'}${options.centres === true ? '1' : '0'}`);
 }
 
 /** Centres a centred block's lines on its first line's ink (`centreInk`). */
 export function useInkCentre<T extends HTMLElement>(): RefObject<T | null> {
-  return useInkLayout<T>(centreInk);
+  return useInkLayout<T>(centreInk, 'centre');
 }
 
-/** Runs an ink layout before every paint of its element, once the fonts are in, and when the element resizes. */
-function useInkLayout<T extends HTMLElement>(layout: (element: T) => void): RefObject<T | null> {
+/** Runs an ink layout on mount, once fonts are in, and when the element resizes or its DOM/text content changes. */
+function useInkLayout<T extends HTMLElement>(layout: (element: T) => void, key: string): RefObject<T | null> {
   const ref = useRef<T>(null);
+  const latestLayout = useRef(layout);
+  latestLayout.current = layout;
+
   useLayoutEffect(() => {
-    if (ref.current !== null) layout(ref.current);
-  });
+    if (ref.current !== null) latestLayout.current(ref.current);
+  }, [key]);
+
   useEffect(() => {
     const row = ref.current;
     if (row === null) return;
     let live = true;
-    void document.fonts.ready.then(() => {
-      if (live) layout(row);
-    });
-    const observer = new ResizeObserver(() => layout(row));
-    observer.observe(row);
+    const run = (): void => {
+      if (live) latestLayout.current(row);
+    };
+    void document.fonts.ready.then(run);
+    const resizeObserver = new ResizeObserver(run);
+    resizeObserver.observe(row);
+    // Watch child additions/removals and text changes; attributes are excluded so style updates from `layout` do not retrigger it.
+    const mutationObserver = new MutationObserver(run);
+    mutationObserver.observe(row, { childList: true, subtree: true, characterData: true });
     return () => {
       live = false;
-      observer.disconnect();
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
     };
-  }, []);
+  }, [key]);
   return ref;
 }
 

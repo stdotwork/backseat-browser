@@ -34,6 +34,13 @@ export interface Matcher {
 /** A value is followed by its first characters only, so no value can make the matcher larger than this. */
 const MAX_PATTERN = 256;
 
+const EMPTY_MATCHER: Matcher = {
+  size: 0,
+  ranges: () => [],
+  has: () => false,
+  scrub: () => undefined,
+};
+
 /**
  * A matcher for values of `MIN_SUBSTRING` characters or more, case-insensitive, built as an Aho-Corasick automaton: the cost
  * of a text is one pass over it, whatever the number of values and however alike they start, so a page of tens of thousands
@@ -45,6 +52,7 @@ export function matcher(needles: Iterable<string>): Matcher {
     const text = lowered(collapse(needle));
     if (text.length >= MIN_SUBSTRING) unique.add(text);
   }
+  if (unique.size === 0) return EMPTY_MATCHER;
   const edges = new Map<number, number>();
   const parent: number[] = [0];
   const letter: number[] = [0];
@@ -53,13 +61,17 @@ export function matcher(needles: Iterable<string>): Matcher {
   const ends: number[] = [0];
   /** For a state that ends a value cut at `MAX_PATTERN`: the whole values it stands for. */
   const whole = new Map<number, string[]>();
-  const starts = new Uint8Array(65_536);
+  const asciiStarts = new Uint8Array(128);
+  let wideStarts: Set<number> | undefined;
   for (const needle of unique) {
     let state = 0;
     const pattern = needle.length > MAX_PATTERN ? needle.slice(0, MAX_PATTERN) : needle;
     for (let index = 0; index < pattern.length; index += 1) {
       const code = pattern.charCodeAt(index);
-      if (index === 0) starts[code] = 1;
+      if (index === 0) {
+        if (code < 128) asciiStarts[code] = 1;
+        else (wideStarts ??= new Set()).add(code);
+      }
       const key = state * 65_536 + code;
       let next = edges.get(key);
       if (next === undefined) {
@@ -95,7 +107,6 @@ export function matcher(needles: Iterable<string>): Matcher {
 
   const ranges = (text: string): Array<[number, number]> => {
     const found: Array<[number, number]> = [];
-    if (unique.size === 0) return found;
     const lower = lowered(text);
     let state = 0;
     for (let at = 0; at < lower.length; at += 1) {
@@ -105,7 +116,7 @@ export function matcher(needles: Iterable<string>): Matcher {
         at += HIDDEN.length - 1;
         continue;
       }
-      if (state === 0 && starts[code] === 0) continue;
+      if (state === 0 && (code < 128 ? asciiStarts[code] === 0 : wideStarts === undefined || !wideStarts.has(code))) continue;
       state = step(state, code);
       const length = ends[state] ?? 0;
       if (length === 0) continue;

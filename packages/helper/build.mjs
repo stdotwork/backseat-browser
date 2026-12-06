@@ -25,9 +25,10 @@ await mkdir(dirname(out), { recursive: true });
 await bundle.write({
   file: out,
   format: 'esm',
+  codeSplitting: false,
   // Some dependencies are CommonJS and call require().
   banner: "import { createRequire as __backseatBrowserCreateRequire } from 'node:module';\nconst require = __backseatBrowserCreateRequire(import.meta.url);",
-  minify: false,
+  minify: true,
   sourcemap: false,
 });
 await chmod(out, 0o755);

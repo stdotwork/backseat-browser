@@ -86,6 +86,8 @@ export async function restrictToOriginFrames(raw: unknown, policy: FramePolicy):
     childIds: [],
   });
 
+  const pendingLookups: Array<{ node: Record<string, unknown>; backendId: number }> = [];
+
   while (stack.length > 0) {
     const node = stack.pop();
     if (node === undefined || typeof node.nodeId !== 'string' || seen.has(node.nodeId)) continue;
@@ -108,8 +110,7 @@ export async function restrictToOriginFrames(raw: unknown, policy: FramePolicy):
     if (childIds.length === 0 && axString(node.role) === 'Iframe' && typeof node.backendDOMNodeId === 'number') {
       if (lookups < MAX_FRAME_LOOKUPS) {
         lookups += 1;
-        const origin = await policy.ownerOrigin(node.backendDOMNodeId);
-        if (origin !== policy.origin) extra.push(marker(`frame omitted: ${originLabel(origin)}`));
+        pendingLookups.push({ node, backendId: node.backendDOMNodeId });
       } else {
         overflow += 1;
         overflowParent = node;
@@ -119,6 +120,19 @@ export async function restrictToOriginFrames(raw: unknown, policy: FramePolicy):
     kept.push(node, ...extra);
     // The stack pops last in first out; push in reverse so the nodes are visited in document order.
     stack.push(...toVisit.reverse());
+  }
+  if (pendingLookups.length > 0) {
+    const origins = await Promise.all(pendingLookups.map(({ backendId }) => policy.ownerOrigin(backendId)));
+    for (let index = 0; index < pendingLookups.length; index += 1) {
+      const origin = origins[index];
+      if (origin !== policy.origin) {
+        const mark = marker(`frame omitted: ${originLabel(origin)}`);
+        const { node } = pendingLookups[index]!;
+        const existing = Array.isArray(node.childIds) ? (node.childIds as string[]) : [];
+        node.childIds = [...existing, mark.nodeId as string];
+        kept.push(mark);
+      }
+    }
   }
   if (overflow > 0 && overflowParent !== undefined) {
     const more = marker(`${overflow} more frames omitted`);

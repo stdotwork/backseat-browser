@@ -57,6 +57,8 @@ export class BrowserConnection implements BrowserLink {
   /** Which request each waiting prompt holds up, by prompt id. */
   private readonly promptRequests = new Map<string, string>();
   private readonly tabs = new Map<number, TabState>();
+  /** Sessions already registered on this browser socket, keyed by session id + proven T3 thread id. */
+  private readonly registeredSessions = new Map<string, Promise<void>>();
 
   constructor(private readonly socket: WebSocket) {
     this.status = { id: `pending-${randomUUID()}`, name: 'Chromium', tabCount: 0 };
@@ -132,11 +134,29 @@ export class BrowserConnection implements BrowserLink {
     this.startTimer(requestId, waiting);
   }
 
+  /** Registers a session on this browser socket once per (session, t3ThreadId) pair; concurrent callers share the in-flight request. */
+  ensureSessionRegistered(session: ToolSession, t3ThreadId: string | undefined): Promise<void> {
+    const key = `${session.id}\0${t3ThreadId ?? ''}`;
+    const existing = this.registeredSessions.get(key);
+    if (existing !== undefined) return existing;
+    const params = t3ThreadId === undefined ? {} : { t3ThreadId };
+    const pending = this.request(session, 'session.register', params).then(
+      () => undefined,
+      (error: unknown) => {
+        if (this.registeredSessions.get(key) === pending) this.registeredSessions.delete(key);
+        throw error;
+      },
+    );
+    this.registeredSessions.set(key, pending);
+    return pending;
+  }
+
   /** Fails everything still waiting; called when the browser goes away. */
   close(): void {
     for (const requestId of this.pending.keys()) this.take(requestId)?.reject(new Error('The browser disconnected'));
     this.promptRequests.clear();
     this.tabs.clear();
+    this.registeredSessions.clear();
   }
 
   /** Runs the request's own timeout, or, while one of its prompts waits, only its deadline. */

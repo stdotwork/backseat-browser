@@ -671,7 +671,8 @@ async function attach(tabId: number): Promise<void> {
     // `Runtime.enable` reports the existing contexts only when it turns the domain on.
     if (reused) await attachCommand(tabId, 'Runtime.disable');
     await attachCommand(tabId, 'Page.enable');
-    await attachCommand(tabId, 'Network.enable');
+    // Only Network.* event notifications are used (never getResponseBody), so cap body buffers to 0.
+    await attachCommand(tabId, 'Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
     // Reports every existing context before it answers, then each new or destroyed one.
     await attachCommand(tabId, 'Runtime.enable');
     await attachCommand(tabId, 'DOM.enable');

@@ -76,10 +76,6 @@ export function resolveSessionBrowser(
   if (latest !== undefined) control.sessionBrowsers.set(webSocket, latest);
   return latest;
 }
-
-/** What the extension is told about a session: its T3 thread, only when the daemon proved it. */
-const registerParams = (t3ThreadId: string | undefined): { t3ThreadId?: string } => (t3ThreadId === undefined ? {} : { t3ThreadId });
-
 export function handleControlMessage(
   webSocket: WebSocket,
   browsers: Map<WebSocket, BrowserConnection>,
@@ -135,7 +131,7 @@ export function handleControlMessage(
       void thread
         .then(async (t3ThreadId) => {
           if (!control.sessions.has(webSocket)) return;
-          await connection.request(session, 'session.register', registerParams(t3ThreadId));
+          await connection.ensureSessionRegistered(session, t3ThreadId);
         })
         .catch(() => undefined);
     }
@@ -196,8 +192,8 @@ async function answerTool(
     // Stay on the browser this session registered with while it is still connected; fall back to the latest if it went away.
     const connection = resolveSessionBrowser(webSocket, browsers, control);
     if (connection === undefined) throw new Error(noBrowserError(control.browserRefused));
-    // Register only the session making this request. A new extension connection never learns other sessions.
-    await connection.request(registered, 'session.register', registerParams(await control.t3Threads.get(webSocket)));
+    // Register only the session making this request, once per connection + T3 thread. A new extension connection never learns other sessions.
+    await connection.ensureSessionRegistered(registered, await control.t3Threads.get(webSocket));
     await redeemClaim(webSocket, connection, registered, control, agents);
     const content = await runTool(withSignal(connection, call.signal), registered, request.method as ToolMethod, request.params as Record<string, unknown>);
     if (webSocket.readyState !== WebSocket.OPEN) return;

@@ -146,7 +146,9 @@ async function regexMatches(lines: string[][], query: string, timeoutMs: number)
     });
     worker.once('error', (error) => finish(error instanceof Error ? error : new Error(String(error))));
     worker.once('exit', (code) => {
-      if (code !== 0) finish(new Error(`Find regex worker stopped with code ${code}`));
+      if (!settled) {
+        finish(new Error(code === 0 ? 'Find regex worker exited without a result' : `Find regex worker stopped with code ${code}`));
+      }
     });
   });
 }

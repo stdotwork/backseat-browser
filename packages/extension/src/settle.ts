@@ -3,6 +3,8 @@ import { documentEpoch, forgetPrivateWorld, networkRevision, openDialog, private
 const QUIET_MS = 150;
 const POLL_MS = 50;
 const MAX_SETTLE_MS = 4_000;
+/** Per tab: how many `settlePage` calls are currently polling; the MutationObserver is disconnected when this reaches 0. */
+const activeSettles = new Map<number, number>();
 
 export interface SettleSnapshot {
   ready: boolean;
@@ -68,24 +70,55 @@ export async function settlePage(tabId: number, minMs = 0): Promise<SettleResult
   const startedAt = Date.now();
   const maxMs = MAX_SETTLE_MS + minMs;
   const tracker = new SettleTracker(startedAt, QUIET_MS, maxMs);
-  while (true) {
-    // A dialog pauses the page, so there is nothing to wait for until it is answered; a wait still lasts as long as asked.
-    if (openDialog(tabId) !== undefined) {
-      const left = minMs - (Date.now() - startedAt);
-      if (left > 0) await sleep(left);
-      return { settled: true, timedOut: false, elapsedMs: Date.now() - startedAt };
+  activeSettles.set(tabId, (activeSettles.get(tabId) ?? 0) + 1);
+  try {
+    while (true) {
+      // A dialog pauses the page, so there is nothing to wait for until it is answered; a wait still lasts as long as asked.
+      if (openDialog(tabId) !== undefined) {
+        const left = minMs - (Date.now() - startedAt);
+        if (left > 0) await sleep(left);
+        return { settled: true, timedOut: false, elapsedMs: Date.now() - startedAt };
+      }
+      // The tab closed: its epoch is forgotten, and there is nothing left to wait for.
+      if (documentEpoch(tabId) === 0) return { settled: false, timedOut: false, elapsedMs: Date.now() - startedAt };
+      const snapshot = await settleSnapshot(tabId);
+      const now = Date.now();
+      const state = tracker.observe(snapshot, now);
+      const left = minMs - (now - startedAt);
+      if (state === 'settled' && left <= 0) {
+        return { settled: now - startedAt < maxMs, timedOut: tracker.timedOut(now), elapsedMs: now - startedAt };
+      }
+      if (tracker.timedOut(now)) return { settled: false, timedOut: true, elapsedMs: now - startedAt };
+      await sleep(left > 0 ? Math.min(POLL_MS, left) : POLL_MS);
     }
-    // The tab closed: its epoch is forgotten, and there is nothing left to wait for.
-    if (documentEpoch(tabId) === 0) return { settled: false, timedOut: false, elapsedMs: Date.now() - startedAt };
-    const snapshot = await settleSnapshot(tabId);
-    const now = Date.now();
-    const state = tracker.observe(snapshot, now);
-    const left = minMs - (now - startedAt);
-    if (state === 'settled' && left <= 0) {
-      return { settled: now - startedAt < maxMs, timedOut: tracker.timedOut(now), elapsedMs: now - startedAt };
+  } finally {
+    const left = (activeSettles.get(tabId) ?? 1) - 1;
+    if (left <= 0) {
+      activeSettles.delete(tabId);
+      await disconnectSettleObserver(tabId);
+    } else {
+      activeSettles.set(tabId, left);
     }
-    if (tracker.timedOut(now)) return { settled: false, timedOut: true, elapsedMs: now - startedAt };
-    await sleep(left > 0 ? Math.min(POLL_MS, left) : POLL_MS);
+  }
+}
+
+async function disconnectSettleObserver(tabId: number): Promise<void> {
+  if (documentEpoch(tabId) === 0 || openDialog(tabId) !== undefined) return;
+  try {
+    const contextId = await privateWorld(tabId);
+    await sendCommand(tabId, 'Runtime.evaluate', {
+      contextId,
+      expression: `(() => {
+        const state = globalThis.settleState;
+        if (state && state.observer) {
+          state.observer.disconnect();
+          state.observer = null;
+        }
+      })()`,
+      returnByValue: true,
+    });
+  } catch {
+    // Tab closed, navigated, or debugger detached; nothing to disconnect.
   }
 }
 

@@ -320,10 +320,7 @@ export function renderView(nodes: AxNode[], refs: RefTable, options: RenderOptio
   const spans: Span[] = [];
   const seen = new Set<string>();
   const limit = (text: string, max: number): string => (options.uncut === true ? text : truncate(text, max));
-  const showAddress = addressRule(nodes, options);
-  // A link in a line of text is written into it, `[name](e12)`; its ref is the one its own line would carry. Its address
-  // shows only where its name is ambiguous, in a search too: prose holds many links, and reading one's ref shows it.
-  const markAddress = options.linkAddresses === 'all' ? addressRule(nodes, { ...options, linkAddresses: 'ambiguous' }) : showAddress;
+  const { showAddress, markAddress } = addressRules(nodes, options);
   /** In a search, the address of each link written into text without one, so the search still finds it. */
   const searchAddress = new Map<string, string>();
   const linkMark = (node: AxNode): string | undefined => {
@@ -331,8 +328,10 @@ export function renderView(nodes: AxNode[], refs: RefTable, options: RenderOptio
     if (name === '' || node.backendId === undefined || flagList(node.props).length > 0) return undefined;
     const ref = refs.refFor(node.backendId, { role: 'link', name });
     const address = markAddress(node);
-    const full = showAddress(node);
-    if (address === undefined && full !== undefined) searchAddress.set(ref, full);
+    if (address === undefined && showAddress !== markAddress) {
+      const full = showAddress(node);
+      if (full !== undefined) searchAddress.set(ref, full);
+    }
     // The name is escaped like all text, so neither a page's text nor a link's name can pass for a link.
     return `[${escapeMarks(limit(name, MAX_NAME))}](${ref}${address === undefined ? '' : ` → ${address}`})`;
   };
@@ -658,12 +657,12 @@ export function collapseGroups(view: View, room: number, textBudget: number): { 
   const candidates = measured
     .filter((item) => item.group.chrome || text - item.text >= MIN_TEXT_ROOM)
     .sort((a, b) => Number(b.group.chrome) - Number(a.group.chrome) || b.elements - a.elements);
-  const folded = new Map<number, RenderedLine>();
+  const folded = new Map<number, { summary: RenderedLine; end: number }>();
   for (const item of candidates) {
     if (fits()) break;
     const summary = item.group.summary();
     if (size(summary) >= item.elements) continue;
-    folded.set(item.group.start, summary);
+    folded.set(item.group.start, { summary, end: item.group.end });
     elements -= item.elements - size(summary);
     text -= item.text;
   }
@@ -672,15 +671,18 @@ export function collapseGroups(view: View, room: number, textBudget: number): { 
   // The text a folded list held, for the note that says what a reply left out.
   const foldedText: string[] = [];
   for (let at = 0; at < view.lines.length; at += 1) {
-    const summary = folded.get(at);
+    const entry = folded.get(at);
     const line = view.lines[at];
-    if (summary === undefined) {
+    if (entry === undefined) {
       if (line !== undefined) out.push(line);
       continue;
     }
-    out.push(summary);
-    const end = view.groups.find((group) => group.start === at)?.end ?? at + 1;
-    for (const inside of view.lines.slice(at, end)) if (inside.text) foldedText.push(inside.line);
+    out.push(entry.summary);
+    const { end } = entry;
+    for (let i = at; i < end; i += 1) {
+      const inside = view.lines[i];
+      if (inside?.text === true) foldedText.push(inside.line);
+    }
     at = end - 1;
   }
   return { lines: out, folded: foldedText };
@@ -862,12 +864,17 @@ function classify(node: AxNode, all: boolean): Kind {
 }
 
 /** Decides which links print their address, so an agent can tell two links of the same name apart. */
-function addressRule(nodes: AxNode[], options: RenderOptions): (node: AxNode) => string | undefined {
-  if (options.linkAddresses === undefined) return () => undefined;
+function addressRules(
+  nodes: AxNode[],
+  options: RenderOptions,
+): { showAddress: (node: AxNode) => string | undefined; markAddress: (node: AxNode) => string | undefined } {
+  if (options.linkAddresses === undefined) {
+    const none = (): undefined => undefined;
+    return { showAddress: none, markAddress: none };
+  }
   const base = parseUrl(options.pageUrl);
   const address = (node: AxNode): string | undefined =>
     node.role.toLowerCase() === 'link' && typeof node.props?.url === 'string' ? shortAddress(node.props.url, base) : undefined;
-  if (options.linkAddresses === 'all') return address;
   const byName = new Map<string, Set<string>>();
   for (const node of nodes) {
     // By the raw address: a link whose address is not printed still makes its name ambiguous.
@@ -875,12 +882,15 @@ function addressRule(nodes: AxNode[], options: RenderOptions): (node: AxNode) =>
     const name = normalize(node.name);
     byName.set(name, (byName.get(name) ?? new Set()).add(node.props.url));
   }
-  return (node) => {
+  // A link in a line of text is written into it, `[name](e12)`; its address shows only where its name is ambiguous,
+  // in a search too: prose holds many links, and reading one's ref shows it.
+  const ambiguous = (node: AxNode): string | undefined => {
     const name = normalize(node.name);
     // The element the agent asked about by ref always says where it goes.
     const asked = options.target !== undefined && node.backendId === options.target;
     return asked || name === '' || (byName.get(name)?.size ?? 0) > 1 ? address(node) : undefined;
   };
+  return options.linkAddresses === 'all' ? { showAddress: address, markAddress: ambiguous } : { showAddress: ambiguous, markAddress: ambiguous };
 }
 
 function parseUrl(value: string | undefined): URL | undefined {
