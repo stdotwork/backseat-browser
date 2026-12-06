@@ -2,7 +2,7 @@
   <img src="./packages/extension/icon-source.svg" width="80" height="80" alt="Backseat Browser logo" />
 </p>
 
-<h1 align="center">Backseat Browser</h1>
+<h1 align="center">Backseat Browser (WIP)</h1>
 
 <p align="center">Let your coding agents use your own browser.</p>
 
