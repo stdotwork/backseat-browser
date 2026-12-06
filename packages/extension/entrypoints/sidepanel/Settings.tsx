@@ -25,7 +25,7 @@ import { AgentRow, HelperStep, T3Row } from './Setup';
 import { ApprovalStack } from './Approval';
 import { askerName, Bar, CloseButton } from './Frame';
 import { promptCardId, PromptCards, secretCardId } from './PromptCards';
-import { ICON, IconButton, timeAgo, useDismiss } from './ui';
+import { CopyButton, ICON, IconButton, timeAgo, useDismiss } from './ui';
 
 export type SettingsTab = 'general' | 'sites';
 
@@ -477,11 +477,63 @@ function FreshSetup(): ReactNode {
   return null;
 }
 
+const AGENTS_MD_TIP =
+  "Use Backseat Browser when a task needs the user's own browser: a site they are signed in to, a tab they have open, or when they ask for their browser.";
+
+function removeCommandFor(id: string): string {
+  if (id === 'claude') return 'claude mcp remove -s user backseat-browser';
+  if (id === 'codex') return 'codex mcp remove backseat-browser';
+  return `backseat-browser uninstall --${id}`;
+}
+
+function ManualMcpConfig({ server }: { server?: { command: string; args: string[] } | undefined }): ReactNode {
+  const entry = server ?? { command: 'backseat-browser', args: ['mcp'] };
+  const snippet = JSON.stringify(
+    {
+      mcpServers: {
+        'backseat-browser': {
+          command: entry.command,
+          args: entry.args,
+        },
+      },
+    },
+    null,
+    2,
+  );
+  return (
+    <div className="manual-config">
+      <div className="manual-config-head">
+        <span>Use with any MCP client</span>
+        <CopyButton text={snippet} label="Copy MCP config" />
+      </div>
+      <pre className="manual-snippet">{snippet}</pre>
+      <div className="manual-config-head">
+        <span>Optional AGENTS.md tip</span>
+        <CopyButton text={AGENTS_MD_TIP} label="Copy AGENTS.md tip" />
+      </div>
+      <p className="manual-tip">{AGENTS_MD_TIP}</p>
+    </div>
+  );
+}
+
 function Connections({ live, state, startOpen }: { live: LiveState; state: T3State; startOpen: boolean }): ReactNode {
   const [open, setOpen] = useState(startOpen);
-  // Each agent's own command: `backseat-browser uninstall` also removes the helper, which the panel needs.
-  const registered = (live.setup?.agents ?? []).filter((agent) => agent.registered).map((agent) => (agent.id === 'claude' ? 'claude mcp remove -s user backseat-browser' : 'codex mcp remove backseat-browser'));
-  const summary = `${live.helper.connected ? 'Helper connected' : 'Helper not connected'} · ${state.status === 'ready' ? 'T3 Code connected' : 'T3 Code not connected'}`;
+  const detected = (live.setup?.agents ?? []).filter((agent) => agent.found || agent.registered);
+  const registeredAgents = detected.filter((agent) => agent.registered);
+  // Each agent's own command: `backseat-browser uninstall` without a flag also removes the helper, which the panel needs.
+  const registered = registeredAgents.map((agent) => removeCommandFor(agent.id));
+  const summaryParts: string[] = [live.helper.connected ? 'Helper connected' : 'Helper not connected'];
+  if (live.setup !== undefined) {
+    if (registeredAgents.length > 0) {
+      summaryParts.push(`${registeredAgents.length} ${registeredAgents.length === 1 ? 'agent' : 'agents'} ready`);
+    } else if (detected.length > 0) {
+      summaryParts.push(`${detected.length} ${detected.length === 1 ? 'agent' : 'agents'} found`);
+    }
+  }
+  if (state.status === 'ready') summaryParts.push('T3 Code connected');
+  else if (live.setup?.t3.state === 'running') summaryParts.push('T3 Code running');
+  else if (live.setup?.t3.state === 'stopped') summaryParts.push('T3 Code stopped');
+  const summary = summaryParts.join(' · ');
   return (
     <section className="disclosure">
       <button type="button" className="disclosure-head" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -497,8 +549,13 @@ function Connections({ live, state, startOpen }: { live: LiveState; state: T3Sta
           <h3>Helper</h3>
           <HelperStep live={live} icon={false} />
           <h3>Your own agents</h3>
-          <AgentRow id="claude" live={live} />
-          <AgentRow id="codex" live={live} />
+          {live.setup === undefined ? (
+            <p className="muted-line">Waiting for the helper</p>
+          ) : detected.length === 0 ? (
+            <p className="muted-line">No supported agents detected on this machine.</p>
+          ) : (
+            detected.map((agent) => <AgentRow key={agent.id} id={agent.id} live={live} />)
+          )}
           {registered.length === 0 ? null : (
             <p className="muted-line">
               To take the browser tools out again, run {registered.map((command, index) => (
@@ -510,6 +567,7 @@ function Connections({ live, state, startOpen }: { live: LiveState; state: T3Sta
               .
             </p>
           )}
+          <ManualMcpConfig server={live.setup?.server} />
           <h3>T3 Code</h3>
           <T3Row live={live} state={state} />
           {state.status === 'off' ? null : (

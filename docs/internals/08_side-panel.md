@@ -284,7 +284,10 @@ files.
 
 ## Adding the tools to the owner's agents
 
-Add in Settings → Connections registers `backseat-browser mcp` for the owner's own Claude Code and Codex sessions;
-threads started in the panel do not need it. The panel has no Remove button, so it never edits agent configuration
-itself. Connections shows the command that removes the entry: `claude mcp remove -s user backseat-browser` or
-`codex mcp remove backseat-browser` (or `backseat-browser uninstall --claude` / `--codex`).
+Settings → General → Connections lists only the supported MCP clients detected on this machine (Claude Code, Codex,
+Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity). Pressing Add registers
+`backseat-browser mcp` in that client's user config; threads started in the panel do not need it. The panel has no
+Remove button, so it never removes entries itself; Connections shows the command to remove each registered entry
+(`claude mcp remove -s user backseat-browser`, `codex mcp remove backseat-browser`, or `backseat-browser uninstall
+--<client>`). Below the detected clients, Connections also provides a copyable generic MCP config snippet and an
+optional `AGENTS.md` instruction tip.

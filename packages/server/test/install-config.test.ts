@@ -6,9 +6,12 @@ import { describe, expect, it } from 'vitest';
 import {
   addClaudeServer,
   addCodexServer,
+  addJsonServer,
   ensureCodexToolTimeout,
+  hasJsonServer,
   removeClaudeServer,
   removeCodexServer,
+  removeJsonServer,
   type McpCommand,
 } from '../src/install-config.js';
 
@@ -65,18 +68,19 @@ describe('Claude Code config editing', () => {
 describe('Codex config editing', () => {
   it('adds one TOML table without reordering or dropping comments and servers', () => {
     const updated = addCodexServer(codexFixture, command);
+    const eol = codexFixture.includes('\r\n') ? '\r\n' : '\n';
 
-    expect(updated).toBe(`${codexFixture}\n${codexEntry}`);
+    expect(updated).toBe(`${codexFixture}${eol}${codexEntry.replaceAll('\n', eol)}`);
     expect(addCodexServer(updated, command)).toBe(updated);
-    expect(updated.match(/^\[mcp_servers\.backseat-browser\]$/gm)).toHaveLength(1);
+    expect(updated.match(/^\[mcp_servers\.backseat-browser\]\r?$/gm)).toHaveLength(1);
   });
 
-  it('replaces its old table in place and removes its nested tables', () => {
+  it('replaces its old table in place, removes its nested tables, and preserves comments above it', () => {
     const source = `# before
 [first]
 value = 1
 
-# old backseat-browser
+# unrelated comment above
 [mcp_servers.backseat-browser]
 command = "/old/node"
 args = ["/old/cli.js", "mcp"]
@@ -95,7 +99,17 @@ value = 2
 [first]
 value = 1
 
+# unrelated comment above
 ${codexEntry}
+# after
+[last]
+value = 2
+`);
+    expect(removeCodexServer(updated)).toBe(`# before
+[first]
+value = 1
+
+# unrelated comment above
 # after
 [last]
 value = 2
@@ -104,9 +118,10 @@ value = 2
 
   it('removes only its table and nested tables', () => {
     const source = addCodexServer(codexFixture, command);
+    const eol = codexFixture.includes('\r\n') ? '\r\n' : '\n';
     const nested = source.replace(
-      '\n[ui]',
-      '\n[mcp_servers.backseat-browser.env]\nOLD = "yes"\n\n[ui]',
+      `${eol}[ui]`,
+      `${eol}[mcp_servers.backseat-browser.env]${eol}OLD = "yes"${eol}${eol}[ui]`,
     );
 
     expect(removeCodexServer(nested)).toBe(codexFixture);
@@ -160,5 +175,127 @@ describe('the timeout key after `codex mcp add`', () => {
   it('stays out of a nested table and a multi-line value', () => {
     const nested = '[mcp_servers.backseat-browser]\ncommand = "c"\nargs = [\n  "mcp",\n]\n[mcp_servers.backseat-browser.env]\nA = "1"\n';
     expect(ensureCodexToolTimeout(nested)).toBe('[mcp_servers.backseat-browser]\ncommand = "c"\nargs = [\n  "mcp",\n]\ntool_timeout_sec = 330\n[mcp_servers.backseat-browser.env]\nA = "1"\n');
+  });
+
+  it('ignores table headers and keys inside TOML multiline basic and literal strings', () => {
+    const withMultiline = `prompt = """
+[mcp_servers.backseat-browser]
+command = "fake"
+"""
+
+literal = '''
+[mcp_servers.backseat-browser]
+tool_timeout_sec = 10
+'''
+`;
+    const addedTable = addCodexServer(withMultiline, command);
+    expect(parseToml(addedTable)).toMatchObject({
+      prompt: '[mcp_servers.backseat-browser]\ncommand = "fake"\n',
+      literal: '[mcp_servers.backseat-browser]\ntool_timeout_sec = 10\n',
+      mcp_servers: {
+        'backseat-browser': {
+          command: command.command,
+          args: command.args,
+          tool_timeout_sec: 330,
+        },
+      },
+    });
+    expect(removeCodexServer(addedTable)).toBe(withMultiline);
+
+    const multilineInsideServer = `[mcp_servers.backseat-browser]
+command = "c"
+note = """
+[mcp_servers.other]
+tool_timeout_sec = 5
+"""
+[mcp_servers.backseat-browser.env]
+A = "1"
+`;
+    const withTimeout = ensureCodexToolTimeout(multilineInsideServer);
+    expect(parseToml(withTimeout)).toMatchObject({
+      mcp_servers: {
+        'backseat-browser': {
+          command: 'c',
+          tool_timeout_sec: 330,
+          env: { A: '1' },
+        },
+      },
+    });
+  });
+
+  it('preserves CRLF line endings on Windows for add, timeout, and remove', () => {
+    const crlf = '# win\r\nmodel = "gpt-5"\r\n\r\n[mcp_servers.other]\r\ncommand = "o"\r\n';
+    const addedCrlf = addCodexServer(crlf, command);
+    expect(addedCrlf).not.toMatch(/(?<!\r)\n/);
+    expect(parseToml(addedCrlf).mcp_servers).toMatchObject({
+      other: { command: 'o' },
+      'backseat-browser': { command: command.command, args: command.args, tool_timeout_sec: 330 },
+    });
+    expect(addCodexServer(addedCrlf, command)).toBe(addedCrlf);
+    expect(removeCodexServer(addedCrlf)).toBe(crlf);
+
+    const noTimeout = '[mcp_servers.backseat-browser]\r\ncommand = "c"\r\nargs = ["mcp"]\r\n';
+    const withTimeout = ensureCodexToolTimeout(noTimeout);
+    expect(withTimeout).toBe('[mcp_servers.backseat-browser]\r\ncommand = "c"\r\nargs = ["mcp"]\r\ntool_timeout_sec = 330\r\n');
+  });
+});
+
+describe('JSON config editing for other MCP clients', () => {
+  it('supports standard mcpServers format (Claude Desktop, Cursor, Windsurf, Gemini CLI, Antigravity)', () => {
+    const existing = `${JSON.stringify({ theme: 'dark', mcpServers: { other: { command: 'other', args: ['--a'] } } }, null, 2)}\n`;
+    expect(hasJsonServer(existing, 'mcpServers')).toBe(false);
+
+    const updated = addJsonServer(existing, command, 'mcpServers', 'Cursor');
+    expect(hasJsonServer(updated, 'mcpServers')).toBe(true);
+    expect(JSON.parse(updated)).toEqual({
+      theme: 'dark',
+      mcpServers: {
+        other: { command: 'other', args: ['--a'] },
+        'backseat-browser': { command: command.command, args: command.args },
+      },
+    });
+    expect(addJsonServer(updated, command, 'mcpServers', 'Cursor')).toBe(updated);
+    expect(JSON.parse(removeJsonServer(updated, 'mcpServers', 'Cursor'))).toEqual(JSON.parse(existing));
+    expect(removeJsonServer(existing, 'mcpServers', 'Cursor')).toBe(existing);
+  });
+
+  it('supports VS Code servers format', () => {
+    const existing = `${JSON.stringify({ inputs: [{ id: 'k' }], servers: { other: { type: 'stdio', command: 'x', args: [] } } }, null, 2)}\n`;
+    expect(hasJsonServer(existing, 'vscode')).toBe(false);
+
+    const updated = addJsonServer(existing, command, 'vscode', 'VS Code');
+    expect(hasJsonServer(updated, 'vscode')).toBe(true);
+    expect(JSON.parse(updated)).toEqual({
+      inputs: [{ id: 'k' }],
+      servers: {
+        other: { type: 'stdio', command: 'x', args: [] },
+        'backseat-browser': { type: 'stdio', command: command.command, args: command.args },
+      },
+    });
+    expect(addJsonServer(updated, command, 'vscode', 'VS Code')).toBe(updated);
+    expect(JSON.parse(removeJsonServer(updated, 'vscode', 'VS Code'))).toEqual(JSON.parse(existing));
+    expect(() => addJsonServer('{"servers": "bad"}', command, 'vscode', 'VS Code')).toThrow('servers must be an object');
+  });
+
+  it('supports OpenCode mcp format', () => {
+    const existing = `${JSON.stringify({ model: 'anthropic/claude-sonnet-4', mcp: { other: { type: 'local', command: ['other'], enabled: true } } }, null, 2)}\n`;
+    expect(hasJsonServer(existing, 'opencode')).toBe(false);
+
+    const updated = addJsonServer(existing, command, 'opencode', 'OpenCode');
+    expect(hasJsonServer(updated, 'opencode')).toBe(true);
+    expect(JSON.parse(updated)).toEqual({
+      model: 'anthropic/claude-sonnet-4',
+      mcp: {
+        other: { type: 'local', command: ['other'], enabled: true },
+        'backseat-browser': {
+          type: 'local',
+          command: [command.command, ...command.args],
+          enabled: true,
+        },
+      },
+    });
+    expect(addJsonServer(updated, command, 'opencode', 'OpenCode')).toBe(updated);
+    expect(JSON.parse(removeJsonServer(updated, 'opencode', 'OpenCode'))).toEqual(JSON.parse(existing));
+    expect(() => addJsonServer('{"mcp": []}', command, 'opencode', 'OpenCode')).toThrow('mcp must be an object');
   });
 });

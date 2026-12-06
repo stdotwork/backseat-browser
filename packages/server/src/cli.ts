@@ -7,11 +7,13 @@ import { currentHost, homeDirectoryOf } from './helper-layout.js';
 import { helpFor } from './help.js';
 import { setupHelper, uninstallHelper } from './helper-setup.js';
 import {
+  AGENTS,
   agentConfigPath,
   agentInstallMethod,
   agentName,
   findAgents,
   installAgent,
+  isAgent,
   uninstallAgent,
   type Agent,
 } from './install.js';
@@ -120,7 +122,7 @@ async function runAgentInstall(args: string[], cliPath: string): Promise<void> {
   const browsers = parsed.browser === undefined ? await findBrowsers(host) : [parsed.browser];
 
   if (parsed.print) {
-    if (agents.length === 0) process.stdout.write('No Claude Code or Codex installation found.\n');
+    if (agents.length === 0) process.stdout.write('No supported agent installation found.\n');
     for (const agent of agents) {
       const method = await agentInstallMethod(agent, process.env);
       const configPath = agentConfigPath(agent, home, process.env);
@@ -146,7 +148,7 @@ async function runAgentInstall(args: string[], cliPath: string): Promise<void> {
     for (const manifest of manifests) process.stdout.write(`Native host: installed ${manifest}\n`);
   }
   if (agents.length === 0 && browsers.length === 0) {
-    process.stdout.write('No Claude Code, Codex or supported browser installation found.\n');
+    process.stdout.write('No supported agent or browser installation found.\n');
   }
 }
 
@@ -226,8 +228,16 @@ async function runSetup(args: string[]): Promise<void> {
   if (!parsed.print && result.registrations.length === 0) process.exitCode = 1;
   if (!parsed.print && result.registrations.length > 0) {
     say('Done. Open the Backseat Browser side panel in your browser: it finds the helper by itself, with no reload.');
-    if (!parsed.agents) say('Add Claude Code or Codex from the panel, or run this again with --agents.');
+    if (!parsed.agents) say('Add your agents from the panel, or run this again with --agents.');
   }
+}
+
+const AGENT_FLAGS = AGENTS.map((agent) => `--${agent}`).join('] [');
+
+function agentFromFlag(argument: string | undefined): Agent | undefined {
+  if (argument === undefined || !argument.startsWith('--')) return undefined;
+  const name = argument.slice(2);
+  return isAgent(name) ? name : undefined;
 }
 
 function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
@@ -236,8 +246,8 @@ function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
   let print = false;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
-    if (argument === '--claude') agents.add('claude');
-    else if (argument === '--codex') agents.add('codex');
+    const agent = agentFromFlag(argument);
+    if (agent !== undefined) agents.add(agent);
     else if (argument === '--print') print = true;
     else if (argument === '--browser') {
       const value = args[index + 1];
@@ -250,7 +260,7 @@ function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
       browser = value;
     } else {
       throw new UsageError(
-        `Usage: backseat-browser install [--claude] [--codex] [--browser ${BROWSERS.join('|')}] [--print]   (developer path: use \`backseat-browser setup\`)`,
+        `Usage: backseat-browser install [${AGENT_FLAGS}] [--browser ${BROWSERS.join('|')}] [--print]   (developer path: use \`backseat-browser setup\`)`,
       );
     }
   }
@@ -260,9 +270,9 @@ function parseAgentInstallArguments(args: string[]): AgentInstallArguments {
 function parseAgentUninstallArguments(args: string[]): Agent[] | undefined {
   const agents = new Set<Agent>();
   for (const argument of args) {
-    if (argument === '--claude') agents.add('claude');
-    else if (argument === '--codex') agents.add('codex');
-    else throw new UsageError('Usage: backseat-browser uninstall [--claude] [--codex]');
+    const agent = agentFromFlag(argument);
+    if (agent !== undefined) agents.add(agent);
+    else throw new UsageError(`Usage: backseat-browser uninstall [${AGENT_FLAGS}]`);
   }
   return agents.size === 0 ? undefined : [...agents];
 }

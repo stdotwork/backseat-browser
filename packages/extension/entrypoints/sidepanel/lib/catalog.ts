@@ -1,4 +1,6 @@
 /** What the pickers offer: T3's providers and models when T3 is connected, otherwise the agents on this machine. */
+import type { SetupAgent as SetupAgentId } from '@backseat-browser/protocol';
+
 import { compactModelName } from './model-short-name';
 import type { ModelOption, ModelSelection, Provider, T3State } from './t3-client';
 
@@ -22,7 +24,7 @@ export interface PickerProvider {
 }
 
 export interface SetupAgent {
-  id: 'claude' | 'codex';
+  id: SetupAgentId;
   found: boolean;
   registered: boolean;
 }
@@ -73,9 +75,9 @@ export function t3Providers(state: T3State): PickerProvider[] {
 
 const DIRECT_CLAUDE: PickerModel[] = [
   { slug: '', name: 'Default model', shortName: 'Default', options: [], isDefault: true },
-  { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', shortName: 'Opus 5.5', options: [] },
-  { slug: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', shortName: 'Sonnet 5.5', options: [] },
-  { slug: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', shortName: 'Haiku 5.5', options: [] },
+  { slug: 'sonnet', name: 'Claude Sonnet', shortName: 'Sonnet', options: [] },
+  { slug: 'opus', name: 'Claude Opus', shortName: 'Opus', options: [] },
+  { slug: 'haiku', name: 'Claude Haiku', shortName: 'Haiku', options: [] },
 ];
 
 export function directProviders(agents: readonly SetupAgent[]): PickerProvider[] {
