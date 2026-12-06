@@ -1,10 +1,9 @@
-import { homedir } from 'node:os';
-
 import { SETUP_AGENTS, isSetupAgent, type SetupStatus } from '@backseat-browser/protocol';
 
 import type { Agents } from './agents/conversations.js';
 import { findExecutable } from './agents/locate.js';
 import { findT3Environment } from './agents/t3-environment.js';
+import { homeDirectoryOf } from './helper-layout.js';
 import { agentConfigPath, hasAgentServer, installAgent, isAgentFound, type Agent } from './install.js';
 import type { McpCommand } from './install-config.js';
 
@@ -33,7 +32,7 @@ export class Setup {
 
   async status(refresh = false): Promise<SetupStatus> {
     const { env, platform } = this.options;
-    const home = homeOf(env);
+    const home = homeDirectoryOf(env);
     const detectOptions = { find: this.find, ...(platform === undefined ? {} : { platform }) };
     const [agents, t3] = await Promise.all([
       Promise.all(
@@ -59,18 +58,18 @@ export class Setup {
       throw new Error(`Unsupported agent. Choose one of: ${SETUP_AGENTS.join(', ')}.`);
     }
     const agent: Agent = value;
+    const executable =
+      this.options.find === undefined && (agent === 'claude' || agent === 'codex')
+        ? await findExecutable(agent, this.options.env)
+        : undefined;
     await installAgent({
       agent,
-      home: homeOf(this.options.env),
+      home: homeDirectoryOf(this.options.env),
       env: this.options.env,
       server: this.options.server,
+      executable,
       ...(this.options.platform === undefined ? {} : { platform: this.options.platform }),
     });
     return await this.status();
   }
-}
-
-function homeOf(env: NodeJS.ProcessEnv): string {
-  const home = (process.platform === 'win32' ? (env.USERPROFILE ?? env.HOME) : env.HOME)?.trim();
-  return home === undefined || home === '' ? homedir() : home;
 }

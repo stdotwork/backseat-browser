@@ -1,6 +1,6 @@
 // What `backseat-browser --help` prints. This file imports nothing, so asking for help loads no other part of the program.
 
-const BROWSERS = 'chromium|chrome|brave|edge|vivaldi';
+const BROWSERS = 'chromium|chrome|brave|edge|vivaldi|arc|opera';
 const AGENT_FLAGS = '--claude, --codex, --claude-desktop, --cursor, --windsurf, --vscode, --opencode, --gemini, --antigravity';
 
 const TOP = `backseat-browser: gives your coding agents your own browser as MCP tools.

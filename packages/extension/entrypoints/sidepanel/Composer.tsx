@@ -56,7 +56,11 @@ export function ModelPicker({
   const [rail, setRail] = useState(choice?.provider);
   const [query, setQuery] = useState('');
   const box = useRef<HTMLDivElement>(null);
-  useDismiss(box, open, () => setOpen(false));
+  const close = (): void => {
+    setOpen(false);
+    setQuery('');
+  };
+  useDismiss(box, open, close);
   useEffect(() => {
     if (open) setRail(choice?.provider ?? providers[0]?.id);
   }, [open]);
@@ -82,7 +86,10 @@ export function ModelPicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         title={access === undefined ? undefined : `${label.name}${label.effort === undefined ? '' : ` · ${label.effort}`} · ${RUNTIME_MODES.find((mode) => mode.id === access.value)?.label ?? access.value}`}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (open) close();
+          else setOpen(true);
+        }}
         disabled={providers.length === 0}
       >
         <ProviderIcon driver={label.driver} size={ICON.md} />
@@ -140,7 +147,8 @@ export function ModelPicker({
                       onClick={() => {
                         if (provider === undefined) return;
                         onChoice({ provider: provider.id, model: model.slug, options: active ? (choice?.options ?? {}) : {} });
-                        if (reasoningOption(model) === undefined) setOpen(false);
+                        setQuery('');
+                        if (reasoningOption(model) === undefined) close();
                       }}
                     >
                       <ProviderIcon driver={provider?.driver} name={provider?.name} size={ICON.sm} />
@@ -548,7 +556,8 @@ export function Composer({
     element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
   }, [value]);
   const problems = attachments?.problems.size ?? 0;
-  const canSend = value.trim() !== '' && busy !== true && pick?.picking !== true && problems === 0 && dictation?.phase !== 'finishing';
+  const hasContent = value.trim() !== '' || (attachments?.items.length ?? 0) > 0 || (pick?.items.length ?? 0) > 0;
+  const canSend = hasContent && busy !== true && pick?.picking !== true && problems === 0 && dictation?.phase !== 'finishing';
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -643,7 +652,7 @@ export function Composer({
               <StopSquare />
             </button>
           ) : null}
-          {!running || onStop === undefined || (canQueue === true && value.trim() !== '') ? (
+          {!running || onStop === undefined || (canQueue === true && hasContent) ? (
             <button
               type="submit"
               className="send-btn"
@@ -662,11 +671,19 @@ export function Composer({
   );
 }
 
-/** Puts dictated text into a draft at the textarea's caret. */
+/** Puts dictated text into a draft at the textarea's selection and restores the caret after React updates it. */
 export function dictateInto(value: string, text: string): string {
   const element = document.querySelector<HTMLTextAreaElement>('.composer-input');
-  const caret = element !== null && document.activeElement === element ? element.selectionStart : value.length;
-  return insertDictation(value, text, caret).value;
+  const active = element !== null && document.activeElement === element;
+  const start = active ? element.selectionStart : value.length;
+  const end = active ? element.selectionEnd : start;
+  const next = insertDictation(value, text, start, end);
+  if (active) {
+    requestAnimationFrame(() => {
+      if (document.activeElement === element) element.setSelectionRange(next.caret, next.caret);
+    });
+  }
+  return next.value;
 }
 
 /** The composer's attached files for one draft, checked against what the agent it goes to can take. */

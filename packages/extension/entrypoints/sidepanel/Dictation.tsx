@@ -66,6 +66,31 @@ export function useDictation(state: T3State, onText: (text: string) => void, onN
     };
   }, []);
 
+  const reset = useCallback((): void => {
+    session.current = undefined;
+    setPhase('idle');
+    setElapsed(0);
+    setLevel(0);
+  }, []);
+
+  const finish = useCallback(async (): Promise<void> => {
+    const current = session.current;
+    if (current === undefined || current.stream === undefined || current.capture === undefined) return;
+    setPhase('finishing');
+    try {
+      await current.capture.stop();
+      const text = await current.stream.finish();
+      if (!current.cancelled) {
+        if (text === '') latest.current.onNotice('No speech was heard.');
+        else latest.current.onText(text);
+      }
+    } catch (error) {
+      if (!current.cancelled) latest.current.onNotice(errorText(error));
+    } finally {
+      if (session.current === current) reset();
+    }
+  }, [reset]);
+
   useEffect(() => {
     if (phase !== 'recording') return;
     const timer = setInterval(() => {
@@ -75,7 +100,7 @@ export function useDictation(state: T3State, onText: (text: string) => void, onN
       if (elapsed >= MAX_RECORDING_MS) void finish();
     }, 250);
     return () => clearInterval(timer);
-  });
+  }, [phase, finish]);
 
   // Recording stops with the panel.
   useEffect(() => () => {
@@ -105,31 +130,6 @@ export function useDictation(state: T3State, onText: (text: string) => void, onN
   const block = { t3: state.status, capability: state.voice, status: status?.value, canRecord: canRecord() };
   const blocked = voiceBlock(block);
   const shown = micShown(block) || phase === 'recording' || phase === 'finishing';
-
-  const reset = (): void => {
-    session.current = undefined;
-    setPhase('idle');
-    setElapsed(0);
-    setLevel(0);
-  };
-
-  const finish = useCallback(async (): Promise<void> => {
-    const current = session.current;
-    if (current === undefined || current.stream === undefined || current.capture === undefined) return;
-    setPhase('finishing');
-    try {
-      await current.capture.stop();
-      const text = await current.stream.finish();
-      if (!current.cancelled) {
-        if (text === '') latest.current.onNotice('No speech was heard.');
-        else latest.current.onText(text);
-      }
-    } catch (error) {
-      if (!current.cancelled) latest.current.onNotice(errorText(error));
-    } finally {
-      if (session.current === current) reset();
-    }
-  }, []);
 
   const start = async (): Promise<void> => {
     latest.current.onNotice(undefined);

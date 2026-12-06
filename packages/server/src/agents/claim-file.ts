@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import type { ClaimFileProblem } from '@backseat-browser/protocol';
 
 import { stateDirectory } from '../state.js';
+import { windowsSystemExecutable } from './process.js';
 
 export const CLAIM_CODE = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -25,8 +26,10 @@ const execFileAsync = promisify(execFile);
 /** Runs a Windows command (`whoami`, `icacls`); tests pass their own. */
 export type WindowsCommand = (command: string, args: string[]) => Promise<string>;
 
-const runWindowsCommand: WindowsCommand = async (command, args) =>
-  (await execFileAsync(command, args, { windowsHide: true })).stdout;
+const runWindowsCommand: WindowsCommand = async (command, args) => {
+  const exe = command === 'whoami' || command === 'icacls' ? windowsSystemExecutable(`${command}.exe`) : command;
+  return (await execFileAsync(exe, args, { windowsHide: true })).stdout;
+};
 
 let ownSid: Promise<string> | undefined;
 
@@ -149,11 +152,14 @@ export async function takeClaimFile(
   }
   let file;
   try {
-    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    file = await open(path, flags);
   } catch (error) {
     const reason = (error as NodeJS.ErrnoException).code;
     return { problem: reason === 'ENOENT' ? 'missing' : reason === 'ELOOP' || reason === 'EMLINK' ? 'not-a-file' : 'unreadable' };
   }
+  let result: ClaimFileResult;
+  let shouldUnlink = false;
   try {
     const info = await file.stat({ bigint: true });
     if (!info.isFile()) return { problem: 'not-a-file' };
@@ -161,11 +167,14 @@ export async function takeClaimFile(
     if (process.getuid !== undefined && info.uid !== BigInt(process.getuid())) return { problem: 'wrong-owner' };
     if (!windows && (info.mode & 0o077n) !== 0n) return { problem: 'not-private' };
     const code = (await file.readFile('utf8')).trim();
-    await unlink(path).catch(() => undefined);
-    return CLAIM_CODE.test(code) ? { code } : { problem: 'invalid' };
+    shouldUnlink = true;
+    result = CLAIM_CODE.test(code) ? { code } : { problem: 'invalid' };
   } catch {
     return { problem: 'unreadable' };
   } finally {
     await file.close();
   }
+  // Unlink after closing the handle so Windows does not reject removal with EBUSY/EPERM.
+  if (shouldUnlink) await unlink(path).catch(() => undefined);
+  return result;
 }

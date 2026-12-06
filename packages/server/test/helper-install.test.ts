@@ -52,6 +52,9 @@ describe('where the helper lives', () => {
     expect(launcherScript({ platform: 'linux' }, '/n', '/h/cli.js', 'host')).toContain(`'/h/cli.js' native-host\n`);
     const windows = launcherScript({ platform: 'win32' }, 'C:\\node\\node.exe', 'C:\\h\\cli.js', 'host');
     expect(windows).toBe('@echo off\r\nsetlocal\r\nset "NODE=C:\\node\\node.exe"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "C:\\h\\cli.js" native-host\r\n');
+    const percent = launcherScript({ platform: 'win32' }, 'C:\\100%\\node.exe', 'C:\\a%b\\cli.js', 'cli');
+    expect(percent).toContain('set "NODE=C:\\100%%\\node.exe"');
+    expect(percent).toContain('"%NODE%" "C:\\a%%b\\cli.js" %*');
   });
 
   it('points an agent entry at the launcher once installed, and at the checkout otherwise', () => {
@@ -134,9 +137,12 @@ describe('native host registration on each system (planned, not run on macOS or 
   it('finds the browsers of each system by program or profile folder', async () => {
     const exists = (present: string[]): FindBrowsersDeps => ({ exists: async (path) => present.includes(path), onPath: async () => false });
     expect(await findBrowsers(currentHost({ HOME: '/Users/ada' }, 'darwin'), exists(['/Applications/Brave Browser.app', '/Users/ada/Library/Application Support/Google/Chrome']))).toEqual(['chrome', 'brave']);
-    const windows = currentHost({ USERPROFILE: 'C:\\U', LOCALAPPDATA: 'C:\\U\\L' }, 'win32');
+    expect(await findBrowsers(currentHost({ HOME: '/Users/ada' }, 'darwin'), exists(['/Applications/Arc.app', '/Applications/Opera.app']))).toEqual(['arc', 'opera']);
+    const windows = currentHost({ USERPROFILE: 'C:\\U', LOCALAPPDATA: 'C:\\U\\L', ProgramFiles: 'C:\\Program Files' }, 'win32');
     expect(await findBrowsers(windows, exists(['C:\\U\\L\\Microsoft\\Edge\\User Data']))).toEqual(['edge']);
+    expect(await findBrowsers(windows, exists(['C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe']))).toEqual(['brave']);
     expect(await findBrowsers(currentHost({ HOME: '/h' }, 'linux'), { exists: async () => false, onPath: async (names) => names.includes('brave-browser') })).toEqual(['brave']);
+    expect(await findBrowsers(currentHost({ HOME: '/h' }, 'linux'), exists(['/h/snap/chromium/common/chromium']))).toEqual(['chromium']);
     expect(await findBrowsers(currentHost({ HOME: '/h' }, 'linux'), none)).toEqual([]);
   });
 });
@@ -158,9 +164,16 @@ describe('browsers running with their own profile folder', () => {
     expect(linux).toEqual(['/a']);
     const mac = await runningProfiles(currentHost({ HOME: '/h' }, 'darwin'), {
       ...noProcesses,
-      psOutput: async () => '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser --user-data-dir=/Users/a/My Profile --flag\n/bin/zsh\n',
+      psOutput: async () =>
+        [
+          '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser --user-data-dir=/Users/a/My Profile --flag',
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir /Users/a/Chrome Work https://example.com',
+          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge --user-data-dir=/Users/a/Edge Work -psn_0_12345',
+          '/Applications/Arc.app/Contents/MacOS/Arc --user-data-dir=/Users/a/Arc Work',
+          '/bin/zsh',
+        ].join('\n'),
     });
-    expect(mac).toEqual(['/Users/a/My Profile']);
+    expect(mac).toEqual(['/Users/a/My Profile', '/Users/a/Chrome Work', '/Users/a/Edge Work', '/Users/a/Arc Work']);
     expect(await runningProfiles(currentHost({ HOME: '/h' }, 'win32'), noProcesses)).toEqual([]);
   });
 
@@ -336,5 +349,27 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall on Linux (run
     await stat(join(home, 'elsewhere/NativeMessagingHosts/com.backseatbrowser.native.json'));
     await stat(join(stateDir, 'daemon.json'));
     expect(lines).toEqual(['removed codex', 'Kept the helper, the browser link and the background program; only the Codex entry was removed.']);
+  });
+
+  it('uninstall continues removing the helper even when one agent removal fails', async () => {
+    await setupHelper(options());
+    const host = currentHost({ HOME: home }, 'linux');
+    const stateDir = join(home, '.local', 'state', 'backseat-browser');
+    await mkdir(stateDir, { recursive: true });
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await writeFile(join(home, '.codex', 'config.toml'), 'model = "x"\n');
+    lines.length = 0;
+    await uninstallHelper({
+      host,
+      stateDir,
+      say: (line) => void lines.push(line),
+      processDeps: noProcesses,
+      removeAgent: async () => {
+        throw new Error('corrupt config');
+      },
+    });
+    expect(lines.some((line) => line.includes('could not remove entry (corrupt config)'))).toBe(true);
+    await expect(stat(helperLayout(host).root)).rejects.toThrow();
+    await expect(stat(stateDir)).rejects.toThrow();
   });
 });

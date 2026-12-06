@@ -137,12 +137,12 @@ describe('the tab group of a session that reached for the tools by itself', () =
 });
 
 describe('the tab group of a session started from the side panel', () => {
-  it('is created expanded and expanded again with each new tab, as before', async () => {
+  it('is created expanded and respects the owner\'s collapse state on later tabs', async () => {
     const { claims, sessions } = await setup();
     await claims.issue('launch-code', [], { route: 'launch' });
     await claimTabs(claims, sessions, 's', 'launch-code', 'launch');
     expect(await openTab(claims, sessions, 1)).toMatchObject({ collapsed: false });
-    expect(await openTab(claims, sessions, 2)).toMatchObject({ collapsed: false });
+    expect(await openTab(claims, sessions, 2)).not.toHaveProperty('collapsed');
     expect((await sessions.get('s'))?.groupStartedCollapsed).toBeUndefined();
   });
 

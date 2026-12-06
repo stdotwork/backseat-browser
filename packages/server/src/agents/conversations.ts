@@ -1,7 +1,6 @@
 import { spawn as spawnProcess, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -15,6 +14,7 @@ import type {
   ClaimFileProblem,
 } from '@backseat-browser/protocol';
 
+import { homeDirectoryOf } from '../helper-layout.js';
 import { stateDirectory } from '../state.js';
 import { CLAIM_CODE, claimFileWarning, writeClaimFile, type ClaimFile } from './claim-file.js';
 import { readCodexProvider } from './codex-provider.js';
@@ -36,7 +36,7 @@ import {
   type McpServerCommand,
 } from './commands.js';
 import { findExecutable, findT3 } from './locate.js';
-import { run, STOP_GRACE_MS, stopProcess, type RunResult, type Spawn } from './process.js';
+import { run, spawnCommand, STOP_GRACE_MS, stopProcess, type RunResult, type Spawn } from './process.js';
 
 const MAX_MESSAGE_CHARS = 100_000;
 const MAX_SHOWN_CHARS = 20_000;
@@ -199,9 +199,19 @@ export class Agents {
     if (conversation.view.threadId === undefined) {
       throw new Error('This run printed no session id, so it cannot be continued. Start a new one.');
     }
+    const previousMessages = [...conversation.view.messages];
+    const previousItems = [...conversation.view.items];
+    const previousUpdatedAt = conversation.view.updatedAt;
     this.push(conversation, { role: 'user', text: withImageNames(text, attached) });
     this.pushItem(conversation, { kind: 'user', text: withImageNames(text, attached) });
-    await this.runDirect(conversation, text, attached, conversation.view.threadId, claim);
+    try {
+      await this.runDirect(conversation, text, attached, conversation.view.threadId, claim);
+    } catch (error) {
+      conversation.view.messages = previousMessages;
+      conversation.view.items = previousItems;
+      conversation.view.updatedAt = previousUpdatedAt;
+      throw error;
+    }
     return conversation.view;
   }
 
@@ -263,7 +273,7 @@ export class Agents {
   }
 
   private async startDirect(params: StartParams): Promise<AgentConversation> {
-    const cwd = await workingFolder(params.project);
+    const cwd = await workingFolder(params.project, this.options.env);
     const conversation = this.add(params, {});
     conversation.cwd = cwd;
     conversation.view.project = cwd;
@@ -555,14 +565,19 @@ export class Agents {
       };
       const args = via === 'claude' ? claudeArgs(runOptions) : codexArgs(runOptions);
       if (this.closed) throw new Error(SHUTTING_DOWN);
-      // Its own process group, so stopping it also stops whatever it started.
-      child = this.spawn(executable, args, {
-        cwd: conversation.cwd ?? homedir(),
-        // A provider's credentials go to this process only; Codex starts MCP servers with a short list of variables.
-        env: codexProvider === undefined ? this.options.env : { ...this.options.env, ...codexProvider.env },
-        stdio: ['pipe', 'pipe', 'pipe'],
-        detached: true,
-      });
+      // Its own process group on POSIX, so stopping it also stops whatever it started (Windows uses taskkill /T).
+      child = spawnCommand(
+        executable,
+        args,
+        {
+          cwd: conversation.cwd ?? homeDirectoryOf(this.options.env),
+          // A provider's credentials go to this process only; Codex starts MCP servers with a short list of variables.
+          env: codexProvider === undefined ? this.options.env : { ...this.options.env, ...codexProvider.env },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          detached: process.platform !== 'win32',
+        },
+        this.spawn,
+      );
     } catch (error) {
       await claimFile?.remove().catch(() => undefined);
       await imageFiles?.remove().catch(() => undefined);
@@ -724,8 +739,8 @@ function optionalText(value: unknown): string | undefined {
   return trimmed === '' ? undefined : trimmed;
 }
 
-async function workingFolder(folder: string | undefined): Promise<string> {
-  if (folder === undefined) return homedir();
+async function workingFolder(folder: string | undefined, env: NodeJS.ProcessEnv): Promise<string> {
+  if (folder === undefined) return homeDirectoryOf(env);
   if (!isAbsolute(folder)) throw new Error('The folder must be an absolute path');
   const info = await stat(folder).catch(() => undefined);
   if (info?.isDirectory() !== true) throw new Error(`No such folder: ${folder}`);

@@ -108,3 +108,30 @@ describe('telling the background program about a prompt', () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+describe('fast failure and send error cleanup', () => {
+  it('bails out immediately from daemonLinkState and askDaemon when nativeConfiguration records a terminal problem', async () => {
+    setDaemonConnector(() => {
+      noteDaemonProblem(new Error('Specified native messaging host not found.'));
+    });
+    const started = Date.now();
+    expect(await daemonLinkState(5_000)).toEqual({
+      connected: false,
+      error: 'Specified native messaging host not found.',
+      problem: 'missing',
+    });
+    await expect(askDaemon('agents.list', {})).rejects.toThrow('Specified native messaging host not found.');
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('cleans up pending request if socket.send throws synchronously', async () => {
+    const throwingSocket = {
+      readyState: WebSocket.OPEN,
+      send: () => {
+        throw new Error('socket send exploded');
+      },
+    } as unknown as WebSocket;
+    setDaemonSocket(throwingSocket);
+    await expect(askDaemon('agents.list', {})).rejects.toThrow('socket send exploded');
+  });
+});

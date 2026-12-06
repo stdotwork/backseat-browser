@@ -39,8 +39,12 @@ async function holdPort(port: number): Promise<number> {
 
 describe('daemon port', () => {
   it('starts on a free loopback port when the default port is taken, and records that port', async () => {
-    // Fails before the test starts if something else already holds the default port on this machine.
-    await holdPort(DEFAULT_DAEMON_PORT);
+    // If another daemon already holds the default port on this machine, it is already taken and the test still holds.
+    try {
+      await holdPort(DEFAULT_DAEMON_PORT);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+    }
     directory = await mkdtemp(join(tmpdir(), 'backseat-browser-daemon-port-'));
 
     daemon = await startDaemon({ stateDir: directory });

@@ -31,6 +31,8 @@ const CLAIM_REFUSED = /^Unknown claim code/;
 /** What the daemon holds for one control connection: its session, and a claim code it registered with. */
 export interface ControlState {
   sessions: Map<WebSocket, ToolSession>;
+  /** The specific browser connection each control session is bound to, so a second browser does not hijack it. */
+  sessionBrowsers: Map<WebSocket, BrowserConnection>;
   claims: Map<WebSocket, string>;
   /** The redemption running for a connection, so simultaneous first tool calls share it. */
   redeeming: Map<WebSocket, Promise<void>>;
@@ -55,6 +57,24 @@ export function noBrowserError(refused: ControlState['browserRefused'], now = Da
     return `No browser is connected: the Backseat Browser extension tried and was refused. ${refused.reason} Ask the owner to update Backseat Browser.`;
   }
   return 'No browser is connected. Open the browser with the Backseat Browser extension.';
+}
+
+/** Picks the browser bound to this control session if still connected, else falls back to the latest connected browser. */
+export function resolveSessionBrowser(
+  webSocket: WebSocket,
+  browsers: Map<WebSocket, BrowserConnection>,
+  control: ControlState,
+): BrowserConnection | undefined {
+  const bound = control.sessionBrowsers.get(webSocket);
+  if (bound !== undefined) {
+    for (const live of browsers.values()) {
+      if (live === bound) return bound;
+    }
+    control.sessionBrowsers.delete(webSocket);
+  }
+  const latest = [...browsers.values()].at(-1);
+  if (latest !== undefined) control.sessionBrowsers.set(webSocket, latest);
+  return latest;
 }
 
 /** What the extension is told about a session: its T3 thread, only when the daemon proved it. */
@@ -110,9 +130,14 @@ export function handleControlMessage(
         ? t3ThreadOfPeer(request.pid as number, peer, process.env).catch(() => undefined)
         : Promise.resolve(undefined);
     control.t3Threads.set(webSocket, thread);
-    const connection = [...browsers.values()].at(-1);
+    const connection = resolveSessionBrowser(webSocket, browsers, control);
     if (connection !== undefined) {
-      void thread.then(async (t3ThreadId) => await connection.request(session, 'session.register', registerParams(t3ThreadId))).catch(() => undefined);
+      void thread
+        .then(async (t3ThreadId) => {
+          if (!control.sessions.has(webSocket)) return;
+          await connection.request(session, 'session.register', registerParams(t3ThreadId));
+        })
+        .catch(() => undefined);
     }
     webSocket.send(
       JSON.stringify({
@@ -168,8 +193,8 @@ async function answerTool(
     if (typeof request.params !== 'object' || request.params === null || Array.isArray(request.params)) {
       throw new Error('Invalid params');
     }
-    // The browser that connected last is the live one: an older socket may not have been cleaned up yet.
-    const connection = [...browsers.values()].at(-1);
+    // Stay on the browser this session registered with while it is still connected; fall back to the latest if it went away.
+    const connection = resolveSessionBrowser(webSocket, browsers, control);
     if (connection === undefined) throw new Error(noBrowserError(control.browserRefused));
     // Register only the session making this request. A new extension connection never learns other sessions.
     await connection.request(registered, 'session.register', registerParams(await control.t3Threads.get(webSocket)));

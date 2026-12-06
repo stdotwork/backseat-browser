@@ -95,7 +95,7 @@ export interface HelperState {
 export async function daemonLinkState(waitMs = 1_500): Promise<HelperState> {
   const deadline = Date.now() + waitMs;
   if (socket?.readyState !== WebSocket.OPEN) connect?.();
-  while (socket?.readyState !== WebSocket.OPEN && closeReason === undefined && Date.now() < deadline) {
+  while (socket?.readyState !== WebSocket.OPEN && closeReason === undefined && lastProblem === undefined && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (socket?.readyState === WebSocket.OPEN) return { connected: true };
@@ -137,7 +137,13 @@ export async function askDaemon<M extends DaemonMethod>(
       reject(new Error(`The background program did not answer ${method}`));
     }, REQUEST_TIMEOUT_MS);
     pending.set(requestId, { resolve: resolve as (result: unknown) => void, reject, timer });
-    current.send(JSON.stringify(message));
+    try {
+      current.send(JSON.stringify(message));
+    } catch (error) {
+      clearTimeout(timer);
+      pending.delete(requestId);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
   });
 }
 
@@ -146,6 +152,7 @@ async function openSocket(): Promise<WebSocket> {
   if (socket?.readyState !== WebSocket.OPEN) connect?.();
   while (socket?.readyState !== WebSocket.OPEN) {
     if (closeReason !== undefined) throw new Error(closeReason);
+    if (lastProblem !== undefined) throw new Error(lastProblem);
     if (Date.now() >= deadline) {
       throw new Error(NOT_CONNECTED);
     }

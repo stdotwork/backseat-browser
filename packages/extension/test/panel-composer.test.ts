@@ -86,10 +86,11 @@ describe('dictation', () => {
     expect(micPermissionNote('granted')).toBeUndefined();
   });
 
-  it('puts dictated text at the caret with spaces around it', () => {
+  it('puts dictated text at the caret or selection with spaces around it', () => {
     expect(insertDictation('', ' hello ')).toEqual({ value: 'hello', caret: 5 });
     expect(insertDictation('fix the', 'login bug')).toEqual({ value: 'fix the login bug', caret: 17 });
     expect(insertDictation('fix bug', 'the login', 4)).toEqual({ value: 'fix the login bug', caret: 13 });
+    expect(insertDictation('fix old bug', 'new', 4, 7)).toEqual({ value: 'fix new bug', caret: 7 });
     expect(insertDictation('a ', 'b', 2).value).toBe('a b');
     expect(insertDictation('keep', '   ').value).toBe('keep');
   });

@@ -28,8 +28,11 @@ screen and no Start).
 ## The command
 
 The command is held in `packages/extension/src/helper-command.ts`, with the test command the prototype build shows
-until the package is published, behind one constant, `HELPER_CHANNEL`. It needs Node.js 20 or newer; without it the
-shell reports `npx` or `node` not found and the panel keeps showing the command.
+until the package is published, behind one constant, `HELPER_CHANNEL`. On Windows, the test channel shows the
+PowerShell command (`TEST_HELPER_COMMAND_WIN`, `scripts/install-test-build.ps1`) and asks the owner to run it once in
+PowerShell; on macOS and Linux it shows the shell command (`TEST_HELPER_COMMAND`, `scripts/install-test-build.sh`) and
+asks the owner to run it once in a terminal (`detectPlatform`, `helperCommandFor`, `helperTerminalName`). It needs
+Node.js 20 or newer; without it the shell reports `npx` or `node` not found and the panel keeps showing the command.
 
 Switching `HELPER_CHANNEL` to npm is part of the first
 [release](../operations/03_release.md#before-the-first-npm-and-store-release).
@@ -44,19 +47,21 @@ bundler):
   macOS, `%LOCALAPPDATA%\Backseat Browser` on Windows) and writes the launchers `backseat-browser` and `native-host`
   (`.cmd` on Windows) that run it with the Node that ran `setup`, or `node` on PATH if that one is gone.
   `install.json` records the version and everything `setup` wrote.
-- It registers the native host for every browser it finds (`install-native-host.ts`): Chromium, Chrome, Brave, Edge
-  and Vivaldi. Linux and macOS write `NativeMessagingHosts/com.backseatbrowser.native.json` in the browser's profile
-  folder (Linux honours `XDG_CONFIG_HOME`), and also in the profile folder of a browser process running with its own
-  `--user-data-dir`, which a browser reads instead of its usual folder (`runningProfiles`: `/proc` on Linux, `ps` on
-  macOS). Browsers running headless and profiles under a temporary folder are test browsers and are skipped;
-  `--user-data-dir <folder>` names a folder to serve whatever it is, running or not. Windows adds an HKCU key per
-  distinct native-host location (`Software\Google\Chrome\NativeMessagingHosts\com.backseatbrowser.native` for Chrome,
-  Brave and Vivaldi — Brave and Vivaldi inherit Chromium's `launch_context_win.cc` lookup and read Chrome's key on
-  Windows — `Software\Chromium\...` for Chromium, and `Software\Microsoft\Edge\...` for Edge, through `reg.exe`)
-  pointing at one manifest file in the helper folder. The manifest allows `EXTENSION_IDS` (the manifest `key`'s ID, plus
+- It registers the native host for every browser it finds (`install-native-host.ts`): Chromium, Chrome, Brave, Edge,
+  Vivaldi, Arc and Opera. Linux and macOS write `NativeMessagingHosts/com.backseatbrowser.native.json` in the browser's
+  profile folder (Linux honours `XDG_CONFIG_HOME` and checks Snap/Flatpak profile folders when present), and also in the
+  profile folder of a browser process running with its own `--user-data-dir`, which a browser reads instead of its usual
+  folder (`runningProfiles`: `/proc` on Linux, `ps` on macOS). Browsers running headless and profiles under a temporary
+  folder are test browsers and are skipped; `--user-data-dir <folder>` names a folder to serve whatever it is, running
+  or not. Windows checks both profile folders and standard install paths, and adds an HKCU key per distinct native-host
+  location (`Software\Google\Chrome\NativeMessagingHosts\com.backseatbrowser.native` for Chrome, Brave, Vivaldi, Arc and
+  Opera — they inherit Chromium's `launch_context_win.cc` lookup and read Chrome's key on Windows —
+  `Software\Chromium\...` for Chromium, and `Software\Microsoft\Edge\...` for Edge, through `reg.exe`) pointing at one
+  manifest file in the helper folder. The manifest allows `EXTENSION_IDS` (the manifest `key`'s ID, plus
   `STORE_EXTENSION_ID` once set in `packages/protocol/src/index.ts`).
-- It stops a running daemon whose `daemon.json` shows another helper or protocol version (after an authenticated
-  health check, so a reused process number is never signalled), so the browser's next connection starts the new one.
+- It stops a running daemon whose `daemon.json` shows another helper or protocol version (after an authenticated health
+  check, via authenticated `POST /shutdown` with `SIGTERM` fallback, so a reused process number is never signalled and
+  Windows daemons run cleanup), so the browser's next connection starts the new one.
 - `--agents` also adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex,
   Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity); the panel's Add buttons do the same
   one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
@@ -85,8 +90,8 @@ version says so), and shows the command or a pointer to the extensions page acco
 Whatever the helper connection last hit is shown in the setup card and in the helper row of Settings → Connections
 (`helperNote` in `Setup.tsx`, from `HelperState` in `daemon-link.ts`): a native messaging error, a `native.error` from
 the host, or a WebSocket that never opened or was closed, with its code and reason (`noteSocketClosed`), each with its
-one action; "Run this in a terminal" appears only when the browser reports no helper registered, and "Connecting"
-while no attempt has failed yet.
+one action; "Run this once in a terminal" (or "Run this once in PowerShell" on Windows) appears only when the browser
+reports no helper registered, and "Connecting" while no attempt has failed yet.
 
 `e2e/checks-stale-worker.mjs` renders each of these errors (see
 [panel and worker builds](./01_architecture.md#panel-and-worker-builds)).

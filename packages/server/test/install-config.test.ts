@@ -68,10 +68,11 @@ describe('Claude Code config editing', () => {
 describe('Codex config editing', () => {
   it('adds one TOML table without reordering or dropping comments and servers', () => {
     const updated = addCodexServer(codexFixture, command);
+    const eol = codexFixture.includes('\r\n') ? '\r\n' : '\n';
 
-    expect(updated).toBe(`${codexFixture}\n${codexEntry}`);
+    expect(updated).toBe(`${codexFixture}${eol}${codexEntry.replaceAll('\n', eol)}`);
     expect(addCodexServer(updated, command)).toBe(updated);
-    expect(updated.match(/^\[mcp_servers\.backseat-browser\]$/gm)).toHaveLength(1);
+    expect(updated.match(/^\[mcp_servers\.backseat-browser\]\r?$/gm)).toHaveLength(1);
   });
 
   it('replaces its old table in place, removes its nested tables, and preserves comments above it', () => {
@@ -117,9 +118,10 @@ value = 2
 
   it('removes only its table and nested tables', () => {
     const source = addCodexServer(codexFixture, command);
+    const eol = codexFixture.includes('\r\n') ? '\r\n' : '\n';
     const nested = source.replace(
-      '\n[ui]',
-      '\n[mcp_servers.backseat-browser.env]\nOLD = "yes"\n\n[ui]',
+      `${eol}[ui]`,
+      `${eol}[mcp_servers.backseat-browser.env]${eol}OLD = "yes"${eol}${eol}[ui]`,
     );
 
     expect(removeCodexServer(nested)).toBe(codexFixture);

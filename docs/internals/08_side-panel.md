@@ -90,7 +90,9 @@ named by its T3 thread when it has one and otherwise by its agent, with how many
 page every tool refuses (`canShareTab` in `lib/store.ts`, which asks `restrictedPageReason`: a `chrome:` page, another
 extension's page, the Chrome Web Store, anything that is not `http:` or `https:`). The tab chip, the "Using the
 browser" toggles, what a message shares and "Pick element" all use that one test. A green dot on the Threads
-button says at least one session is connected.
+button says at least one session is connected, and an orange dot says a thread waits on the owner or a browser prompt
+or secret request is pending (`useNeedsOwner`). Escape in the Threads search box clears a non-empty query first before
+closing the list; the snooze menu opens in a fixed viewport layer (`menuPlace`) so scrolling rows cannot clip it.
 
 ## A thread
 
@@ -175,8 +177,9 @@ Fill (under the card's lock, not held down, with no modifier, not during composi
 keyed card shows the two keys, hidden below 360 px.
 
 A T3 approval is drawn at its row in the running work log, as T3 does, and above the composer when that row is not
-among the last eight steps shown; browser prompts sit above the composer, and on the new-thread screen they float over
-the hero's lower part so nothing moves.
+among the last eight steps shown; browser prompts and secret requests sit above the composer (floating over the hero's
+lower part on the new-thread screen so nothing moves) and also dock at the foot of Settings and Threads, so a pending
+request is never hidden while browsing those screens.
 
 In a question card, keys 1 to 9 choose an option unless the owner is typing, and Enter in the answer box moves on or
 submits.
@@ -194,8 +197,10 @@ The bottom row is T3's: the paperclip at the left end, then Pick element (below)
 its place while a turn runs, drawn at the same 16 px as the other icons), every control 32 px and the row 8 px from
 the box's edges. A direct run whose model is the agent's own default names the agent on the chip ("Claude Code"), not
 "Default", since Backseat Browser never learns which model that is. Until an agent is known (the helper is still
-missing, or found none) there is no chip at all, and the greyed Send points to the setup card's line saying it waits
-for the helper (`aria-describedby`, and its title). A running turn's header reads "Working…" until its first full
+missing, or found none) there is no chip at all, the working-folder picker stays hidden while the setup card is shown,
+and the greyed Send points to the setup card's line saying it waits for the helper (`aria-describedby`, and its title)
+only while that line is rendered. Messages can be sent or queued with attachments or picked elements alone, without
+accompanying text. A running turn's header reads "Working…" until its first full
 second, then "Working for 7s" in whole seconds, as T3's timer counts; it never shows "0.0s". The access level (runtime
 mode) is in the model picker's footer, as in T3; a running T3 thread's model chip opens the same footer, and a change
 there is sent at once with `thread.runtime-mode.set`.
@@ -270,7 +275,8 @@ and a stored "follow T3 Code" choice from an earlier version, or a theme that is
 and in the panel's own palette: a new theme starts as a copy of the theme in use for that scheme (`currentPalette` in
 `lib/theme.ts`), so the sheet looks the same a moment after it opens as before, and picking a new Canvas or Accent is
 what makes the other colours from the two seeds. While it is open the whole panel previews the draft, as T3's editor
-does: its Light and Dark tabs preview those schemes, and closing it brings the saved theme back. T3 theme files can be
+does: its Light and Dark tabs preview those schemes, and closing it (with Close, Cancel or Escape, which closes only
+the sheet and not Settings) brings the saved theme back. Theme files exported from T3 Code or Backseat Browser can be
 imported. The owner's themes can be edited, and any theme can be duplicated with all its colours and both of its
 modes. A name already in use gets a number instead of replacing that theme. A change reaches panels open on other tabs
 through `chrome.storage.onChanged`. Custom CSS goes through T3's own filter, which removes rules that load remote

@@ -4,6 +4,7 @@
  */
 const PING_MS = 5_000;
 const SILENCE_MS = 15_000;
+const OPEN_TIMEOUT_MS = 10_000;
 
 type Frame = { _tag: string; requestId?: string | number; values?: unknown[]; exit?: RpcExit; defect?: unknown };
 type RpcExit = { _tag: 'Success'; value?: unknown } | { _tag: 'Failure'; cause?: Array<{ _tag: string; error?: unknown; defect?: unknown }> };
@@ -42,19 +43,38 @@ export class RpcSocket {
     }, PING_MS);
   }
 
-  static open(url: string, onClose: () => void): Promise<RpcSocket> {
+  static open(url: string, onClose: () => void, timeoutMs = OPEN_TIMEOUT_MS): Promise<RpcSocket> {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
-      const failed = (): void => reject(new Error('Could not reach T3 Code.'));
-      socket.addEventListener('error', failed, { once: true });
-      socket.addEventListener(
-        'open',
-        () => {
-          socket.removeEventListener('error', failed);
-          resolve(new RpcSocket(socket, onClose));
-        },
-        { once: true },
-      );
+      let settled = false;
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        socket.removeEventListener('open', onOpen);
+        socket.removeEventListener('error', onFail);
+        socket.removeEventListener('close', onFail);
+      };
+      const fail = (message: string): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          socket.close();
+        } catch {
+          // Ignore close errors on a socket that never opened.
+        }
+        reject(new Error(message));
+      };
+      const onFail = (): void => fail('Could not reach T3 Code.');
+      const onOpen = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(new RpcSocket(socket, onClose));
+      };
+      const timer = setTimeout(() => fail('Timed out connecting to T3 Code.'), timeoutMs);
+      socket.addEventListener('error', onFail, { once: true });
+      socket.addEventListener('close', onFail, { once: true });
+      socket.addEventListener('open', onOpen, { once: true });
     });
   }
 

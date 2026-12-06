@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { PROTOCOL_VERSION } from '@backseat-browser/protocol';
+
+import { homeDirectoryOf } from './helper-layout.js';
 
 export interface DaemonState {
   protocolVersion: typeof PROTOCOL_VERSION;
@@ -27,8 +29,7 @@ export function stateDirectory(env: NodeJS.ProcessEnv = process.env): string {
   const xdgStateHome = env.XDG_STATE_HOME?.trim();
   if (xdgStateHome !== undefined && xdgStateHome !== '') return join(xdgStateHome, 'backseat-browser');
 
-  const home = env.HOME?.trim();
-  return join(home === undefined || home === '' ? homedir() : home, '.local', 'state', 'backseat-browser');
+  return join(homeDirectoryOf(env), '.local', 'state', 'backseat-browser');
 }
 
 function daemonStatePath(directory: string): string {
@@ -93,7 +94,7 @@ export async function clearExtensionState(directory: string, token: string): Pro
 
 async function writePrivateJson(directory: string, target: string, pid: number, value: unknown): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const temporary = `${target}.${pid}.tmp`;
+  const temporary = `${target}.${pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600 });
     await chmod(temporary, 0o600);

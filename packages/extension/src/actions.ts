@@ -10,6 +10,7 @@ import {
   documentEpoch,
   ensureAttached,
   holdInputFocus,
+  mainWorldContext,
   navigationsSince,
   networkRevision,
   openDialog,
@@ -218,7 +219,7 @@ export async function actOnPage(
         settleMinMs = waitMs;
       } else {
         if (action !== 'wait') releaseFocus ??= await holdInputFocus(tabId);
-        await runPageStep(tabId, step, stillWanted);
+        await runPageStep(tabId, step, expectedOrigin, stillWanted);
       }
       // CDP input goes to whatever document is current, with or without a ref. A new document on the
       // approved origin is fine (a key press that submits a form replaces it); one from another origin
@@ -426,7 +427,7 @@ async function runElementStep(tabId: number, step: ActStep, backendId: number, r
   }
 }
 
-async function runPageStep(tabId: number, step: ActStep, before: BeforeInput): Promise<void> {
+async function runPageStep(tabId: number, step: ActStep, expectedOrigin: string, before: BeforeInput): Promise<void> {
   switch (actionOf(step)) {
     case 'type':
       if (!('type' in step)) return;
@@ -450,7 +451,7 @@ async function runPageStep(tabId: number, step: ActStep, before: BeforeInput): P
     case 'wait':
       if (!('wait' in step)) return;
       // A wait for a time is the settle after it (`actOnPage`).
-      if ('for' in step.wait) await waitForText(tabId, step.wait.for);
+      if ('for' in step.wait) await waitForText(tabId, step.wait.for, expectedOrigin, before);
       return;
     default:
       throw new Error(`The ${actionOf(step)} step needs a ref`);
@@ -645,9 +646,28 @@ async function scrollPage(tabId: number, dx: number, dy: number): Promise<void> 
   await scrollWithWheel(tabId, dx, dy);
 }
 
+const MAC_EDIT_COMMANDS: Record<string, string> = {
+  a: 'selectAll',
+  c: 'copy',
+  v: 'paste',
+  x: 'cut',
+  z: 'undo',
+};
+
+function editingCommands(stroke: KeyStroke, modifiers: number): string[] | undefined {
+  // Meta only (with optional Shift): macOS Chromium needs explicit CDP editing commands on rawKeyDown.
+  if ((modifiers & 4) === 0 || (modifiers & (1 | 2)) !== 0) return undefined;
+  const lower = stroke.key.toLowerCase();
+  if ((modifiers & 8) !== 0) return lower === 'z' ? ['redo'] : undefined;
+  const command = MAC_EDIT_COMMANDS[lower];
+  return command === undefined ? undefined : [command];
+}
+
 async function pressKey(tabId: number, value: string): Promise<void> {
   const stroke = parseKey(value);
   const modifiers = modifierMask(value);
+  const hasCommandModifier = (modifiers & (1 | 2 | 4)) !== 0;
+  const sendText = !hasCommandModifier && stroke.text !== undefined;
   const params: Record<string, unknown> = {
     key: stroke.key,
     code: stroke.code,
@@ -655,13 +675,15 @@ async function pressKey(tabId: number, value: string): Promise<void> {
     nativeVirtualKeyCode: stroke.keyCode,
     modifiers,
   };
-  if (stroke.text !== undefined) {
+  if (sendText) {
     params.text = stroke.text;
     params.unmodifiedText = stroke.text;
   }
+  const commands = editingCommands(stroke, modifiers);
   await sendCommand(tabId, 'Input.dispatchKeyEvent', {
-    type: stroke.text === undefined ? 'rawKeyDown' : 'keyDown',
+    type: sendText ? 'keyDown' : 'rawKeyDown',
     ...params,
+    ...(commands === undefined ? {} : { commands }),
   });
   await sendCommand(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...params, text: undefined, unmodifiedText: undefined });
 }
@@ -724,13 +746,42 @@ function namedKey(name: string): KeyStroke | undefined {
   return KEYS[KEY_ALIASES[lower] ?? lower];
 }
 
+const PUNCTUATION_KEYS: Record<string, { code: string; keyCode: number }> = {
+  '.': { code: 'Period', keyCode: 190 },
+  '>': { code: 'Period', keyCode: 190 },
+  ',': { code: 'Comma', keyCode: 188 },
+  '<': { code: 'Comma', keyCode: 188 },
+  '-': { code: 'Minus', keyCode: 189 },
+  _: { code: 'Minus', keyCode: 189 },
+  '=': { code: 'Equal', keyCode: 187 },
+  '+': { code: 'Equal', keyCode: 187 },
+  '/': { code: 'Slash', keyCode: 191 },
+  '?': { code: 'Slash', keyCode: 191 },
+  ';': { code: 'Semicolon', keyCode: 186 },
+  ':': { code: 'Semicolon', keyCode: 186 },
+  "'": { code: 'Quote', keyCode: 222 },
+  '"': { code: 'Quote', keyCode: 222 },
+  '[': { code: 'BracketLeft', keyCode: 219 },
+  '{': { code: 'BracketLeft', keyCode: 219 },
+  ']': { code: 'BracketRight', keyCode: 221 },
+  '}': { code: 'BracketRight', keyCode: 221 },
+  '\\': { code: 'Backslash', keyCode: 220 },
+  '|': { code: 'Backslash', keyCode: 220 },
+  '`': { code: 'Backquote', keyCode: 192 },
+  '~': { code: 'Backquote', keyCode: 192 },
+};
+
 export function parseKey(value: string): KeyStroke {
   const name = keyPieces(value).at(-1);
   if (name === undefined) throw new Error('press needs a key such as Enter or Control+A');
   // One character is that character, in its case; only longer names are spellings of a named key.
   if (name.length === 1 && name !== ' ') {
     const upper = name.toUpperCase();
-    return { key: name, code: /^[A-Z]$/.test(upper) ? `Key${upper}` : '', keyCode: upper.charCodeAt(0), text: name };
+    if (/^[A-Z]$/.test(upper)) return { key: name, code: `Key${upper}`, keyCode: upper.charCodeAt(0), text: name };
+    if (/^[0-9]$/.test(name)) return { key: name, code: `Digit${name}`, keyCode: name.charCodeAt(0), text: name };
+    const punct = PUNCTUATION_KEYS[name];
+    if (punct !== undefined) return { key: name, code: punct.code, keyCode: punct.keyCode, text: name };
+    return { key: name, code: '', keyCode: upper.charCodeAt(0), text: name };
   }
   const named = name === ' ' ? KEYS.space : namedKey(name);
   if (named === undefined) throw new Error(`Unknown key: ${name}. Use a character or a name such as Enter, Escape, Tab, ArrowDown or F5.`);
@@ -754,19 +805,47 @@ function modifierMask(value: string): number {
   return mask;
 }
 
-async function waitForText(tabId: number, wanted: string): Promise<void> {
+async function waitForText(tabId: number, wanted: string, expectedOrigin: string, before: BeforeInput): Promise<void> {
   const deadline = Date.now() + MAX_FOR_TEXT_MS;
   while (Date.now() < deadline) {
-    const evaluated = await evaluate(tabId, `document.body?.innerText.includes(${JSON.stringify(wanted)}) === true`);
-    if (evaluated.result === true) return;
+    before();
+    const tab = await chrome.tabs.get(tabId);
+    const actual = originOf(tab.url ?? tab.pendingUrl ?? '');
+    if (actual !== expectedOrigin) {
+      throw new Error(
+        `The page moved from ${expectedOrigin} to ${actual ?? 'an unknown origin'}. Read the new page and approve it before acting there.`,
+      );
+    }
+    let context: { id: number; uniqueId: string; origin: string };
+    try {
+      context = await mainWorldContext(tabId);
+    } catch (error) {
+      if (error instanceof Error && /no JavaScript context/i.test(error.message)) {
+        await sleep(TEXT_POLL_MS);
+        continue;
+      }
+      throw error;
+    }
+    if (context.origin !== expectedOrigin) {
+      throw new Error(
+        `The page's JavaScript context belongs to ${context.origin}, not the approved ${expectedOrigin}; read the page and approve it first.`,
+      );
+    }
+    try {
+      const evaluated = await evaluate(tabId, `document.body?.innerText.includes(${JSON.stringify(wanted)}) === true`, context.uniqueId);
+      if (evaluated.result === true) return;
+    } catch (error) {
+      if (!(error instanceof Error && /uniqueContextId not found|Cannot find context/i.test(error.message))) throw error;
+    }
     await sleep(TEXT_POLL_MS);
   }
   throw new Error(`Text ${JSON.stringify(wanted)} did not appear within ${MAX_FOR_TEXT_MS / 1_000} seconds`);
 }
 
-async function evaluate(tabId: number, expression: string): Promise<{ result?: unknown; exception?: string }> {
+async function evaluate(tabId: number, expression: string, uniqueContextId?: string): Promise<{ result?: unknown; exception?: string }> {
   const evaluated = await sendCommand<EvaluateResult>(tabId, 'Runtime.evaluate', {
     expression,
+    ...(uniqueContextId === undefined ? {} : { uniqueContextId }),
     returnByValue: true,
     awaitPromise: true,
   });

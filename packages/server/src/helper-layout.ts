@@ -12,11 +12,14 @@ export interface Host {
   env: NodeJS.ProcessEnv;
 }
 
-export function currentHost(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Host {
+export function homeDirectoryOf(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   const isWindows = platform === 'win32';
   const named = (isWindows ? (env.USERPROFILE ?? env.HOME) : env.HOME)?.trim();
-  const home = named === undefined || named === '' ? homedir() : named;
-  return { platform: platform === 'win32' || platform === 'darwin' ? platform : 'linux', home, env };
+  return named === undefined || named === '' ? homedir() : named;
+}
+
+export function currentHost(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Host {
+  return { platform: platform === 'win32' || platform === 'darwin' ? platform : 'linux', home: homeDirectoryOf(env, platform), env };
 }
 
 /** The path functions of the host's own platform, so Windows paths can be built and checked on any machine. */
@@ -68,10 +71,14 @@ function nonEmpty(value: string | undefined): string | undefined {
 export function launcherScript(host: Pick<Host, 'platform'>, node: string, cli: string, kind: 'cli' | 'host'): string {
   if (host.platform === 'win32') {
     const rest = kind === 'host' ? 'native-host' : '%*';
-    return `@echo off\r\nsetlocal\r\nset "NODE=${node}"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "${cli}" ${rest}\r\n`;
+    return `@echo off\r\nsetlocal\r\nset "NODE=${cmdEscapePercent(node)}"\r\nif not exist "%NODE%" set "NODE=node"\r\n"%NODE%" "${cmdEscapePercent(cli)}" ${rest}\r\n`;
   }
   const rest = kind === 'host' ? 'native-host' : '"$@"';
   return `#!/bin/sh\nNODE=${shellQuote(node)}\n[ -x "$NODE" ] || NODE=node\nexec "$NODE" ${shellQuote(cli)} ${rest}\n`;
+}
+
+function cmdEscapePercent(value: string): string {
+  return value.replaceAll('%', '%%');
 }
 
 function shellQuote(value: string): string {
@@ -79,8 +86,10 @@ function shellQuote(value: string): string {
 }
 
 /**
- * The command an agent's MCP entry runs. When `cli` is the installed helper it is the launcher, so the entry names no
- * Node and no package folder; from a checkout it is the running Node and that checkout's built file.
+ * The command an agent's MCP entry runs. When `cli` is the installed helper it is the launcher on POSIX, so the entry
+ * names no Node and no package folder; on Windows MCP clients spawn commands directly without a shell (where Node 20+
+ * rejects `.cmd` wrappers with `EINVAL`), so it names Node and the installed `cli.js`. From a checkout it is the
+ * running Node and that checkout's built file.
  */
 export function mcpCommand(host: Host, cli: string, node: string, installed: boolean): McpCommand {
   if (!installed) return { command: node, args: [cli, 'mcp'] };

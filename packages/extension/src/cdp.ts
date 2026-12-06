@@ -10,6 +10,7 @@ const MAX_DIALOG_TEXT = 300;
 
 const attached = new Set<number>();
 const attaching = new Map<number, Promise<void>>();
+const EPOCH_SEED = Date.now();
 /** Per tab: bumped whenever the document may have been replaced, including when the debugger attaches. */
 const epochs = new Map<number, number>();
 /** Per tab: the address each top-frame navigation committed, keyed by the epoch it started. */
@@ -95,6 +96,7 @@ const lastDocumentErrors = new Map<number, string>();
 const blockedLoads = new Map<number, { count: number; url: string }>();
 /** Per tab: Backseat Browser's own JavaScript world for the current document, which the page's scripts cannot see. */
 const privateWorlds = new Map<number, { epoch: number; contextId: number }>();
+const creatingPrivateWorlds = new Map<number, { epoch: number; promise: Promise<number> }>();
 
 export function documentEpoch(tabId: number): number {
   return epochs.get(tabId) ?? 0;
@@ -204,6 +206,7 @@ export function initCdp(): void {
     // What waited for the dialog needed this debugger session; the page's own timers end what it left there.
     dialogCloseWaiters.delete(source.tabId);
     privateWorlds.delete(source.tabId);
+    creatingPrivateWorlds.delete(source.tabId);
     // A document may commit while the debugger is off, so its method is no longer known.
     pendingMethods.delete(source.tabId);
     documentMethods.delete(source.tabId);
@@ -213,31 +216,45 @@ export function initCdp(): void {
     markDetached(source.tabId);
   });
   chrome.tabs.onRemoved.addListener((tabId) => {
-    attached.delete(tabId);
-    epochs.delete(tabId);
-    navigations.delete(tabId);
-    networkEvents.delete(tabId);
-    contexts.delete(tabId);
-    dialogs.delete(tabId);
-    mainDocuments.delete(tabId);
-    detached.delete(tabId);
-    focusHolds.delete(tabId);
-    focusReleaseDue.delete(tabId);
-    topCommits.delete(tabId);
-    commitsAtDetach.delete(tabId);
-    recoveryOrigins.delete(tabId);
-    dialogAnswers.delete(tabId);
-    loadedEpochs.delete(tabId);
-    sameDocumentMoves.delete(tabId);
-    pendingMethods.delete(tabId);
-    documentMethods.delete(tabId);
-    lastDocumentErrors.delete(tabId);
-    blockedLoads.delete(tabId);
-    privateWorlds.delete(tabId);
-    wakeLoadWaiters(tabId);
-    notifyDialogWaiters(tabId);
-    dialogCloseWaiters.delete(tabId);
+    cleanupTab(tabId);
   });
+}
+
+function cleanupTab(tabId: number): void {
+  attached.delete(tabId);
+  epochs.delete(tabId);
+  navigations.delete(tabId);
+  networkEvents.delete(tabId);
+  contexts.delete(tabId);
+  dialogs.delete(tabId);
+  mainDocuments.delete(tabId);
+  detached.delete(tabId);
+  focusHolds.delete(tabId);
+  focusReleaseDue.delete(tabId);
+  topCommits.delete(tabId);
+  commitsAtDetach.delete(tabId);
+  recoveryOrigins.delete(tabId);
+  dialogAnswers.delete(tabId);
+  loadedEpochs.delete(tabId);
+  sameDocumentMoves.delete(tabId);
+  pendingMethods.delete(tabId);
+  documentMethods.delete(tabId);
+  lastDocumentErrors.delete(tabId);
+  blockedLoads.delete(tabId);
+  privateWorlds.delete(tabId);
+  creatingPrivateWorlds.delete(tabId);
+  wakeLoadWaiters(tabId);
+  notifyDialogWaiters(tabId);
+  dialogCloseWaiters.delete(tabId);
+}
+
+/** Handles `chrome.tabs.onReplaced`: clears stale state for the removed tab and preserves its recovery origin on the new tab. */
+export function replaceCdpTab(addedTabId: number, removedTabId: number): void {
+  const recoveryOrigin = recoveryOrigins.get(removedTabId);
+  cleanupTab(removedTabId);
+  if (recoveryOrigin !== undefined && !recoveryOrigins.has(addedTabId)) {
+    recoveryOrigins.set(addedTabId, recoveryOrigin);
+  }
 }
 
 function trackDocumentRequest(tabId: number, params: unknown): void {
@@ -353,23 +370,32 @@ export async function privateWorld(tabId: number, timeoutMs = COMMAND_TIMEOUT_MS
   const epoch = documentEpoch(tabId);
   const known = privateWorlds.get(tabId);
   if (known?.epoch === epoch) return known.contextId;
-  const tree = await sendCommand<{ frameTree?: { frame?: { id?: unknown } } }>(tabId, 'Page.getFrameTree', undefined, timeoutMs);
-  const frameId = tree.frameTree?.frame?.id;
-  if (typeof frameId !== 'string') throw new Error('The browser did not report the page frame');
-  const world = await sendCommand<{ executionContextId?: unknown }>(
-    tabId,
-    'Page.createIsolatedWorld',
-    { frameId, worldName: 'probe' },
-    timeoutMs,
-  );
-  if (typeof world.executionContextId !== 'number') throw new Error('The browser did not create a world');
-  privateWorlds.set(tabId, { epoch, contextId: world.executionContextId });
-  return world.executionContextId;
+  const inFlight = creatingPrivateWorlds.get(tabId);
+  if (inFlight?.epoch === epoch) return await inFlight.promise;
+  const promise = (async () => {
+    const tree = await sendCommand<{ frameTree?: { frame?: { id?: unknown } } }>(tabId, 'Page.getFrameTree', undefined, timeoutMs);
+    const frameId = tree.frameTree?.frame?.id;
+    if (typeof frameId !== 'string') throw new Error('The browser did not report the page frame');
+    const world = await sendCommand<{ executionContextId?: unknown }>(
+      tabId,
+      'Page.createIsolatedWorld',
+      { frameId, worldName: 'probe' },
+      timeoutMs,
+    );
+    if (typeof world.executionContextId !== 'number') throw new Error('The browser did not create a world');
+    if (documentEpoch(tabId) === epoch) privateWorlds.set(tabId, { epoch, contextId: world.executionContextId });
+    return world.executionContextId;
+  })().finally(() => {
+    if (creatingPrivateWorlds.get(tabId)?.promise === promise) creatingPrivateWorlds.delete(tabId);
+  });
+  creatingPrivateWorlds.set(tabId, { epoch, promise });
+  return await promise;
 }
 
 /** Forgets the private world after a command found it gone (a document replaced it). */
 export function forgetPrivateWorld(tabId: number): void {
   privateWorlds.delete(tabId);
+  creatingPrivateWorlds.delete(tabId);
 }
 
 function trackDialog(tabId: number, params: unknown): void {
@@ -607,6 +633,7 @@ async function send<T>(
   if (waiting !== undefined) throw new DialogOpenError(dialogNotice(tabId, waiting));
   if (!reachesPage) {
     const answered = chrome.debugger.sendCommand({ tabId }, method, params) as Promise<unknown>;
+    void answered.catch(() => undefined);
     return (await withTimeout(answered, timeoutMs, `${method} timed out`, method)) as T;
   }
   let stop = (): void => undefined;
@@ -616,7 +643,9 @@ async function send<T>(
       if (dialog !== undefined) reject(new DialogOpenError(dialogNotice(tabId, dialog)));
     });
   });
+  void paused.catch(() => undefined);
   const result = chrome.debugger.sendCommand({ tabId }, method, params) as Promise<unknown>;
+  void result.catch(() => undefined);
   try {
     return (await withTimeout(Promise.race([result, paused]), timeoutMs, `${method} timed out`, method)) as T;
   } finally {
@@ -648,6 +677,8 @@ async function attach(tabId: number): Promise<void> {
     await attachCommand(tabId, 'DOM.enable');
     if ((focusHolds.get(tabId) ?? 0) > 0) {
       await attachCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+    } else if (reused) {
+      await attachCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false });
     }
     const tree = (await attachCommand(tabId, 'Page.getFrameTree')) as { frameTree?: { frame?: { id?: unknown; loaderId?: unknown; url?: unknown } } };
     const { id: frameId, loaderId, url } = tree.frameTree?.frame ?? {};
@@ -701,6 +732,7 @@ async function attachDebugger(tabId: number): Promise<boolean> {
 /** A page paused on a dialog from before the debugger came never answers these. */
 async function attachCommand(tabId: number, method: string, params?: Record<string, unknown>): Promise<unknown> {
   const sent = chrome.debugger.sendCommand({ tabId }, method, params) as Promise<unknown>;
+  void sent.catch(() => undefined);
   return await withTimeout(
     sent,
     ATTACH_COMMAND_TIMEOUT_MS,
@@ -709,7 +741,8 @@ async function attachCommand(tabId: number, method: string, params?: Record<stri
 }
 
 function bumpEpoch(tabId: number): void {
-  epochs.set(tabId, documentEpoch(tabId) + 1);
+  const current = epochs.get(tabId);
+  epochs.set(tabId, current === undefined ? EPOCH_SEED : current + 1);
 }
 
 function isNotAttached(error: unknown): boolean {

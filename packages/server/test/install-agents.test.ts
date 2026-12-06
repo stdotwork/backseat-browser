@@ -59,6 +59,9 @@ describe('where the Codex config is', () => {
     expect(agentConfigPath('codex', home, env())).toBe(join(home, '.codex', 'config.toml'));
     expect(agentConfigPath('codex', home, env({ CODEX_HOME: '  ' }))).toBe(join(home, '.codex', 'config.toml'));
     expect(agentConfigPath('claude', home, env({ CODEX_HOME: codexHome }))).toBe(join(home, '.claude.json'));
+    const claudeDir = join(root, 'custom-claude');
+    expect(agentConfigPath('claude', home, env({ CLAUDE_CONFIG_DIR: claudeDir }))).toBe(join(claudeDir, '.claude.json'));
+    expect(agentConfigPath('claude', home, env({ CLAUDE_CONFIG_DIR: '  ' }))).toBe(join(home, '.claude.json'));
   });
 
   it('finds Codex by a config under CODEX_HOME', async () => {
