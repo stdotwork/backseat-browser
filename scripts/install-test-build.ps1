@@ -24,10 +24,9 @@ if (-not $Node) {
   Fail 'Node.js 20 or newer is needed to install the helper (https://nodejs.org).'
 }
 
-$MajorText = & $Node.Source -p 'process.versions.node.split(".")[0]'
-if ($LASTEXITCODE -ne 0) { Fail 'Could not read the Node.js version.' }
-if ([int]$MajorText -lt 20) {
-  $Ver = & $Node.Source -v
+$Ver = (& $Node.Source -v).Trim()
+if ($LASTEXITCODE -ne 0 -or -not ($Ver -match '^v(\d+)\.')) { Fail 'Could not read the Node.js version.' }
+if ([int]$Matches[1] -lt 20) {
   Fail "Node.js 20 or newer is needed; this is $Ver."
 }
 
