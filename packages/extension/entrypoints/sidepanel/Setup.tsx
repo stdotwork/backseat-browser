@@ -1,3 +1,4 @@
+import type { SetupAgent } from '@backseat-browser/protocol';
 import { Check, Copy, Plug } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -123,11 +124,23 @@ export function HelperStep({ live, icon = true }: { live: LiveState; icon?: bool
   );
 }
 
-export function AgentRow({ id, live }: { id: 'claude' | 'codex'; live: LiveState }): ReactNode {
+export const AGENT_NAMES: Record<SetupAgent, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  'claude-desktop': 'Claude Desktop',
+  cursor: 'Cursor',
+  windsurf: 'Windsurf',
+  vscode: 'VS Code',
+  opencode: 'OpenCode',
+  gemini: 'Gemini CLI',
+  antigravity: 'Antigravity',
+};
+
+export function AgentRow({ id, live }: { id: SetupAgent; live: LiveState }): ReactNode {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const agent = live.setup?.agents.find((entry) => entry.id === id);
-  const name = id === 'claude' ? 'Claude Code' : 'Codex';
+  const name = AGENT_NAMES[id];
   const add = async (): Promise<void> => {
     setBusy(true);
     setError(undefined);
@@ -143,11 +156,11 @@ export function AgentRow({ id, live }: { id: 'claude' | 'codex'; live: LiveState
   return (
     <div className="setup-row">
       <span className="setup-icon">
-        <ProviderIcon driver={id === 'claude' ? 'claudeAgent' : 'codex'} size={ICON.lg} />
+        <ProviderIcon driver={id} size={ICON.lg} />
       </span>
       <span className="setup-text">
         <strong>{name}</strong>
-        <small>{error ?? (agent === undefined ? 'Waiting for the helper' : !agent.found ? 'Not installed' : agent.registered ? `Sessions you start in ${name} can use this browser` : `Add to use this browser from sessions you start in ${name}`)}</small>
+        <small>{error ?? (agent === undefined ? 'Waiting for the helper' : !agent.found && !agent.registered ? 'Not installed' : agent.registered ? `Sessions you start in ${name} can use this browser` : `Add to use this browser from sessions you start in ${name}`)}</small>
       </span>
       {agent?.registered === true ? (
         <Ready />
@@ -176,6 +189,10 @@ export function T3Row({ live, state }: { live: LiveState; state: T3State }): Rea
     }
   };
   const connected = state.status === 'ready';
+  const directNames = (live.setup?.agents ?? [])
+    .filter((entry) => (entry.id === 'claude' || entry.id === 'codex') && entry.found)
+    .map((entry) => AGENT_NAMES[entry.id]);
+  const directNote = directNames.length > 0 ? ` Threads use ${directNames.join(' or ')} directly.` : '';
   const note =
     error ??
     state.error ??
@@ -184,9 +201,9 @@ export function T3Row({ live, state }: { live: LiveState; state: T3State }): Rea
       : found === 'running'
         ? 'Found on this machine'
         : found === 'stopped'
-          ? 'Installed, not running. Threads use Claude Code or Codex directly.'
+          ? `Installed, not running.${directNote}`
           : found === 'missing'
-            ? 'Not installed. Threads use Claude Code or Codex directly.'
+            ? `Not installed.${directNote}`
             : live.helper.connected
               ? 'Looking for T3 Code'
               : 'Checked once the helper is running');

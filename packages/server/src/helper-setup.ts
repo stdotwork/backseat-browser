@@ -170,7 +170,9 @@ export async function uninstallHelper(options: UninstallOptions): Promise<void> 
 
   if (options.agents !== undefined && options.agents.length > 0) {
     for (const agent of options.agents) say(await options.removeAgent(agent));
-    say(`Kept the helper, the browser link and the background program; only the ${options.agents.map(agentName).join(' and ')} ${options.agents.length === 1 ? 'entry was' : 'entries were'} removed.`);
+    const names = options.agents.map(agentName);
+    const list = names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+    say(`Kept the helper, the browser link and the background program; only the ${list} ${options.agents.length === 1 ? 'entry was' : 'entries were'} removed.`);
     return;
   }
 

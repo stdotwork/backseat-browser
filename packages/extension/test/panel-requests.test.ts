@@ -51,6 +51,7 @@ describe('the panel\'s setup, pairing and thread requests', () => {
     await handlePanelRequest({ type: 'panel.setup' });
     await handlePanelRequest({ type: 'panel.setup', refresh: true });
     await handlePanelRequest({ type: 'panel.addAgent', agent: 'codex' });
+    await handlePanelRequest({ type: 'panel.addAgent', agent: 'cursor' });
     await handlePanelRequest({ type: 'panel.t3Pair', origin: 'http://127.0.0.1:3773', dpop: 'a.b.c' });
     await handlePanelRequest({ type: 'panel.t3Session', kind: 'ticket', origin: 'http://127.0.0.1:3773', accessToken: 'tok', dpop: 'a.b.c' });
     await handlePanelRequest({ type: 'panel.t3Unpair' });
@@ -60,6 +61,7 @@ describe('the panel\'s setup, pairing and thread requests', () => {
       ['setup.status', {}],
       ['setup.status', { refresh: true }],
       ['setup.addAgent', { agent: 'codex' }],
+      ['setup.addAgent', { agent: 'cursor' }],
       ['t3.pair', { origin: 'http://127.0.0.1:3773', dpop: 'a.b.c' }],
       ['t3.session', { kind: 'ticket', origin: 'http://127.0.0.1:3773', accessToken: 'tok', dpop: 'a.b.c' }],
       ['t3.unpair', {}],

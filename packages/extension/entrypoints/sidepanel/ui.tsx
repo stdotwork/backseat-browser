@@ -2,7 +2,7 @@ import { Bot, Check, Copy, Loader2 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type RefObject } from 'react';
 
 import { alignInk, centreInk, type InkAlign } from './lib/ink';
-import { PROVIDER_LOGOS } from './lib/provider-logos';
+import { PROVIDER_LOGOS, type ProviderLogo } from './lib/provider-logos';
 
 /**
  * The panel's icon sizes, and the only ones it uses: `md` in bars, on icon buttons and in the composer's row; `sm` beside
@@ -69,10 +69,38 @@ const initials = (name: string): string =>
 
 const themed = (fill: { light: string; dark: string }): CSSProperties => ({ '--logo-light': fill.light, '--logo-dark': fill.dark }) as CSSProperties;
 
-/** T3's logo for a provider. A provider T3 has none for shows its initials, as T3 does. */
+const CLIENT_LOGOS: Readonly<Record<string, ProviderLogo>> = {
+  gemini: {
+    viewBox: '0 0 24 24',
+    fill: { light: '#4285F4', dark: '#8AB4F8' },
+    paths: [{ d: 'M12 2C12.9 7.3 16.7 11.1 22 12C16.7 12.9 12.9 16.7 12 22C11.1 16.7 7.3 12.9 2 12C7.3 11.1 11.1 7.3 12 2Z' }],
+  },
+  vscode: {
+    viewBox: '0 0 24 24',
+    fill: { light: '#007ACC', dark: '#3794FF' },
+    paths: [
+      {
+        d: 'M17.5 2.2 9.4 9.7 4.7 6.1 2.5 7.4v9.2l2.2 1.3 4.7-3.6 8.1 7.5 4-1.9V4.1l-4-1.9Zm0 4.6v10.4L12 12l5.5-5.2ZM4.7 14.3V9.7L7.5 12l-2.8 2.3Z',
+        fillRule: 'evenodd',
+      },
+    ],
+  },
+  windsurf: {
+    viewBox: '0 0 24 24',
+    fill: { light: '#09B6A2', dark: '#2DD4BF' },
+    paths: [
+      {
+        d: 'M3 6.5c0-1.4 1.1-2.5 2.5-2.5h1.2c1.1 0 2 .9 2 2v7.2l4.4-5.4c.7-.9 2.1-.4 2.1.7v4.7l4.3-5.3c.7-.9 2-.4 2 .7v9.4c0 1.4-1.1 2.5-2.5 2.5h-1c-1.1 0-2-.9-2-2v-4.7l-4.4 5.4c-.7.9-2.1.4-2.1-.7v-4.7l-4.2 5.2c-.8.9-2.3.4-2.3-.8V6.5Z',
+      },
+    ],
+  },
+};
+
+/** Logo for a provider or MCP client. Unknown drivers show initials when a name is given, else a generic icon. */
 export function ProviderIcon({ driver, name, size = ICON.md }: { driver?: string | undefined; name?: string | undefined; size?: number }): ReactNode {
   const gradientId = useId();
-  const logo = PROVIDER_LOGOS[driver === 'claude' ? 'claudeAgent' : (driver ?? '')];
+  const key = driver === 'claude' || driver === 'claude-desktop' ? 'claudeAgent' : (driver ?? '');
+  const logo = PROVIDER_LOGOS[key] ?? CLIENT_LOGOS[key];
   if (logo === undefined) {
     if (name === undefined || name === '') return <Bot size={size} aria-hidden="true" />;
     return (

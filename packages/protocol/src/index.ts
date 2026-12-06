@@ -441,13 +441,29 @@ export interface AgentsStatus {
   codex?: string;
 }
 
-export type SetupAgent = 'claude' | 'codex';
+export const SETUP_AGENTS = [
+  'claude',
+  'codex',
+  'claude-desktop',
+  'cursor',
+  'windsurf',
+  'vscode',
+  'opencode',
+  'gemini',
+  'antigravity',
+] as const;
+
+export type SetupAgent = (typeof SETUP_AGENTS)[number];
+
+export function isSetupAgent(value: unknown): value is SetupAgent {
+  return typeof value === 'string' && (SETUP_AGENTS as readonly string[]).includes(value);
+}
 
 /** What the panel's setup steps show: which agents are installed and wired to Backseat Browser, and whether T3 Code is around. */
 export interface SetupStatus {
   agents: Array<{
     id: SetupAgent;
-    /** The agent's command was found on this computer. */
+    /** The agent's CLI, app or config folder was found on this computer. */
     found: boolean;
     /** The `backseat-browser` MCP entry is in that agent's user config. */
     registered: boolean;
@@ -456,6 +472,11 @@ export interface SetupStatus {
     state: T3State;
     /** T3 Code's address, such as `http://127.0.0.1:3773`, when it is running and the address is one Backseat Browser can use. */
     origin?: string;
+  };
+  /** The `backseat-browser mcp` command for manual MCP client setup. */
+  server?: {
+    command: string;
+    args: string[];
   };
 }
 
@@ -536,7 +557,7 @@ export interface DaemonMethods {
   'agents.send': { params: { id: string; message: string; claim?: string; images?: AgentImage[] }; result: { conversation: AgentConversation } };
   /** Which agents are installed and wired to Backseat Browser, and whether T3 Code is running. */
   'setup.status': { params: { refresh?: boolean }; result: SetupStatus };
-  /** Registers Backseat Browser's MCP server in one agent's user config, as `backseat-browser install --claude|--codex` does. */
+  /** Registers Backseat Browser's MCP server in one agent's user config, as `backseat-browser install --<agent>` does. */
   'setup.addAgent': { params: { agent: SetupAgent }; result: SetupStatus };
   /** Mints a pairing credential and exchanges it with the panel's proof on a connection checked to be T3's. */
   't3.pair': { params: { origin: string; dpop: string }; result: T3Pairing };

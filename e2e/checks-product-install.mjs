@@ -189,7 +189,7 @@ export async function checkProductInstall() {
     assert((await sidePanel.evaluate(`${COMPOSER}.value`)) === task, 'The task typed before the helper arrived was lost');
     // Send turns on when the helper found an agent to run the task; with none (a machine without Claude Code or Codex), the
     // screen says so in place of the disabled Start the setup screen had, and Send stays off.
-    const anyAgent = (await panelRequest(serviceWorker, { type: 'panel.setup', refresh: true })).agents.some((agent) => agent.found);
+    const anyAgent = (await panelRequest(serviceWorker, { type: 'panel.setup', refresh: true })).agents.some((agent) => (agent.id === 'claude' || agent.id === 'codex') && agent.found);
     if (anyAgent) await sidePanel.until('Send enabled for the typed task', `${SEND}.disabled === false`);
     else {
       await sidePanel.until('that no agent was found', "document.body.innerText.includes('No agent found on this machine')");

@@ -98,7 +98,7 @@ interface AgentInstallArguments {
 async function runAgentInstall(args: string[]): Promise<void> {
   const [
     { currentHost },
-    { agentConfigPath, agentInstallMethod, agentName, findAgents, installAgent },
+    { AGENTS, agentConfigPath, agentInstallMethod, agentName, findAgents, installAgent, isAgent },
     { BROWSERS, findBrowsers, installNativeHost, installProfiles, isSupportedBrowser, planRegistrations },
     { runningCliPath, runningMcpCommand },
   ] = await Promise.all([
@@ -108,7 +108,7 @@ async function runAgentInstall(args: string[]): Promise<void> {
     import('./version.js'),
   ]);
   const cliPath = runningCliPath();
-  const parsed = parseAgentInstallArguments(args, BROWSERS, isSupportedBrowser);
+  const parsed = parseAgentInstallArguments(args, AGENTS, isAgent, BROWSERS, isSupportedBrowser);
   const home = homeDirectory();
   const host = currentHost();
   const server = runningMcpCommand(host, cliPath);
@@ -116,7 +116,7 @@ async function runAgentInstall(args: string[]): Promise<void> {
   const browsers = parsed.browser === undefined ? await findBrowsers(host) : [parsed.browser];
 
   if (parsed.print) {
-    if (agents.length === 0) process.stdout.write('No Claude Code or Codex installation found.\n');
+    if (agents.length === 0) process.stdout.write('No supported agent installation found.\n');
     for (const agent of agents) {
       const method = await agentInstallMethod(agent, process.env);
       const configPath = agentConfigPath(agent, home, process.env);
@@ -142,18 +142,18 @@ async function runAgentInstall(args: string[]): Promise<void> {
     for (const manifest of manifests) process.stdout.write(`Native host: installed ${manifest}\n`);
   }
   if (agents.length === 0 && browsers.length === 0) {
-    process.stdout.write('No Claude Code, Codex or supported browser installation found.\n');
+    process.stdout.write('No supported agent or browser installation found.\n');
   }
 }
 
 async function runAgentUninstall(args: string[]): Promise<void> {
-  const selectedAgents = parseAgentUninstallArguments(args);
-  const [{ currentHost }, { uninstallHelper }, { agentName, uninstallAgent }, { stateDirectory }] = await Promise.all([
+  const [{ currentHost }, { uninstallHelper }, { AGENTS, agentName, isAgent, uninstallAgent }, { stateDirectory }] = await Promise.all([
     import('./helper-layout.js'),
     import('./helper-setup.js'),
     import('./install.js'),
     import('./state.js'),
   ]);
+  const selectedAgents = parseAgentUninstallArguments(args, AGENTS, isAgent);
   await uninstallHelper({
     host: currentHost(),
     stateDir: stateDirectory(),
@@ -238,12 +238,24 @@ async function runSetup(args: string[]): Promise<void> {
   if (!parsed.print && result.registrations.length === 0) process.exitCode = 1;
   if (!parsed.print && result.registrations.length > 0) {
     say('Done. Open the Backseat Browser side panel in your browser: it finds the helper by itself, with no reload.');
-    if (!parsed.agents) say('Add Claude Code or Codex from the panel, or run this again with --agents.');
+    if (!parsed.agents) say('Add your agents from the panel, or run this again with --agents.');
   }
+}
+
+function agentFlags(agents: readonly Agent[]): string {
+  return agents.map((agent) => `--${agent}`).join('] [');
+}
+
+function agentFromFlag(argument: string | undefined, isAgent: (value: string) => value is Agent): Agent | undefined {
+  if (argument === undefined || !argument.startsWith('--')) return undefined;
+  const name = argument.slice(2);
+  return isAgent(name) ? name : undefined;
 }
 
 function parseAgentInstallArguments(
   args: string[],
+  knownAgents: readonly Agent[],
+  isAgent: (value: string) => value is Agent,
   browsers: readonly SupportedBrowser[],
   isSupportedBrowser: (value: string | undefined) => value is SupportedBrowser,
 ): AgentInstallArguments {
@@ -252,8 +264,8 @@ function parseAgentInstallArguments(
   let print = false;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
-    if (argument === '--claude') agents.add('claude');
-    else if (argument === '--codex') agents.add('codex');
+    const agent = agentFromFlag(argument, isAgent);
+    if (agent !== undefined) agents.add(agent);
     else if (argument === '--print') print = true;
     else if (argument === '--browser') {
       const value = args[index + 1];
@@ -266,19 +278,23 @@ function parseAgentInstallArguments(
       browser = value;
     } else {
       throw new UsageError(
-        `Usage: backseat-browser install [--claude] [--codex] [--browser ${browsers.join('|')}] [--print]   (developer path: use \`backseat-browser setup\`)`,
+        `Usage: backseat-browser install [${agentFlags(knownAgents)}] [--browser ${browsers.join('|')}] [--print]   (developer path: use \`backseat-browser setup\`)`,
       );
     }
   }
   return { agents: agents.size === 0 ? undefined : [...agents], browser, print };
 }
 
-function parseAgentUninstallArguments(args: string[]): Agent[] | undefined {
+function parseAgentUninstallArguments(
+  args: string[],
+  knownAgents: readonly Agent[],
+  isAgent: (value: string) => value is Agent,
+): Agent[] | undefined {
   const agents = new Set<Agent>();
   for (const argument of args) {
-    if (argument === '--claude') agents.add('claude');
-    else if (argument === '--codex') agents.add('codex');
-    else throw new UsageError('Usage: backseat-browser uninstall [--claude] [--codex]');
+    const agent = agentFromFlag(argument, isAgent);
+    if (agent !== undefined) agents.add(agent);
+    else throw new UsageError(`Usage: backseat-browser uninstall [${agentFlags(knownAgents)}]`);
   }
   return agents.size === 0 ? undefined : [...agents];
 }

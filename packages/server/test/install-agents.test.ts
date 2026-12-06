@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { agentConfigPath, findAgents, installAgent, uninstallAgent } from '../src/install.js';
+import { agentConfigPath, findAgents, hasAgentServer, installAgent, uninstallAgent } from '../src/install.js';
 
 const server = { command: '/h/backseat-browser', args: ['mcp'] };
 
@@ -116,5 +116,74 @@ describe('adding and removing Codex', () => {
     // The fake re-adds the table after the real flow removes the old one, so check the helper that decides.
     const { ensureCodexToolTimeout } = await import('../src/install-config.js');
     expect(ensureCodexToolTimeout(table)).toBe(table);
+  });
+});
+
+describe('expanded MCP client paths, detection, install, and uninstall', () => {
+  it('resolves config paths across Linux, macOS, and Windows and honours env overrides', () => {
+    expect(agentConfigPath('claude', '/home/ada', { CLAUDE_CONFIG_DIR: '/cfg/claude' }, 'linux')).toBe('/cfg/claude/.claude.json');
+    expect(agentConfigPath('claude-desktop', '/home/ada', { XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe('/cfg/Claude/claude_desktop_config.json');
+    expect(agentConfigPath('claude-desktop', '/Users/ada', {}, 'darwin')).toBe('/Users/ada/Library/Application Support/Claude/claude_desktop_config.json');
+    expect(agentConfigPath('claude-desktop', 'C:\\Users\\ada', { APPDATA: 'C:\\Users\\ada\\AppData\\Roaming' }, 'win32')).toBe('C:\\Users\\ada\\AppData\\Roaming\\Claude\\claude_desktop_config.json');
+    expect(agentConfigPath('cursor', '/home/ada', {}, 'linux')).toBe('/home/ada/.cursor/mcp.json');
+    expect(agentConfigPath('windsurf', '/home/ada', {}, 'linux')).toBe('/home/ada/.codeium/windsurf/mcp_config.json');
+    expect(agentConfigPath('vscode', '/home/ada', {}, 'linux')).toBe('/home/ada/.config/Code/User/mcp.json');
+    expect(agentConfigPath('vscode', '/Users/ada', {}, 'darwin')).toBe('/Users/ada/Library/Application Support/Code/User/mcp.json');
+    expect(agentConfigPath('vscode', 'C:\\Users\\ada', { APPDATA: 'C:\\Users\\ada\\AppData\\Roaming' }, 'win32')).toBe('C:\\Users\\ada\\AppData\\Roaming\\Code\\User\\mcp.json');
+    expect(agentConfigPath('opencode', '/home/ada', { XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe('/cfg/opencode/opencode.json');
+    expect(agentConfigPath('gemini', '/home/ada', {}, 'linux')).toBe('/home/ada/.gemini/settings.json');
+    expect(agentConfigPath('antigravity', '/home/ada', {}, 'linux')).toBe('/home/ada/.gemini/antigravity/mcp_config.json');
+  });
+
+  it('detects clients by config directories/files without false positives between Gemini CLI and Antigravity', async () => {
+    const testEnv = { HOME: home, PATH: '', XDG_CONFIG_HOME: join(home, '.config') };
+    expect(await findAgents(home, testEnv, { platform: 'linux' })).toEqual([]);
+
+    await mkdir(join(home, '.gemini', 'antigravity'), { recursive: true });
+    expect(await findAgents(home, testEnv, { platform: 'linux' })).toEqual(['antigravity']);
+
+    await writeFile(join(home, '.gemini', 'settings.json'), '{}\n');
+    await mkdir(join(home, '.cursor'), { recursive: true });
+    await mkdir(join(home, '.codeium', 'windsurf'), { recursive: true });
+    await mkdir(join(home, '.config', 'Code', 'User'), { recursive: true });
+    await mkdir(join(home, '.config', 'opencode'), { recursive: true });
+    await mkdir(join(home, '.config', 'Claude'), { recursive: true });
+
+    expect(await findAgents(home, testEnv, { platform: 'linux' })).toEqual([
+      'claude-desktop',
+      'cursor',
+      'windsurf',
+      'vscode',
+      'opencode',
+      'gemini',
+      'antigravity',
+    ]);
+  });
+
+  it('installs, detects, idempotently re-adds, and uninstalls every JSON client while preserving unrelated keys', async () => {
+    const testEnv = { HOME: home, PATH: '', XDG_CONFIG_HOME: join(home, '.config') };
+    const clients = ['claude-desktop', 'cursor', 'windsurf', 'vscode', 'opencode', 'gemini', 'antigravity'] as const;
+
+    for (const agent of clients) {
+      const configPath = agentConfigPath(agent, home, testEnv, 'linux');
+      await mkdir(join(configPath, '..'), { recursive: true });
+      await writeFile(configPath, `${JSON.stringify({ keepMe: true }, null, 2)}\n`);
+
+      expect(await hasAgentServer(agent, configPath)).toBe(false);
+      const first = await installAgent({ agent, home, env: testEnv, server, platform: 'linux' });
+      expect(first).toEqual({ agent, configPath, method: 'file' });
+      expect(await hasAgentServer(agent, configPath)).toBe(true);
+
+      const contentAfterFirst = await readFile(configPath, 'utf8');
+      expect(JSON.parse(contentAfterFirst)).toMatchObject({ keepMe: true });
+
+      await installAgent({ agent, home, env: testEnv, server, platform: 'linux' });
+      expect(await readFile(configPath, 'utf8')).toBe(contentAfterFirst);
+
+      const removed = await uninstallAgent({ agent, home, env: testEnv, platform: 'linux' });
+      expect(removed).toEqual({ agent, configPath, method: 'file', removed: true });
+      expect(await hasAgentServer(agent, configPath)).toBe(false);
+      expect(JSON.parse(await readFile(configPath, 'utf8'))).toMatchObject({ keepMe: true });
+    }
   });
 });

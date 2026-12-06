@@ -674,7 +674,7 @@ async function runDirectFlow() {
     await shot('01-setup');
     await panelPage.locator('#btn-settings').click();
     await panelPage.getByRole('button', { name: /^Connections/ }).click();
-    await panelPage.getByText(/Not installed\. Threads use Claude Code or Codex directly/).waitFor({ timeout: 30_000 });
+    await panelPage.getByText(/Not installed\. Threads use (Claude Code|Codex)( or Codex)? directly/).waitFor({ timeout: 30_000 });
     check('with T3 absent, Connections says threads run directly', true);
     const claudeRow = panelPage.locator('.setup-row').filter({ hasText: 'Claude Code' });
     const add = claudeRow.getByRole('button', { name: 'Add' });
