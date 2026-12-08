@@ -60,7 +60,9 @@ bundler):
   `Software\Chromium\...` for Chromium, and `Software\Microsoft\Edge\...` for Edge, through `reg.exe`) pointing at one
   manifest file in the helper folder. The manifest allows `EXTENSION_IDS` (the manifest `key`'s ID, plus
   `STORE_EXTENSION_ID` once set in `packages/protocol/src/index.ts`).
-- It stops a running daemon whose `daemon.json` shows another helper or protocol version (after an authenticated health
+- It stops a running daemon whose `daemon.json` shows another helper or protocol version, or any running daemon when
+  the `cli.js` it installs differs byte for byte from the one it replaces, since rebuilds and test builds keep the
+  same version (after an authenticated health
   check, via authenticated `POST /shutdown` with `SIGTERM` fallback, so a reused process number is never signalled and
   Windows daemons run cleanup), so the browser's next connection starts the new one.
 - `--agents` also adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex,

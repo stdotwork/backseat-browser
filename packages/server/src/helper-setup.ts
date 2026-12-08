@@ -70,7 +70,8 @@ export const NOT_BUNDLED =
 /**
  * Installs the helper in the user's own folder, from the packed program that is running: the program and its launchers,
  * and the native host registration for every browser found, which a browser that is already open picks up on its next
- * connection attempt. A running daemon of another version is stopped so the next connection starts this one.
+ * connection attempt. A running daemon of another version, or one an install of different program bytes left running, is
+ * stopped so the next connection starts this one.
  */
 export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
   const { host, say } = options;
@@ -95,6 +96,9 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
   }
 
   await mkdir(layout.root, { recursive: true, mode: 0o700 });
+  // Test builds and rebuilds keep the same version number, so the program's bytes, not only its version, say whether a
+  // running daemon has old code.
+  const programChanged = options.bundle !== layout.cli && !(await sameContent(options.bundle, layout.cli));
   if (options.bundle !== layout.cli) {
     const staged = `${layout.cli}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     try {
@@ -128,10 +132,10 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
   };
   await writeFile(layout.marker, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o644 });
 
-  // A daemon from an older install keeps old code running; stop it so the next connection starts this version.
+  // A daemon from an older install keeps old code running; stop it so the next connection starts this program.
   const raw = await readRawDaemonState(options.stateDir);
   let stoppedDaemon = false;
-  if (raw !== null && (raw.helperVersion !== options.version || raw.protocolVersion !== PROTOCOL_VERSION)) {
+  if (raw !== null && (programChanged || raw.helperVersion !== options.version || raw.protocolVersion !== PROTOCOL_VERSION)) {
     stoppedDaemon = await stopDaemon(options.stateDir);
     if (stoppedDaemon) say('Stopped the older background program. Agents that were using it need to be restarted.');
   }
@@ -224,6 +228,16 @@ export async function uninstallHelper(options: UninstallOptions): Promise<void> 
   for (let attempt = 0; attempt < 5 && (await stopDaemon(options.stateDir)); attempt += 1) say('Stopped the background program.');
 
   if (await rm(options.stateDir, { recursive: true, force: true }).then(() => true, () => false)) say(`Removed ${options.stateDir}`);
+}
+
+/** True when both files exist and hold the same bytes. */
+async function sameContent(left: string, right: string): Promise<boolean> {
+  try {
+    const [a, b] = await Promise.all([readFile(left), readFile(right)]);
+    return a.equals(b);
+  } catch {
+    return false;
+  }
 }
 
 async function readMarker(path: string): Promise<InstallMarker | undefined> {
