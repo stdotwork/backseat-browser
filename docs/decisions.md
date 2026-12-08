@@ -163,8 +163,9 @@ For current behaviour, module paths and commands, see the [docs index](./README.
   launch, and the browser's native host cannot use it); a self-updating binary from `curl | sh` (needs a release
   pipeline per platform, and Node is already needed for the agents' own tools).
 - **Updating is running the command again.** It replaces the file, rewrites the launchers and registrations, and
-  stops a running background program that is from another version (`daemon.json` records the helper version) so
-  the browser starts the new one. A helper that updated itself from the browser's launch would run downloaded
+  stops a running background program that is from another version (`daemon.json` records the helper version), or
+  any running one when the program file it installs differs from the one it replaces (rebuilds and test builds keep
+  the same version), so the browser starts the new one. A helper that updated itself from the browser's launch would run downloaded
   code without being asked, so it does not. When the two sides disagree, the helper or the extension names the
   one that is behind (its protocol version is older); the panel then shows the command, or points to the
   browser's extensions page. Agents that were using the old background program need restarting.

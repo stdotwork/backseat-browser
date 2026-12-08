@@ -291,6 +291,19 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall on Linux (run
     expect(JSON.parse(await readFile(layout.marker, 'utf8')).version).toBe('10.0.0');
   });
 
+  it('stops a running daemon of the same version when the program changed, and leaves it when the program is the same', async () => {
+    const stateDir = join(home, '.local', 'state', 'backseat-browser');
+    await setupHelper(options());
+    await mkdir(stateDir, { recursive: true });
+    await writeFile(join(stateDir, 'daemon.json'), JSON.stringify({ protocolVersion: PROTOCOL_VERSION, pid: 1, port: 1, token: 'x', helperVersion: '9.9.9' }));
+    daemonStops.calls.length = 0;
+    await setupHelper(options());
+    expect(daemonStops.calls).toEqual([]);
+    await writeFile(bundle, 'console.log("rebuilt");\n');
+    await setupHelper(options());
+    expect(daemonStops.calls).toEqual([stateDir]);
+  });
+
   it('uninstall removes the program, launchers, manifests (also in the named profile folder) and state, and nothing else', async () => {
     await setupHelper(options());
     const stateDir = join(home, '.local', 'state', 'backseat-browser');
