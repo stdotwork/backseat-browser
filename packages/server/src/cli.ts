@@ -180,13 +180,13 @@ interface SetupArguments {
   print: boolean;
 }
 
-function parseSetupArguments(
+export function parseSetupArguments(
   args: string[],
   browsers: readonly SupportedBrowser[],
   isSupportedBrowser: (value: string | undefined) => value is SupportedBrowser,
 ): SetupArguments {
-  const setupUsage = `Usage: backseat-browser setup [--print] [--agents] [--browser ${browsers.join('|')}]... [--user-data-dir <folder>]...`;
-  const parsed: SetupArguments = { browsers: [], userDataDirs: [], agents: false, print: false };
+  const setupUsage = `Usage: backseat-browser setup [--print] [--no-agents] [--browser ${browsers.join('|')}]... [--user-data-dir <folder>]...`;
+  const parsed: SetupArguments = { browsers: [], userDataDirs: [], agents: true, print: false };
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index] ?? '';
     const value = (): string => {
@@ -196,7 +196,9 @@ function parseSetupArguments(
       return args[index] ?? '';
     };
     if (argument === '--print') parsed.print = true;
+    // Agents found on this machine are added by default; `--agents` is still accepted from older instructions.
     else if (argument === '--agents') parsed.agents = true;
+    else if (argument === '--no-agents') parsed.agents = false;
     else if (argument === '--browser' || argument.startsWith('--browser=')) {
       const browser = value();
       if (!isSupportedBrowser(browser)) throw new UsageError(`--browser must be ${browsers.join(', ')}`);
@@ -238,7 +240,7 @@ async function runSetup(args: string[]): Promise<void> {
   if (!parsed.print && result.registrations.length === 0) process.exitCode = 1;
   if (!parsed.print && result.registrations.length > 0) {
     say('Done. Open the Backseat Browser side panel in your browser: it finds the helper by itself, with no reload.');
-    if (!parsed.agents) say('Add your agents from the panel, or run this again with --agents.');
+    if (!parsed.agents) say('Add your agents from the panel, or run this again without --no-agents.');
   }
 }
 

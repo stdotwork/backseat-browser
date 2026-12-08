@@ -5,7 +5,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/stdotwork/backseat-browser/main/scripts/install-test-build.sh | sh
 #
-# Extra arguments go to `setup`:  ... | sh -s -- --agents
+# Extra arguments go to `setup`:  ... | sh -s -- --no-agents
 # BACKSEAT_BROWSER_HELPER_URL replaces the download address (any address curl can read, such as file:///path/to/helper.tgz).
 set -eu
 

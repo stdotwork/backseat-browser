@@ -11,8 +11,8 @@ For current behaviour, module paths and commands, see the [docs index](./README.
   browser tools injected, and delegation stays in T3 Code (an app that manages coding-agent
   threads). Building a custom agent loop or embedding T3 Code's web UI inside the side panel was
   rejected so Backseat Browser stays small and works with every provider T3 Code supports.
-- **Reach T3 Code threads via user-level MCP config.** The panel's Add buttons (and `backseat-browser setup
-  --agents`, or `backseat-browser install` from a checkout) register `backseat-browser mcp` in Claude Code
+- **Reach T3 Code threads via user-level MCP config.** `backseat-browser setup` (by default; `--no-agents`
+  skips it), the panel's Add buttons and `backseat-browser install` from a checkout register `backseat-browser mcp` in Claude Code
   (`~/.claude.json`) and Codex (`~/.codex/config.toml`), preferring `claude mcp add` and `codex mcp add`
   and falling back to non-destructive file edits. From the installed helper the entry runs the helper's
   launcher, so it names no checkout and no Node path. T3 Code threads load those user-level configs, so the same setup

@@ -31,7 +31,8 @@ Options:
   --user-data-dir <folder>
                       Also link the browser that uses this profile folder; repeat for more. Browsers running headless or
                       from a temporary folder are skipped unless you name their folder here.
-  --agents            Also add Backseat Browser to supported MCP agents found on this machine.
+  --no-agents         Do not add Backseat Browser to the MCP agents found on this machine (setup adds it to every
+                      supported one it finds, so their sessions, T3 Code threads included, get the tools).
   --print             Say what would be done and change nothing.
   -h, --help          Show this help.
 
@@ -80,7 +81,7 @@ Options:
   mcp: `Usage: backseat-browser mcp [--claim-file <path>]
 
 The MCP server an agent runs over stdio. It starts the background program when needed. Agents are set up to run this for
-you (\`backseat-browser setup --agents\`).
+you (\`backseat-browser setup\`).
 
 Options:
   --claim-file <path>   A file holding a one-use claim code for tabs shared from the side panel (the panel passes it).

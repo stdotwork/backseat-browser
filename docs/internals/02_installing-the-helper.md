@@ -65,9 +65,9 @@ bundler):
   same version (after an authenticated health
   check, via authenticated `POST /shutdown` with `SIGTERM` fallback, so a reused process number is never signalled and
   Windows daemons run cleanup), so the browser's next connection starts the new one.
-- `--agents` also adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex,
-  Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity); the panel's Add buttons do the same
-  one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
+- It adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex, Claude Desktop,
+  Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity) unless `--no-agents` is passed (`--agents` is still
+  accepted and changes nothing); the panel's Add buttons do the same one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
   The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed file on Windows, never a checkout path
   or the npx cache. `--print` describes without writing.
 - `uninstall` (also from the installed `backseat-browser`) first removes every registration in `install.json` and the
