@@ -85,7 +85,7 @@ Options for `setup` (to the macOS and Linux test command, pass them as `| sh -s 
 | --- | --- |
 | `--browser <chromium\|chrome\|brave\|edge\|vivaldi\|arc\|opera>` | Register only this browser. Repeat for more. Use it when none is found. |
 | `--user-data-dir <folder>` | Also register the browser that uses this profile folder. Repeat for more. |
-| `--agents` | Also add Backseat Browser to supported MCP clients found on this machine. |
+| `--no-agents` | Do not add Backseat Browser to the supported MCP clients found on this machine (by default it does). |
 | `--print` | Say what would be done and change nothing. |
 
 `setup` exits with status 1 when it registered no browser, and says which option to use.
@@ -106,8 +106,9 @@ name their folder this way.
 
 ### Supported MCP clients
 
-In the side panel, open **Settings → General → Connections** and press **Add** next to any detected client, or pass
-`--agents` to `setup`. Backseat Browser supports:
+`setup` adds Backseat Browser to every supported client it finds on this machine, unless you pass `--no-agents`. For a
+client installed later, open **Settings → General → Connections** in the side panel and press **Add** next to it, or
+run `setup` again. Backseat Browser supports:
 
 - **Claude Code** (`$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json`)
 - **Codex** (`$CODEX_HOME/config.toml` or `~/.codex/config.toml`, with `tool_timeout_sec = 330`)
@@ -125,9 +126,9 @@ gets the tools. You do not need this for threads you start from the side panel: 
 ### T3 Code
 
 When T3 Code is running on the same machine, the side panel connects to it and starts its threads in T3 Code (see
-[the side panel](./side-panel.md)). For threads you start in T3 Code itself, add Backseat Browser to T3 Code's MCP
-servers, as [T3 Code's docs](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md) describe, with the
-command below.
+[the side panel](./side-panel.md)). Threads you start in T3 Code itself run Claude Code or Codex, which read the
+user-level configs above, so they get the tools once Backseat Browser is added to Claude Code or Codex. Start a new
+thread after adding it: a running thread keeps the tools it started with.
 
 ### Any other MCP client
 
