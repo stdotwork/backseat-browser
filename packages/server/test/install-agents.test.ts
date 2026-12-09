@@ -133,6 +133,9 @@ describe('expanded MCP client paths, detection, install, and uninstall', () => {
     expect(agentConfigPath('opencode', '/home/ada', { XDG_CONFIG_HOME: '/cfg' }, 'linux')).toBe('/cfg/opencode/opencode.json');
     expect(agentConfigPath('gemini', '/home/ada', {}, 'linux')).toBe('/home/ada/.gemini/settings.json');
     expect(agentConfigPath('antigravity', '/home/ada', {}, 'linux')).toBe('/home/ada/.gemini/antigravity/mcp_config.json');
+    expect(agentConfigPath('t3', '/home/ada', {}, 'linux')).toBe('/home/ada/.t3/userdata/settings.json');
+    expect(agentConfigPath('t3', '/home/ada', { T3CODE_HOME: '/srv/t3' }, 'linux')).toBe('/srv/t3/userdata/settings.json');
+    expect(agentConfigPath('t3', 'C:\\Users\\ada', {}, 'win32')).toBe('C:\\Users\\ada\\.t3\\userdata\\settings.json');
   });
 
   it('detects clients by config directories/files without false positives between Gemini CLI and Antigravity', async () => {
@@ -148,6 +151,7 @@ describe('expanded MCP client paths, detection, install, and uninstall', () => {
     await mkdir(join(home, '.config', 'Code', 'User'), { recursive: true });
     await mkdir(join(home, '.config', 'opencode'), { recursive: true });
     await mkdir(join(home, '.config', 'Claude'), { recursive: true });
+    await mkdir(join(home, '.t3', 'userdata'), { recursive: true });
 
     expect(await findAgents(home, testEnv, { platform: 'linux' })).toEqual([
       'claude-desktop',
@@ -157,12 +161,13 @@ describe('expanded MCP client paths, detection, install, and uninstall', () => {
       'opencode',
       'gemini',
       'antigravity',
+      't3',
     ]);
   });
 
   it('installs, detects, idempotently re-adds, and uninstalls every JSON client while preserving unrelated keys', async () => {
     const testEnv = { HOME: home, PATH: '', XDG_CONFIG_HOME: join(home, '.config') };
-    const clients = ['claude-desktop', 'cursor', 'windsurf', 'vscode', 'opencode', 'gemini', 'antigravity'] as const;
+    const clients = ['claude-desktop', 'cursor', 'windsurf', 'vscode', 'opencode', 'gemini', 'antigravity', 't3'] as const;
 
     for (const agent of clients) {
       const configPath = agentConfigPath(agent, home, testEnv, 'linux');

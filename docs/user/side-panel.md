@@ -79,7 +79,7 @@ The gear opens Settings.
 - **General**: the project a new tab's thread starts in (no project, the last used one, or a fixed one, with T3 Code
   connected); **Connections**, for the helper, adding Backseat Browser to your own agents, and T3 Code; and
   **Appearance**. "Your own agents" lists only the supported agents found on this machine (Claude Code, Codex, Claude
-  Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity), each with an Add button. Below them are a
+  Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and T3 Code), each with an Add button. Below them are a
   copyable "Use with any MCP client" configuration and an optional `AGENTS.md` tip.
 - **Sites**: site settings, and the last requests T3 Code's Full access let through. See
   [permissions](./permissions.md#site-settings).

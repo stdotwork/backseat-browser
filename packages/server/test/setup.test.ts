@@ -159,7 +159,7 @@ describe('adding one agent', () => {
     await setup.addAgent('codex');
     await setup.addAgent('codex');
     expect((await readFile(join(home, '.codex', 'config.toml'), 'utf8')).match(/\[mcp_servers\.backseat-browser\]/g)).toHaveLength(1);
-    await expect(setup.addAgent('t3')).rejects.toThrow('Unsupported agent');
+    await expect(setup.addAgent('t3-code')).rejects.toThrow('Unsupported agent');
     await expect(setup.addAgent(undefined)).rejects.toThrow('Unsupported agent');
   });
 });

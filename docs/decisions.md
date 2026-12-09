@@ -15,8 +15,9 @@ For current behaviour, module paths and commands, see the [docs index](./README.
   skips it), the panel's Add buttons and `backseat-browser install` from a checkout register `backseat-browser mcp` in Claude Code
   (`~/.claude.json`) and Codex (`~/.codex/config.toml`), preferring `claude mcp add` and `codex mcp add`
   and falling back to non-destructive file edits. From the installed helper the entry runs the helper's
-  launcher, so it names no checkout and no Node path. T3 Code threads load those user-level configs, so the same setup
-  serves both T3 threads and standalone CLI sessions without changing T3 Code.
+  launcher, so it names no checkout and no Node path. T3 Code's Claude Code and Codex threads load those user-level
+  configs. T3 Code runs some agents, such as Antigravity, with a config folder of its own, so `setup` also adds the
+  entry to T3 Code's own server list (`mcpServers` in its `settings.json`), which T3 Code gives every agent it runs.
 - **Four-package TypeScript workspace.** `packages/extension` holds the browser service worker and
   side panel; `packages/server` is one Node.js CLI providing the background daemon, Chrome native
   host and stdio MCP server; `packages/helper` bundles that CLI into the one file users install;

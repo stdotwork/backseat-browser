@@ -119,6 +119,7 @@ run `setup` again. Backseat Browser supports:
 - **OpenCode** (`$XDG_CONFIG_HOME/opencode/opencode.json` or `~/.config/opencode/opencode.json`, under `mcp`)
 - **Gemini CLI** (`~/.gemini/settings.json`)
 - **Antigravity** (`~/.gemini/antigravity/mcp_config.json`)
+- **T3 Code** (`$T3CODE_HOME/userdata/settings.json` or `~/.t3/userdata/settings.json`, under `mcpServers`)
 
 This adds a user-level MCP server named `backseat-browser` to that client's config, so every session you start yourself
 gets the tools. You do not need this for threads you start from the side panel: those get the tools by themselves.
@@ -126,9 +127,11 @@ gets the tools. You do not need this for threads you start from the side panel: 
 ### T3 Code
 
 When T3 Code is running on the same machine, the side panel connects to it and starts its threads in T3 Code (see
-[the side panel](./side-panel.md)). Threads you start in T3 Code itself run Claude Code or Codex, which read the
-user-level configs above, so they get the tools once Backseat Browser is added to Claude Code or Codex. Start a new
-thread after adding it: a running thread keeps the tools it started with.
+[the side panel](./side-panel.md)). For threads you start in T3 Code itself, `setup` adds Backseat Browser to T3 Code's
+own list of MCP servers (Settings → Tools), which T3 Code gives every agent it runs. That needs T3 Code 0.1.14 or later.
+It matters for agents T3 Code runs with a config folder of their own, such as Antigravity, which never read the
+configs above; Claude Code and Codex threads also get the tools from their own configs. Start a new thread afterwards: a
+running thread keeps the tools it started with.
 
 ### Any other MCP client
 
@@ -181,8 +184,8 @@ On macOS the launcher is in `~/Library/Application Support/Backseat Browser`; on
 
 This removes everything `setup` added: the browser registrations, every supported agent entry, the helper folder
 and its saved state, and stops the background program. To remove only one client's entry and keep the rest, pass its
-flag (such as `--claude`, `--codex`, `--cursor`, `--vscode`, `--opencode`, `--windsurf`, `--claude-desktop`, `--gemini`
-or `--antigravity`), or run `claude mcp remove -s user backseat-browser` or `codex mcp remove backseat-browser`.
+flag (such as `--claude`, `--codex`, `--cursor`, `--vscode`, `--opencode`, `--windsurf`, `--claude-desktop`, `--gemini`,
+`--antigravity` or `--t3`), or run `claude mcp remove -s user backseat-browser` or `codex mcp remove backseat-browser`.
 
 Then remove the extension on the browser's extensions page.
 

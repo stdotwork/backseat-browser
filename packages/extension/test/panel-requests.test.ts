@@ -73,7 +73,7 @@ describe('the panel\'s setup, pairing and thread requests', () => {
   it('refuses an agent other than the two, and a request with the wrong fields', async () => {
     const { handlePanelRequest } = await load();
     for (const request of [
-      { type: 'panel.addAgent', agent: 't3' },
+      { type: 'panel.addAgent', agent: 't3-code' },
       { type: 'panel.addAgent' },
       { type: 'panel.agentGet' },
       { type: 'panel.agentStop', id: 4 },
