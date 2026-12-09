@@ -232,7 +232,22 @@ const AGENT_SPECS: Record<Agent, AgentSpec> = {
     configPath: (home, _env, platform) => pathsOf({ platform }).join(home, '.gemini', 'antigravity', 'mcp_config.json'),
     detectPaths: (home, _env, platform) => [pathsOf({ platform }).join(home, '.gemini', 'antigravity')],
   },
+  // T3 Code gives the servers in its settings to every agent it runs (Settings → Tools), including those it starts
+  // with a config folder of their own, such as Antigravity, which never read the user configs above.
+  t3: {
+    id: 't3',
+    name: 'T3 Code',
+    format: 'mcpServers',
+    executables: ['t3'],
+    configPath: (home, env, platform) => pathsOf({ platform }).join(t3HomeOf(home, env, platform), 'userdata', 'settings.json'),
+    detectPaths: (home, env, platform) => [pathsOf({ platform }).join(t3HomeOf(home, env, platform), 'userdata')],
+  },
 };
+
+/** T3 Code's home folder: `T3CODE_HOME`, or `~/.t3`. */
+function t3HomeOf(home: string, env: NodeJS.ProcessEnv, platform: Platform): string {
+  return nonEmpty(env.T3CODE_HOME) ?? pathsOf({ platform }).join(home, '.t3');
+}
 
 export async function installAgent(options: InstallAgentOptions): Promise<AgentInstallResult> {
   const spec = AGENT_SPECS[options.agent];

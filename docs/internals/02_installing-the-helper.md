@@ -66,15 +66,18 @@ bundler):
   check, via authenticated `POST /shutdown` with `SIGTERM` fallback, so a reused process number is never signalled and
   Windows daemons run cleanup), so the browser's next connection starts the new one.
 - It adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex, Claude Desktop,
-  Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and Antigravity) unless `--no-agents` is passed (`--agents` is still
+  Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and T3 Code) unless `--no-agents` is passed (`--agents` is still
   accepted and changes nothing); the panel's Add buttons do the same one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
   The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed file on Windows, never a checkout path
-  or the npx cache. `--print` describes without writing.
+  or the npx cache. `--print` describes without writing. T3 Code's entry goes in `mcpServers` of
+  `<T3 home>/userdata/settings.json`, the list T3 Code gives every agent it runs (Settings → Tools in T3 Code 0.1.14 and
+  later; earlier versions ignore it). That is the only way an agent T3 Code starts with a config folder of its own, such
+  as Antigravity, gets the tools; Claude Code and Codex threads also read their user configs.
 - `uninstall` (also from the installed `backseat-browser`) first removes every registration in `install.json` and the
   usual places and the native host launcher, so the browser can no longer start the helper, then stops the daemon,
   removes agent entries, the helper folder, stops a daemon that started in between, and removes the state folder; a
   manifest that is not Backseat Browser's is left alone. With one or more client flags (`--claude`, `--codex`,
-  `--claude-desktop`, `--cursor`, `--windsurf`, `--vscode`, `--opencode`, `--gemini`, `--antigravity`) it removes only
+  `--claude-desktop`, `--cursor`, `--windsurf`, `--vscode`, `--opencode`, `--gemini`, `--antigravity`, `--t3`) it removes only
   those entries and keeps the rest, which other clients and the browser still use.
 - With no browser link written, `setup` says how to name one (`--browser`, `--user-data-dir`) and exits 1. `--help`,
   `-h` and `help` print usage and exit 0, for the program and for each command.

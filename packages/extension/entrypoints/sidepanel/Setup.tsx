@@ -134,6 +134,7 @@ export const AGENT_NAMES: Record<SetupAgent, string> = {
   opencode: 'OpenCode',
   gemini: 'Gemini CLI',
   antigravity: 'Antigravity',
+  t3: 'T3 Code',
 };
 
 export function AgentRow({ id, live }: { id: SetupAgent; live: LiveState }): ReactNode {

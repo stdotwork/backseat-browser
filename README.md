@@ -66,8 +66,8 @@ versions pinned in `package.json` (Node.js 26.13.1, pnpm 12.21.0); the installed
    ```
 
    It copies the helper into a folder of your own, registers it with your browsers and adds it to every supported
-   agent it finds (Claude Code, Codex, Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI and
-   Antigravity), so their sessions, T3 Code threads included, get the browser tools. The side panel finds the helper a
+   agent it finds (Claude Code, Codex, Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and
+   T3 Code), so their sessions, T3 Code threads included, get the browser tools. The side panel finds the helper a
    few seconds later. Once the package is on npm, this step becomes `npx backseat-browser@latest setup`.
 3. **Add other agents.** An agent installed later can be added in the side panel, under Settings → General →
    Connections. For any other MCP client, copy the "Use with any MCP client" snippet from the same place.

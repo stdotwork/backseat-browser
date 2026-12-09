@@ -451,6 +451,7 @@ export const SETUP_AGENTS = [
   'opencode',
   'gemini',
   'antigravity',
+  't3',
 ] as const;
 
 export type SetupAgent = (typeof SETUP_AGENTS)[number];
