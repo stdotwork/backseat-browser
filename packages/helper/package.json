@@ -22,6 +22,6 @@
   },
   "devDependencies": {
     "@backseat-browser/server": "workspace:*",
-    "rolldown": "1.3.4"
+    "rolldown": "1.4.0"
   }
 }
