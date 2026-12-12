@@ -43,8 +43,9 @@ one. A site on `ask` is not listed unless it is the panel's tab, since it is the
 When an agent needs your answer, a card shows in the side panel. It says which agent asks, what it wants to do (for
 example `click “Add to cart”`), on which site and in which tab. A card for another tab has a **Go to tab** button.
 If no side panel is in view (the panel is closed, or you are in another window or app), the browser also shows a
-system notification; clicking it takes you to the tab and opens the panel. **Settings → General → Notify me when an
-agent is waiting** turns these off.
+system notification, with the site in its title; clicking it takes you to the tab and opens the panel. If that tab has
+been closed, it takes you to the window you used last instead, and if no window can be brought forward the notification
+stays. **Settings → General → Notify me when an agent is waiting** turns these off.
 
 | Answer | What it allows |
 | --- | --- |

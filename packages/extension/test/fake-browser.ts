@@ -75,6 +75,8 @@ export class FakeBrowser {
   readonly sidePanelCalls: Array<{ method: 'setOptions' | 'open'; options: Record<string, unknown> }> = [];
   /** Every `chrome.windows.update`, in order. */
   readonly windowUpdates: Array<{ id: number; props: Record<string, unknown> }> = [];
+  /** `chrome.notifications.clear` fails, as when the system's notification service does not answer. */
+  failNotificationClear = false;
   private nextWindowId = 100;
   private readonly listeners: EventListener[] = [];
   private contextSeq = 0;
@@ -106,6 +108,7 @@ export class FakeBrowser {
     this.sidePanels.length = 0;
     this.sidePanelCalls.length = 0;
     this.windowUpdates.length = 0;
+    this.failNotificationClear = false;
   }
 
   /** Another window, as `chrome.windows.create` makes it; `focus` gives it the focus. */
@@ -241,12 +244,16 @@ export class FakeBrowser {
       },
       windows: {
         get: async (id?: number) => this.windowInfo(id ?? 1),
-        getLastFocused: async (options?: { populate?: boolean }) => ({
-          ...this.windowInfo(this.lastFocusedWindowId),
-          ...(options?.populate === true
-            ? { tabs: [...this.tabs.values()].filter((tab) => (tab.windowId ?? 1) === this.lastFocusedWindowId).map((tab) => this.snapshot(tab)) }
-            : {}),
-        }),
+        getLastFocused: async (options?: { populate?: boolean; windowTypes?: FakeWindowType[] }) => {
+          // With `windowTypes`, a window of another type is passed over: the last focused one of those types, else none.
+          const wanted = (id: number): boolean => options?.windowTypes === undefined || options.windowTypes.includes(this.windowType(id));
+          const id = wanted(this.lastFocusedWindowId) ? this.lastFocusedWindowId : [...(this.noDefaultWindow ? [] : [1]), ...this.extraWindows.keys()].find(wanted);
+          if (id === undefined) throw new Error('No last-focused window.');
+          return {
+            ...this.windowInfo(id),
+            ...(options?.populate === true ? { tabs: [...this.tabs.values()].filter((tab) => (tab.windowId ?? 1) === id).map((tab) => this.snapshot(tab)) } : {}),
+          };
+        },
         // Focusing a window makes it the one last focused, and the browser's windows have the focus again.
         update: async (id: number, props: { focused?: boolean }) => {
           this.windowUpdates.push({ id, props });
@@ -287,13 +294,23 @@ export class FakeBrowser {
           this.notifications.set(id, structuredClone(options));
           return id;
         },
-        clear: async (id: string) => this.notifications.delete(id),
+        clear: async (id: string) => {
+          if (this.failNotificationClear) throw new Error('The notification service did not answer.');
+          return this.notifications.delete(id);
+        },
         getAll: async () => Object.fromEntries([...this.notifications.keys()].map((id) => [id, true])),
         onClicked: { addListener: (listener: (id: string) => void) => void this.notificationClickListeners.push(listener) },
       },
       sidePanel: {
-        setOptions: async (options: Record<string, unknown>) => void this.sidePanelCalls.push({ method: 'setOptions', options }),
-        open: async (options: Record<string, unknown>) => void this.sidePanelCalls.push({ method: 'open', options }),
+        // A tab that is gone has no panel to configure or open, as in the browser.
+        setOptions: async (options: { tabId?: number } & Record<string, unknown>) => {
+          if (options.tabId !== undefined) this.mustTab(options.tabId);
+          this.sidePanelCalls.push({ method: 'setOptions', options });
+        },
+        open: async (options: { tabId?: number } & Record<string, unknown>) => {
+          if (options.tabId !== undefined) this.mustTab(options.tabId);
+          this.sidePanelCalls.push({ method: 'open', options });
+        },
       },
       runtime: {
         id: 'backseat-browser-test',

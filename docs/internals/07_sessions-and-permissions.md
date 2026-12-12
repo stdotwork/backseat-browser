@@ -146,10 +146,14 @@ owner counts as seeing a panel when a browser window has the focus (`chrome.wind
 prompt, so the window the prompt is about does not matter. When the browser cannot say, the owner counts as not
 looking. Whether the owner is looking is checked once, when the prompt appears; nothing is shown again later.
 
-The notification's title is `Backseat Browser` and its text is the card's ask line, built by the same code
-(`promptApproval`, `secretApproval` in `approval-model.ts`): `Claude Code wants to read shop.example`,
-`Codex wants to click “Add to cart” on shop.example`, `Claude Code wants you to enter “Password” on shop.example`. Unlike
-the card, it has no full address and no tab title: the system keeps notifications in its own history (some setups
+The notification's title is the site and the product, `shop.example — Backseat Browser`, and its text is the card's ask
+line without the site, built by the same code (`promptApproval`, `secretApproval` in `approval-model.ts`):
+`Claude Code wants to read`, `Codex wants to click “Add to cart”`, `Claude Code wants you to enter “Password”`. The site
+is in the title so that nothing the agent sends can push it out of the notification or pose as it. The agent's name is
+the MCP client's own words, up to 80 characters, so it is cleaned as an element's name is (`plainName` in
+`act-words.ts`: one line, no hidden or reordering characters, no quote marks) and cut to 32 characters with an ellipsis:
+a client that names itself `Claude Code wants to read bank.example. (see:` reads `Claude Code wants to read bank.…`, and
+the title still names the real site. Unlike the card, the notification has no full address and no tab title: the system keeps notifications in its own history (some setups
 mirror them to a phone), and an address can carry a token in its query and a title a mail subject. The agent is named by
 its MCP client (`clientName`); unlike the card, it is never a T3 thread's title, which only the panel knows. A request
 for a value names the field and the site; the value does not exist until the owner types it in the panel, and never
@@ -157,15 +161,23 @@ reaches a notification.
 
 It is cleared when its prompt ends, however it ends (answered, declined, timed out, withdrawn, its session ended), when
 a panel comes on screen (`panel.seen`, sent when a panel opens and each time it is shown again), when the owner turns
-the setting off, and when it is clicked. A worker that starts clears the ones a stopped worker left, since their
+the setting off, and when it is clicked. When the system fails to clear one on a panel or on the setting, it is kept as
+shown, and the next such clear tries again. A worker that starts clears the ones a stopped worker left, since their
 prompts ended with it. **Settings → General → Notify me when an agent is waiting** (`notify.whenWaiting` in
 `chrome.storage.local`, on unless set to `false`) turns them off; the toolbar badge still counts waiting prompts.
 
 Clicking one makes its tab the active one, opens the side panel there and focuses the tab's window; a page being opened,
-which has no tab yet, uses the front tab of the last focused normal window. `chrome.sidePanel.open` needs a user gesture,
+which has no tab yet, uses the front tab of the last focused normal window. A tab that is gone by the click (closed, or
+never known: the browser gave no tab id) is replaced the same way: the last focused normal window comes to the front and
+the panel is asked for on its front tab. That request comes after the browser has answered, when the click's user
+gesture is spent, so Chrome may refuse the panel there; the window comes forward all the same. When there is no such
+window to focus, the notification stays up and the prompt keeps waiting. A click never answers a prompt.
+`chrome.sidePanel.open` needs a user gesture,
 and Chromium dispatches `notifications.onClicked` with one (`ExtensionNotificationHandler::OnClick` sends it with
 `UserGestureState::kEnabled`) that lasts only while the listener runs, so the panel is asked for before anything is
-awaited. Not checked: that a real click opens the panel. The headless end-to-end run cannot click a system notification;
+awaited for a tab that is still there. Not checked: that a real click opens the panel, and how the browser's
+`windows.getLastFocused` with `windowTypes` answers when the window last used is not a normal one (the unit tests' fake
+passes over it to the last focused normal window; if the browser returns an error instead, the notification stays up). The headless end-to-end run cannot click a system notification;
 it checks that a waiting prompt gets one notification and loses it when answered. If Chrome refuses to open the panel,
 the tab and its window still come to the front.
 

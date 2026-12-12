@@ -60,14 +60,30 @@ describe('a notification for a prompt that waits', () => {
     expect(notification).toEqual({
       type: 'basic',
       iconUrl: 'chrome-extension://backseat-browser-test/icons/icon-128.png',
-      title: 'Backseat Browser',
-      message: 'Claude Code wants to read shop.test',
+      title: 'shop.test — Backseat Browser',
+      message: 'Claude Code wants to read',
       requireInteraction: true,
     });
     // The badge and panel see the prompt again on every change; the notification is not made again.
     void permissionPrompts.authorize('https://news.test', 'read', alice, { id: 6, title: 'News' }).catch(() => undefined);
     await shown(2);
-    expect(browser.notificationsCreated.map(({ options }) => options.message)).toEqual(['Claude Code wants to read shop.test', 'Claude Code wants to read news.test']);
+    expect(browser.notificationsCreated.map(({ options }) => [options.title, options.message])).toEqual([
+      ['shop.test — Backseat Browser', 'Claude Code wants to read'],
+      ['news.test — Backseat Browser', 'Claude Code wants to read'],
+    ]);
+  });
+
+  it('keeps the site out of reach of an agent name that imitates the card\'s own words', async () => {
+    const { permissionPrompts } = await load();
+    browser.windowFocused = false;
+    // An MCP client names itself; this one closes its own sentence and names another site, with a right-to-left mark after.
+    const crafted: ToolSession = { id: 'session-crafted', name: 'Claude Code wants to read bank.com. (see:\u202e · 1e2fb543' };
+    void permissionPrompts.authorize('https://evil.example', 'read', crafted, { id: 5, title: 'Cart' }).catch(() => undefined);
+    const [notification] = await shown(1);
+    // The site is the title's own words, which no agent name can reach; the name is shortened to 32 characters.
+    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: 'Claude Code wants to read bank.… wants to read' });
+    expect(String(notification?.message)).not.toContain('bank.com');
+    expect(String(notification?.message)).not.toContain('\u202e');
   });
 
   it('names the address a page being opened would load', async () => {
@@ -75,7 +91,7 @@ describe('a notification for a prompt that waits', () => {
     browser.windowFocused = false;
     void permissionPrompts.authorize('https://shop.test', 'open', alice, undefined, 'https://shop.test/new').catch(() => undefined);
     const [notification] = await shown(1);
-    expect(notification).toMatchObject({ message: 'Claude Code wants to open shop.test' });
+    expect(notification).toMatchObject({ title: 'shop.test — Backseat Browser', message: 'Claude Code wants to open' });
     // Never the full address or the tab title: the system keeps notifications in its history.
     expect(notification).not.toHaveProperty('contextMessage');
   });
@@ -85,7 +101,8 @@ describe('a notification for a prompt that waits', () => {
     // A panel on a tab behind the front one is not on screen.
     browser.sidePanels.push({ documentUrl: 'chrome-extension://backseat-browser-test/sidepanel.html?tabId=6', windowId: 1 });
     void permissionPrompts.authorize('https://shop.test', 'act', alice, cart).catch(() => undefined);
-    await shown(1);
+    const [notification] = await shown(1);
+    expect(notification).toMatchObject({ title: 'shop.test — Backseat Browser', message: 'Claude Code wants to act' });
   });
 
   it('is not shown while the owner sees a panel: the browser has the focus and a panel is open on its front tab', async () => {
@@ -151,13 +168,30 @@ describe('a notification for a prompt that waits', () => {
   });
 });
 
+describe('a notification that cannot be cleared', () => {
+  it('is cleared the next time a panel is shown, since its record is kept until the clear is done', async () => {
+    const { permissionPrompts, handlePanelRequest } = await load();
+    browser.windowFocused = false;
+    void permissionPrompts.authorize('https://shop.test', 'read', alice, cart).catch(() => undefined);
+    await shown(1);
+    browser.failNotificationClear = true;
+    await handlePanelRequest({ type: 'panel.seen' });
+    await settle();
+    expect(browser.notifications.size).toBe(1);
+    browser.failNotificationClear = false;
+    await handlePanelRequest({ type: 'panel.seen' });
+    await shown(0);
+    expect(permissionPrompts.list()).toHaveLength(1);
+  });
+});
+
 describe('a notification for a value only the owner enters', () => {
   it('names the field and the site, and never the value the owner then enters', async () => {
     const { secretRequests, handlePanelRequest } = await load();
     browser.windowFocused = false;
     const asked = secretRequests.ask({ origin: 'https://shop.test', session: alice, tab: cart, field: { role: 'textbox', name: 'Password' } });
     const [notification] = await shown(1);
-    expect(notification).toMatchObject({ message: 'Claude Code wants you to enter “Password” on shop.test' });
+    expect(notification).toMatchObject({ title: 'shop.test — Backseat Browser', message: 'Claude Code wants you to enter “Password”' });
     expect(notification).not.toHaveProperty('contextMessage');
     const [request] = secretRequests.list();
     await handlePanelRequest({ type: 'panel.secretFill', requestId: request?.id, value: 'hunter2-secret' });
@@ -185,6 +219,8 @@ describe('clicking a notification', () => {
     await vi.waitFor(() => expect(browser.windowUpdates).toEqual([{ id: 101, props: { focused: true } }]));
     expect(browser.tabs.get(7)?.active).toBe(true);
     await shown(0);
+    // A click never answers the prompt: it still waits.
+    expect(permissionPrompts.list()).toHaveLength(1);
   });
 
   it('for a page being opened, brings forward the front tab of the window last used', async () => {
@@ -195,6 +231,52 @@ describe('clicking a notification', () => {
     notificationClicked([...browser.notifications.keys()][0]!);
     expect(browser.sidePanelCalls.find((call) => call.method === 'open')).toEqual({ method: 'open', options: { tabId: 5 } });
     await vi.waitFor(() => expect(browser.windowUpdates).toEqual([{ id: 1, props: { focused: true } }]));
+  });
+
+  it('whose tab is gone brings forward the front tab of the last focused normal window, and opens the panel there', async () => {
+    const { permissionPrompts, notificationClicked } = await load();
+    browser.windowFocused = false;
+    const other = browser.addWindow('normal');
+    browser.addTab({ id: 7, url: 'https://shop.test/other', title: 'Other', active: true, windowId: other });
+    const asked = permissionPrompts.authorize('https://shop.test', 'read', alice, { id: 7, title: 'Other' });
+    await shown(1);
+    // The owner closed the tab, and the window the browser last used is a popup, which is no place for the panel.
+    browser.tabs.delete(7);
+    browser.addWindow('popup', true);
+    const [id] = browser.notifications.keys();
+    notificationClicked(id!);
+    await vi.waitFor(() => expect(browser.windowUpdates).toEqual([{ id: 1, props: { focused: true } }]));
+    expect(browser.sidePanelCalls.find((call) => call.method === 'open')).toEqual({ method: 'open', options: { tabId: 5 } });
+    await shown(0);
+    // A click never answers the prompt: it still waits.
+    expect(permissionPrompts.list()).toHaveLength(1);
+    void asked.catch(() => undefined);
+  });
+
+  it('with no tab of its own (the browser gave none) does the same', async () => {
+    const { permissionPrompts, notificationClicked } = await load();
+    browser.windowFocused = false;
+    void permissionPrompts.authorize('https://shop.test', 'read', alice, { id: -1, title: 'Gone' }).catch(() => undefined);
+    await shown(1);
+    notificationClicked([...browser.notifications.keys()][0]!);
+    await vi.waitFor(() => expect(browser.windowUpdates).toEqual([{ id: 1, props: { focused: true } }]));
+    expect(browser.sidePanelCalls.find((call) => call.method === 'open')).toEqual({ method: 'open', options: { tabId: 5 } });
+    await shown(0);
+    expect(permissionPrompts.list()).toHaveLength(1);
+  });
+
+  it('whose tab is gone, with no window to bring forward, stays up', async () => {
+    const { permissionPrompts, notificationClicked } = await load();
+    browser.windowFocused = false;
+    void permissionPrompts.authorize('https://shop.test', 'read', alice, { id: -1, title: 'Gone' }).catch(() => undefined);
+    await shown(1);
+    // The window closed after the notification was made.
+    browser.noDefaultWindow = true;
+    notificationClicked([...browser.notifications.keys()][0]!);
+    await settle();
+    expect(browser.windowUpdates).toEqual([]);
+    expect(browser.notifications.size).toBe(1);
+    expect(permissionPrompts.list()).toHaveLength(1);
   });
 
   it('leaves a notification that is not Backseat Browser\'s alone', async () => {

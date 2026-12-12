@@ -1,3 +1,5 @@
+import { plainName } from '@backseat-browser/protocol';
+
 import { clientName, promptApproval, secretApproval, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { openPanelOn } from './panel-tab';
 import type { PermissionPrompt } from './permissions';
@@ -33,13 +35,22 @@ export async function notificationsWanted(): Promise<boolean> {
   return stored[NOTIFY_SETTING_KEY] !== false;
 }
 
+/** Most characters of the agent's name a notification shows: the MCP client names itself, up to 80 characters. */
+const WHO_MAX = 32;
+
 /**
- * The text a notification shows: the card's own ask line, with the site's host and no full address or tab title. The
- * system keeps notifications in its own history (and some setups mirror them to a phone), and an address can carry a
- * token in its query or a title a mail subject. No value is ever part of it.
+ * The text a notification shows: the site's host in the title, and in the message who asks and what, as the card's ask
+ * line says it. The site is the title's own words, so no agent name and no cut of a long message can push it out or
+ * stand in for it. The agent's name is the MCP client's own, so it is cleaned as an element's name is (one line, no
+ * hidden or reordering characters, no quote marks) and shortened. There is no full address or tab title: the system keeps
+ * notifications in its own history (and some setups mirror them to a phone), and an address can carry a token in its
+ * query or a title a mail subject. No value is ever part of it.
  */
-export function notificationText(model: ApprovalModel): { message: string } {
-  return { message: [model.ask.who, model.ask.verb, model.ask.subject].filter((part) => part !== undefined && part !== '').join(' ') };
+export function notificationText(model: ApprovalModel): { title: string; message: string } {
+  const who = plainName(model.ask.who ?? '', WHO_MAX);
+  // The card's verb ends in "on" when the site follows it; here the site is in the title.
+  const verb = model.ask.verb.replace(/\s+on$/, '');
+  return { title: `${model.ask.subject} — ${TITLE}`, message: [who, verb].filter((part) => part !== '').join(' ') };
 }
 
 /**
@@ -74,10 +85,16 @@ function panelTabOf(documentUrl: string | undefined): number | undefined {
   }
 }
 
+/** The window last used (a normal one) and its front tab: where a prompt with no tab of its own, or a gone one, goes. */
+async function frontOfLastWindow(): Promise<{ windowId: number; tabId: number | undefined } | undefined> {
+  const window = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => undefined);
+  if (window?.id === undefined) return undefined;
+  return { windowId: window.id, tabId: window.tabs?.find((tab) => tab.active === true)?.id };
+}
+
 /** The tab a prompt with no tab of its own (a page being opened) brings forward: the front tab of the window last used. */
 async function frontTab(): Promise<number | undefined> {
-  const window = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => undefined);
-  return window?.tabs?.find((tab) => tab.active === true)?.id;
+  return (await frontOfLastWindow())?.tabId;
 }
 
 /**
@@ -106,7 +123,6 @@ export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], s
         await chrome.notifications.create(id, {
           type: 'basic',
           iconUrl: chrome.runtime.getURL('/icons/icon-128.png'),
-          title: TITLE,
           ...notificationText(model),
           requireInteraction: true,
         });
@@ -124,8 +140,8 @@ export function clearWaitingNotifications(): Promise<void> {
   queue = queue.then(async () => {
     for (const [id, shown] of known) {
       if (shown === undefined) continue;
-      known.set(id, undefined);
-      await clear(id);
+      // Kept as shown until the system says it is cleared, so a clear that failed is tried again by the next one.
+      if (await clear(id)) known.set(id, undefined);
     }
   }).catch(() => undefined);
   return queue;
@@ -140,22 +156,46 @@ export async function clearStaleNotifications(): Promise<void> {
 /**
  * A click on a notification: its tab comes to the front and the side panel opens on it. Chrome counts the click as a user
  * gesture only while this listener runs, so the panel is asked for before anything is awaited; if Chrome still refuses,
- * the tab and its window come to the front all the same.
+ * the tab and its window come to the front all the same. When the tab is gone (closed, or none was known), the front tab
+ * of the window last used takes its place; the gesture is spent by then, so Chrome may refuse the panel there, but the
+ * window comes forward. The notification is cleared once something was brought forward, and stays when nothing could be.
  */
 export function notificationClicked(id: string): void {
   if (!id.startsWith(PREFIX)) return;
   const tabId = known.get(id)?.tabId;
-  if (known.get(id) !== undefined) known.set(id, undefined);
-  void clear(id);
-  if (tabId === undefined) return;
-  void chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
-  void openPanelOn(tabId).catch(() => undefined);
-  void chrome.tabs
-    .get(tabId)
-    .then(async (tab) => await chrome.windows.update(tab.windowId, { focused: true }))
-    .catch(() => undefined);
+  void (async () => {
+    const found = tabId !== undefined && tabId >= 0 ? await bringTab(tabId) : false;
+    if (found || (await bringFrontTab())) await release(id);
+  })();
 }
 
-async function clear(id: string): Promise<void> {
-  await Promise.resolve(chrome.notifications.clear(id)).catch(() => undefined);
+/** Brings a tab to the front and opens the panel on it. False when the tab is gone. */
+async function bringTab(tabId: number): Promise<boolean> {
+  const updating = chrome.tabs.update(tabId, { active: true });
+  const opened = openPanelOn(tabId).catch(() => undefined);
+  const tab = await updating.catch(() => undefined);
+  if (tab === undefined) return false;
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
+  await opened;
+  return true;
+}
+
+/** Brings the window last used to the front, with the panel on its front tab. False when there is no such window. */
+async function bringFrontTab(): Promise<boolean> {
+  const front = await frontOfLastWindow();
+  if (front === undefined) return false;
+  const opened = front.tabId === undefined ? undefined : openPanelOn(front.tabId).catch(() => undefined);
+  const focused = await chrome.windows.update(front.windowId, { focused: true }).then(() => true, () => false);
+  await opened;
+  return focused;
+}
+
+/** A notification the owner followed: cleared, and no longer one this worker shows. */
+async function release(id: string): Promise<void> {
+  if ((await clear(id)) && known.get(id) !== undefined) known.set(id, undefined);
+}
+
+/** True when the system cleared the notification; false when it did not (an error, or none was there). */
+async function clear(id: string): Promise<boolean> {
+  return await Promise.resolve(chrome.notifications.clear(id)).then((cleared) => cleared === true, () => false);
 }
