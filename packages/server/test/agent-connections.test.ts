@@ -45,7 +45,7 @@ describe('recording connections', () => {
     expect(await again.lastConnected()).toEqual({ t3: '2026-12-01T10:00:00.000Z', codex: '2026-12-01T10:00:00.000Z', claude: '2026-12-01T10:00:00.000Z' });
     await again.record('codex', 'anything');
     expect((await saved()).agents.codex).toBe('2026-12-02T10:00:00.000Z');
-    expect((await stat(join(stateDir, CONNECTIONS_FILE))).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(join(stateDir, CONNECTIONS_FILE))).mode & 0o777).toBe(0o600);
   });
 
   it('ignores an --agent that is no setup agent id and keeps other clients by their cleaned name, at most 20', async () => {
@@ -61,6 +61,30 @@ describe('recording connections', () => {
     expect(names).toHaveLength(20);
     expect(names[0]).toBe('client 0');
     expect(names.at(-1)).toBe('client 19');
+  });
+
+  it('keeps only times as toISOString writes them, and none more than 5 minutes ahead of the clock', async () => {
+    const now = '2026-12-01T10:00:00.000Z';
+    await writeFile(
+      join(stateDir, CONNECTIONS_FILE),
+      JSON.stringify({
+        agents: {
+          claude: '1',
+          codex: '2026',
+          cursor: '2026-12-01T10:00:00Z',
+          windsurf: 'Dec 1 2026',
+          vscode: '2999-01-01T00:00:00.000Z',
+          opencode: '2026-12-01T10:06:00.000Z',
+          gemini: '2026-12-01T10:04:00.000Z',
+          t3: '2026-11-01T10:00:00.000Z',
+        },
+        clients: { 'one': '1', 'two': '2999-01-01T00:00:00.000Z', 'three': '2026-11-01T10:00:00.000Z' },
+      }),
+    );
+    expect(await new AgentConnections(stateDir, fixed(now)).lastConnected()).toEqual({ gemini: '2026-12-01T10:04:00.000Z', t3: '2026-11-01T10:00:00.000Z' });
+    const again = new AgentConnections(stateDir, fixed(now));
+    await again.record('claude', 'x');
+    expect(Object.keys((await saved()).clients)).toEqual(['three']);
   });
 
   it('drops what it cannot trust in the file', async () => {

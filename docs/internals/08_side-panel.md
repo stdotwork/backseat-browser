@@ -286,12 +286,11 @@ files.
 
 Settings → General → Connections lists only the supported MCP clients detected on this machine (Claude Code, Codex,
 Claude Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and T3 Code). A client the panel does not
-know, reported by a newer helper, is not listed. Pressing Add registers `backseat-browser mcp` in that client's user
-config; threads started in the panel do not need it. A client with the entry shows **Connected** and how long ago a
-session from it last connected, with Ready, or, when none has connected since the helper started recording
-([agent connections](./01_architecture.md#agent-connections)), "Added. Restart <client> to use this browser" with no
-badge, since clients read their MCP config when a session starts. With a helper too old to report connections
-(`recordsConnections` absent) the row keeps its earlier "Sessions you start in <client> can use this browser" and Ready
+know, reported by a newer helper, is not listed. Pressing Add registers `backseat-browser mcp --agent <id>` in that client's
+user config; threads started in the panel do not need it. A client with the entry shows **Connected** and how long ago a
+session from it last connected, with Ready; with no time it shows "Added. Restart <client> to use this browser" (clients
+read their MCP config when a session starts) or the earlier "Sessions you start in <client> can use this browser" with
+Ready. Which of the three applies is in [agent connections](./01_architecture.md#agent-connections)
 (`agentStatus` in `lib/agent-status.ts`). The Connections summary counts the clients showing Ready, else the clients with
 the entry ("added"), else the clients found. The panel has no
 Remove button, so it never removes entries itself; Connections shows the command to remove each registered entry

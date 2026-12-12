@@ -77,13 +77,13 @@ export class AgentConnections {
   }
 
   private load(): Promise<ConnectionsFile> {
-    this.loaded ??= readConnections(join(this.stateDir, CONNECTIONS_FILE));
+    this.loaded ??= readConnections(join(this.stateDir, CONNECTIONS_FILE), this.now().getTime());
     return this.loaded;
   }
 }
 
-/** The file as far as it can be trusted: unknown ids, bad times and extra client names are dropped; a missing or broken file is empty. */
-async function readConnections(path: string): Promise<ConnectionsFile> {
+/** The file as far as it can be trusted: unknown ids, bad or future times and extra client names are dropped; a missing or broken file is empty. */
+async function readConnections(path: string, now: number): Promise<ConnectionsFile> {
   const file: ConnectionsFile = { agents: {}, clients: {} };
   let parsed: unknown;
   try {
@@ -95,18 +95,24 @@ async function readConnections(path: string): Promise<ConnectionsFile> {
   const { agents, clients } = parsed as Record<string, unknown>;
   if (typeof agents === 'object' && agents !== null) {
     for (const [id, at] of Object.entries(agents)) {
-      if (isSetupAgent(id) && isTime(at)) file.agents[id] = at;
+      if (isSetupAgent(id) && isTime(at, now)) file.agents[id] = at;
     }
   }
   if (typeof clients === 'object' && clients !== null) {
     const kept = Object.entries(clients)
-      .filter((entry): entry is [string, string] => isTime(entry[1]) && visibleClientName(entry[0]) === entry[0] && entry[0] !== '')
+      .filter((entry): entry is [string, string] => isTime(entry[1], now) && visibleClientName(entry[0]) === entry[0] && entry[0] !== '')
       .slice(-MAX_CLIENT_NAMES);
     for (const [name, at] of kept) file.clients[name] = at;
   }
   return file;
 }
 
-function isTime(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value));
+/** A time as `toISOString` writes it, not more than `FUTURE_TOLERANCE_MS` after `now` (a clock that was set back, or a file edited by hand). */
+function isTime(value: unknown, now: number): value is string {
+  if (typeof value !== 'string' || !ISO_TIME.test(value)) return false;
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && time <= now + FUTURE_TOLERANCE_MS;
 }
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const FUTURE_TOLERANCE_MS = 5 * 60_000;

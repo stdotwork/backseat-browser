@@ -208,7 +208,7 @@ export async function checkProductInstall() {
       return { recorded: setup.recordsConnections, claude: setup.agents.find((agent) => agent.id === 'claude') };
     };
     const beforeConnect = await claudeSetup();
-    assert(beforeConnect.recorded === true && beforeConnect.claude?.registered === true && beforeConnect.claude.lastConnectedAt === undefined, `Before any session, setup said ${JSON.stringify(beforeConnect)}`);
+    assert(beforeConnect.recorded === true && beforeConnect.claude?.registered === true && beforeConnect.claude.tagged === true && beforeConnect.claude.lastConnectedAt === undefined, `Before any session, setup said ${JSON.stringify(beforeConnect)}`);
     // Run the entry's own command: the installed launcher with `mcp`.
     const entryClient = await connectEntry(entry, env);
     // A tool call that finds no browser fails; one that reaches it lists this new session's tabs (none yet).

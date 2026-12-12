@@ -12,7 +12,8 @@ export interface AgentStatus {
 /**
  * The row for one agent. Agents read their MCP config when a session starts, so an entry added while one runs is
  * only used by the next session; until one connects the row says to restart. A helper too old to record connections
- * (`recordsConnections` absent) gets the text from before it did.
+ * (`recordsConnections` absent) gets the text from before it did, and so does an entry that does not name its agent
+ * (`tagged` is not true) and has no time: the helper cannot tell whether a session from it connected.
  */
 export function agentStatus(agent: SetupAgent | undefined, name: string, recordsConnections: boolean, now: number = Date.now()): AgentStatus {
   if (agent === undefined) return { text: 'Waiting for the helper', ready: false, add: false };
@@ -23,9 +24,13 @@ export function agentStatus(agent: SetupAgent | undefined, name: string, records
   }
   if (!recordsConnections) return { text: `Sessions you start in ${name} can use this browser`, ready: true, add: false };
   const at = agent.lastConnectedAt === undefined ? Number.NaN : Date.parse(agent.lastConnectedAt);
-  if (Number.isNaN(at)) return { text: `Added. Restart ${name} to use this browser`, ready: false, add: false };
-  return { text: `Connected ${sinceText(at, now)}`, ready: true, add: false };
+  if (!Number.isNaN(at) && at <= now + CLOCK_SKEW_MS) return { text: `Connected ${sinceText(at, now)}`, ready: true, add: false };
+  if (agent.tagged !== true) return { text: `Sessions you start in ${name} can use this browser`, ready: true, add: false };
+  return { text: `Added. Restart ${name} to use this browser`, ready: false, add: false };
 }
+
+/** A time this far ahead of the panel's clock is still "just now"; one further ahead is not a time a session connected. */
+export const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** In a sentence, unlike the compact `timeAgo` of lists ("5m"): "just now", "5 min ago", "2 hours ago", "yesterday", "3 days ago", or the date for anything older than a week. */
 export function sinceText(at: number, now: number = Date.now()): string {

@@ -5,7 +5,7 @@ import type { Agents } from './agents/conversations.js';
 import { findExecutable } from './agents/locate.js';
 import { findT3Environment } from './agents/t3-environment.js';
 import { homeDirectoryOf } from './helper-layout.js';
-import { agentConfigPath, hasAgentServer, installAgent, isAgentFound, type Agent } from './install.js';
+import { agentConfigPath, agentEntry, installAgent, isAgentFound, type Agent } from './install.js';
 import type { McpCommand } from './install-config.js';
 
 export interface SetupOptions {
@@ -43,11 +43,13 @@ export class Setup {
       Promise.all(
         SETUP_AGENTS.map(async (id) => {
           const lastConnectedAt = connected[id];
+          // A config that cannot be read or parsed has no entry Backseat Browser could rely on.
+          const entry = await agentEntry(id, agentConfigPath(id, home, env, platform)).catch(() => undefined);
           return {
             id,
             found: await isAgentFound(id, home, env, detectOptions),
-            // A config that cannot be read or parsed has no entry Backseat Browser could rely on.
-            registered: await hasAgentServer(id, agentConfigPath(id, home, env, platform)).catch(() => false),
+            registered: entry !== undefined,
+            ...(entry === undefined ? {} : { tagged: entry.tagged }),
             ...(lastConnectedAt === undefined ? {} : { lastConnectedAt }),
           };
         }),

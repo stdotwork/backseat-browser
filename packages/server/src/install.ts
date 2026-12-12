@@ -22,9 +22,11 @@ import {
   CODEX_SERVER_NAME,
   addCodexServer,
   addJsonServer,
+  codexServerArgs,
   ensureCodexToolTimeout,
   findCodexServerRange,
   hasJsonServer,
+  jsonServerArgs,
   removeCodexServer,
   removeJsonServer,
   type JsonConfigFormat,
@@ -385,11 +387,21 @@ async function editAgentConfig(
 
 /** True when the agent's user config already holds the `backseat-browser` MCP entry. It reads the file; it starts no agent command. */
 export async function hasAgentServer(agent: Agent, configPath: string): Promise<boolean> {
+  return (await agentEntry(agent, configPath)) !== undefined;
+}
+
+/**
+ * The agent's `backseat-browser` entry as far as setup needs it, or `undefined` when there is none. `tagged` is true when
+ * the entry's arguments hold `--agent <this agent's id>`: an entry from an older setup lacks it, and sessions from most
+ * agents then cannot be told from other clients. It reads the file; it starts no agent command.
+ */
+export async function agentEntry(agent: Agent, configPath: string): Promise<{ tagged: boolean } | undefined> {
   const spec = AGENT_SPECS[agent];
   const source = await readOptional(configPath);
-  if (source === undefined) return false;
-  if (spec.format === 'codex') return findCodexServerRange(source) !== undefined;
-  return hasJsonServer(source, spec.format, spec.name);
+  if (source === undefined) return undefined;
+  if (!(spec.format === 'codex' ? findCodexServerRange(source) !== undefined : hasJsonServer(source, spec.format, spec.name))) return undefined;
+  const args = spec.format === 'codex' ? codexServerArgs(source) : jsonServerArgs(source, spec.format, spec.name);
+  return { tagged: args?.some((arg, index) => arg === '--agent' && args[index + 1] === agent) ?? false };
 }
 
 /** `codex mcp add` takes no timeout option, so the key goes into the table it wrote, and nothing else in the file changes. */

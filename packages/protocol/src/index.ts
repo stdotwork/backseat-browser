@@ -468,6 +468,8 @@ export interface SetupStatus {
     found: boolean;
     /** The `backseat-browser` MCP entry is in that agent's user config. */
     registered: boolean;
+    /** That entry names its agent (`--agent <id>` in its arguments); absent when there is no entry. An entry from an older setup lacks it. */
+    tagged?: boolean;
     /** When a session from this agent last connected to the helper (ISO 8601); absent when none has. */
     lastConnectedAt?: string;
   }>;

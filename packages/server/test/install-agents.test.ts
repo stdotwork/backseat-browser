@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { agentConfigPath, findAgents, hasAgentServer, installAgent, uninstallAgent } from '../src/install.js';
+import { agentConfigPath, agentEntry, findAgents, hasAgentServer, installAgent, uninstallAgent } from '../src/install.js';
 import { addCodexServer, addJsonServer } from '../src/install-config.js';
 
 const server = { command: '/h/backseat-browser', args: ['mcp'] };
@@ -79,7 +79,7 @@ describe('adding and removing Codex', () => {
     const result = await installAgent({ agent: 'codex', home, env: env({ CODEX_HOME: codexHome }), server });
     expect(result).toEqual({ agent: 'codex', configPath: join(codexHome, 'config.toml'), method: 'file' });
     const entry = tables(await readFile(join(codexHome, 'config.toml'), 'utf8'))['backseat-browser'];
-    expect(entry).toEqual({ command: '/h/backseat-browser', args: ['mcp'], tool_timeout_sec: 330 });
+    expect(entry).toEqual({ command: '/h/backseat-browser', args: ['mcp', '--agent', 'codex'], tool_timeout_sec: 330 });
     const removed = await uninstallAgent({ agent: 'codex', home, env: env({ CODEX_HOME: codexHome }) });
     expect(removed.removed).toBe(true);
     expect(tables(await readFile(join(codexHome, 'config.toml'), 'utf8'))['backseat-browser']).toBeUndefined();
@@ -226,6 +226,29 @@ describe('the entry names its agent', () => {
 
       expect((await uninstallAgent({ agent, home, env: testEnv, platform: 'linux' })).removed).toBe(true);
       expect(await hasAgentServer(agent, configPath)).toBe(false);
+    }
+  });
+
+  it('tells an entry that names its agent from one that does not, in every config format', async () => {
+    const testEnv = { HOME: home, PATH: '', XDG_CONFIG_HOME: join(home, '.config') };
+    const old = { command: '/h/backseat-browser', args: ['mcp'] };
+    for (const agent of ['claude', 'codex', 'claude-desktop', 'cursor', 'windsurf', 'vscode', 'opencode', 'gemini', 'antigravity', 't3'] as const) {
+      const configPath = agentConfigPath(agent, home, testEnv, 'linux');
+      expect(await agentEntry(agent, configPath)).toBeUndefined();
+      await mkdir(join(configPath, '..'), { recursive: true });
+      const format = agent === 'codex' ? undefined : agent === 'claude' ? 'claude' : agent === 'vscode' ? 'vscode' : agent === 'opencode' ? 'opencode' : 'mcpServers';
+      const write = async (args: string[]): Promise<void> => {
+        const entry = { ...old, args };
+        await writeFile(configPath, format === undefined ? addCodexServer('', entry) : addJsonServer('{}', entry, format));
+      };
+      await write(['mcp']);
+      expect(await agentEntry(agent, configPath), `${agent}: an entry from before the flag`).toEqual({ tagged: false });
+      await write(['mcp', '--agent', agent === 'cursor' ? 'codex' : 'cursor']);
+      expect(await agentEntry(agent, configPath), `${agent}: an entry that names another agent`).toEqual({ tagged: false });
+      await write(['mcp', '--agent']);
+      expect(await agentEntry(agent, configPath), `${agent}: a flag without its value`).toEqual({ tagged: false });
+      await installAgent({ agent, home, env: testEnv, server, platform: 'linux' });
+      expect(await agentEntry(agent, configPath), `${agent}: an entry setup wrote`).toEqual({ tagged: true });
     }
   });
 

@@ -40,6 +40,10 @@ Open **Settings → General → Connections** and find the agent under "Your own
 - **Added. Restart … to use this browser**: the entry is there, but no session from that agent has connected since.
   Agents read their MCP servers when a session starts, so quit the agent and start a new session; a session that was
   already running keeps the tools it started with. In T3 Code, start a new thread.
+- **Sessions you start in … can use this browser**, with Ready: the entry is there, but an older `setup` wrote it
+  without the agent's name, so Backseat Browser cannot tell whether a session from that agent has connected. It
+  may work already. To see when a session connects, run `setup` again: it rewrites the entry with the agent's name, and
+  the row then shows one of the other lines.
 - **Connected … ago**: a session from that agent did get the tools at that time. If the agent you are talking to still
   has none, it is an older session, or it was started some other way (another config folder, another profile); start a
   new one.

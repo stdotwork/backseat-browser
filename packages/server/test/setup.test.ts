@@ -41,7 +41,7 @@ describe('setup status', () => {
     await mkdir(join(home, '.cursor'), { recursive: true });
     const status = await new Setup({ env, server, agents: probe({ state: 'stopped' }), find: found('claude', 'codex'), platform: 'linux' }).status();
     expect(status.agents.map((a) => a.id)).toEqual([...SETUP_AGENTS]);
-    expect(status.agents.find((a) => a.id === 'claude')).toEqual({ id: 'claude', found: true, registered: true });
+    expect(status.agents.find((a) => a.id === 'claude')).toEqual({ id: 'claude', found: true, registered: true, tagged: false });
     expect(status.agents.find((a) => a.id === 'codex')).toEqual({ id: 'codex', found: true, registered: false });
     expect(status.agents.find((a) => a.id === 'cursor')).toEqual({ id: 'cursor', found: true, registered: false });
     expect(status.agents.find((a) => a.id === 'vscode')).toEqual({ id: 'vscode', found: false, registered: false });
@@ -107,7 +107,7 @@ describe('adding one agent', () => {
     const setup = new Setup({ env, server, agents: probe({ state: 'missing' }), find: found('claude', 'codex'), platform: 'linux' });
     const status: SetupStatus = await setup.addAgent('codex');
     expect(status.agents.find((a) => a.id === 'claude')).toEqual({ id: 'claude', found: true, registered: false });
-    expect(status.agents.find((a) => a.id === 'codex')).toEqual({ id: 'codex', found: true, registered: true });
+    expect(status.agents.find((a) => a.id === 'codex')).toEqual({ id: 'codex', found: true, registered: true, tagged: true });
     expect(await readFile(join(home, '.codex', 'config.toml'), 'utf8')).toBe(
       '[mcp_servers.backseat-browser]\ncommand = "/usr/bin/node"\nargs = ["/x/cli.js", "mcp", "--agent", "codex"]\ntool_timeout_sec = 330\n',
     );
@@ -166,6 +166,19 @@ describe('adding one agent', () => {
 });
 
 describe('setup status and connections', () => {
+  it('says per registered agent whether its entry names that agent', async () => {
+    // Cursor's entry is from an older setup (no --agent); Claude Code's names Claude Code; Codex's names another agent.
+    await mkdir(join(home, '.cursor'), { recursive: true });
+    await writeFile(join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'backseat-browser': { command: 'x', args: ['mcp'] } } }));
+    await writeFile(join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'backseat-browser': { type: 'stdio', command: 'x', args: ['mcp', '--agent', 'claude'], env: {} } } }));
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await writeFile(join(home, '.codex', 'config.toml'), '[mcp_servers.backseat-browser]\ncommand = "x"\nargs = ["mcp", "--agent", "cursor"]\n');
+    const status = await new Setup({ env, server, agents: probe({ state: 'missing' }), find: found(), platform: 'linux' }).status();
+    const tagged = Object.fromEntries(status.agents.map((a) => [a.id, a.tagged]));
+    expect(tagged).toMatchObject({ cursor: false, claude: true, codex: false });
+    expect(tagged.windsurf).toBeUndefined();
+  });
+
   it('gives each agent its last connection and says that connections are recorded', async () => {
     const connections = new AgentConnections(join(root, 'state'), () => new Date('2026-12-01T10:00:00.000Z'));
     await connections.record('t3', 'claude-code');

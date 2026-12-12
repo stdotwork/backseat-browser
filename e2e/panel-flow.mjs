@@ -625,8 +625,8 @@ async function runT3Flow() {
   }
 }
 
-/** A row with the entry: Ready once a session from that agent connected, else the line asking for a restart. */
-const ADDED = /^Ready$|^Added\. Restart /;
+/** A row just after Add, before any session from that agent: the line asking for a restart. */
+const ADDED = /^Added\. Restart /;
 
 /** Settings → Connections: Add for Claude Code and Codex, when each is found, then back to the screen before. */
 async function addAgentsInSettings(panelPage) {
