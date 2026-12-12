@@ -192,11 +192,17 @@ For current behaviour, module paths and commands, see the [docs index](./README.
 - **Test browsers are left alone.** Setup also serves browsers running with their own `--user-data-dir`, but not
   headless ones or profiles under a temporary folder, which belong to test runs. A folder the user names is always
   served.
+- **Setup trusts only this user's browser processes.** A browser process's program name is set by whoever starts it, so
+  `setup` takes a profile folder from a process only when the process belongs to the user running it (and only an
+  absolute folder), and writes the manifest only into a real `NativeMessagingHosts` folder of that user without
+  following a link. Another local user can then neither make `setup` write into a file of this user nor stop it; a
+  profile it refuses costs one output line, not the run. The price: a `NativeMessagingHosts` folder that is a symbolic
+  link (a dotfiles manager's) is skipped rather than followed.
 - **Until the package is published, the panel shows a test command.** One constant (`HELPER_CHANNEL` in
   `packages/extension/src/helper-command.ts`) chooses between the product command and a script that downloads
   the packed helper from a GitHub prerelease and runs the same `setup`. Plain `npx <tarball url>` was rejected for
-  the test build because `npx` caches by address and would not fetch a refreshed file. Windows has no test
-  script yet; the product command works there.
+  the test build because `npx` caches by address and would not fetch a refreshed file. Windows has its own
+  script, `scripts/install-test-build.ps1`, which does the same in PowerShell.
 
 ## Permissions and trust model
 

@@ -120,9 +120,12 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
   await chmod(layout.hostLauncher, 0o755).catch(() => undefined);
   say(`Installed Backseat Browser ${options.version} in ${layout.root}`);
 
-  const registrations = await applyRegistrations(plan, layout.hostLauncher, options.run);
+  const registrations = await applyRegistrations(plan, layout.hostLauncher, options.run, {
+    skipped: (entry, reason) => say(`Skipped the browser link: ${entry.manifestPath} (${reason})`),
+  });
   for (const entry of registrations) say(`Registered the browser link: ${entry.kind === 'registry' ? entry.key : entry.manifestPath}`);
-  if (registrations.length === 0) say(NO_BROWSER);
+  // With a plan but nothing written, the lines above say why; "no browser found" would be wrong.
+  if (plan.length === 0) say(NO_BROWSER);
 
   const marker: InstallMarker = {
     name: 'backseat-browser',
