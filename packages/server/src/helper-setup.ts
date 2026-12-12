@@ -248,7 +248,8 @@ async function sameContent(left: string, right: string): Promise<boolean> {
   }
 }
 
-async function readMarker(path: string): Promise<InstallMarker | undefined> {
+/** What setup recorded, or undefined when the file is missing or is not a Backseat Browser marker. */
+export async function readMarker(path: string): Promise<InstallMarker | undefined> {
   try {
     const value: unknown = JSON.parse(await readFile(path, 'utf8'));
     if (!isRecord(value) || value.name !== 'backseat-browser' || !Array.isArray(value.registrations)) return undefined;
