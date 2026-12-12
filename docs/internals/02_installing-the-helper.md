@@ -90,6 +90,37 @@ bundler):
 - With no browser link written, `setup` says how to name one (`--browser`, `--user-data-dir`) and exits 1. `--help`,
   `-h` and `help` print usage and exit 0, for the program and for each command.
 
+## What `status` does
+
+`backseat-browser status` says what is installed and what is connected, for an agent that has no browser tools. It
+prints one fact per line (`statusLines` in `packages/server/src/status.ts`):
+
+- The helper: the program's version (`development build` when it runs from a checkout), the helper folder and, when the
+  installed version differs, that version. The folder and version come from `install.json`; without it (or with a file
+  that is not Backseat Browser's) it says the helper is not installed, names the setup command and exits 1. Every other
+  case exits 0, so a script can tell "not installed" from the rest.
+- The background program: running or not. It counts as running when `daemon.json` names a daemon that answers an
+  authenticated health check with that file's token, as `setup` and the MCP server decide, so a file left by a daemon
+  that is gone says "not running". A running one that is not the installed helper's version or protocol version gets a
+  line saying to run `setup` again, which stops the older one (`status` does not stop anything; a rebuild that keeps the
+  version number is not noticed, as `setup` compares the program's bytes and `status` does not).
+- The browsers: asked of a running daemon with the control `status` method over its WebSocket, which needs no session
+  ([sessions](./07_sessions-and-permissions.md#sessions)), so the question registers nothing and records no connection.
+  It names each connected browser and its tab count, or says none is connected, and says why the extension was refused
+  when the daemon saw that in the last minute. A daemon that speaks another protocol version is not asked. With no
+  daemon running it says no browser is connected: the browser starts the daemon when it is open with Backseat Browser turned
+  on (the extension's service worker asks the native host at startup and on every reconnect), so with no daemon the
+  browser is closed, the extension is off, or the browser cannot start the helper (the side panel says why).
+- The agents: one line for each agent `setup` knows that is found on this machine or has the entry, from the same
+  detection as `setup.status` (`agentRows` in `setup.ts`: config files and a lookup of executables, no agent command
+  runs) and the last-connection times in `agent-connections.json`, read directly. The wording follows the side panel's
+  Connections row (see [agent connections](./01_architecture.md#agent-connections)); a time older than a week is a date.
+
+`--json` prints the same data as one object (`StatusReport`: `helper`, `daemon`, `browsers`, `agents`) with no
+tokens, no environment and no paths other than the helper folder; a version of `null` is a development build.
+`status` writes nothing and starts nothing. Run on Linux only; macOS and Windows were not checked (it uses the
+same path and state helpers as `setup`).
+
 ## Finding the helper while the browser runs
 
 A browser reads the native host manifest again on every `sendNativeMessage`, so a helper installed while the browser

@@ -684,6 +684,8 @@ export interface ControlStatusResponse {
   ok: true;
   result: {
     browsers: BrowserStatus[];
+    /** Why the extension's last connection was refused (another protocol version), while that is still recent. Absent when none was. */
+    browserRefused?: string;
   };
 }
 

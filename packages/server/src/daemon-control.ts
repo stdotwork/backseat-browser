@@ -54,10 +54,16 @@ export interface ControlState {
 /** How long a refused extension connection is still named in a tool call's error. */
 const REFUSAL_SHOWN_MS = 60_000;
 
+/** Why the extension's last connection was refused, while that is recent enough to name; undefined otherwise. */
+export function shownRefusal(refused: ControlState['browserRefused'], now = Date.now()): string | undefined {
+  return refused !== undefined && now - refused.at <= REFUSAL_SHOWN_MS ? refused.reason : undefined;
+}
+
 /** The error for a tool call with no browser: why the extension could not connect, when the daemon saw it refused. */
 export function noBrowserError(refused: ControlState['browserRefused'], now = Date.now()): string {
-  if (refused !== undefined && now - refused.at <= REFUSAL_SHOWN_MS) {
-    return `No browser is connected: the Backseat Browser extension tried and was refused. ${refused.reason} Ask the owner to update Backseat Browser.`;
+  const reason = shownRefusal(refused, now);
+  if (reason !== undefined) {
+    return `No browser is connected: the Backseat Browser extension tried and was refused. ${reason} Ask the owner to update Backseat Browser.`;
   }
   return 'No browser is connected. Open the browser with the Backseat Browser extension.';
 }
@@ -152,12 +158,14 @@ export function handleControlMessage(
     return;
   }
   if (request.method === 'status') {
+    // Needs no session: `backseat-browser status` asks over a connection that never registers one.
+    const refused = shownRefusal(control.browserRefused);
     const response: ControlResponse = {
       type: 'control.response',
       protocolVersion: PROTOCOL_VERSION,
       requestId: request.requestId,
       ok: true,
-      result: { browsers: [...browsers.values()].map((connection) => connection.status) },
+      result: { browsers: [...browsers.values()].map((connection) => connection.status), ...(refused === undefined ? {} : { browserRefused: refused }) },
     };
     webSocket.send(JSON.stringify(response));
     return;

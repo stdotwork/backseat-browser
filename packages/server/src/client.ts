@@ -9,6 +9,7 @@ import {
   type ControlCancelMessage,
   type ControlEvent,
   type ControlRequest,
+  type BrowserStatus,
   type ControlResponse,
   type ElicitedDecision,
   type SetupAgent,
@@ -356,6 +357,51 @@ export async function daemonIsHealthy(state: DaemonState): Promise<boolean> {
     return typeof body === 'object' && body !== null && (body as Record<string, unknown>).ok === true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Asks a running daemon which browsers are connected, with the control token from `daemon.json` and the `status`
+ * method. That method needs no session: this connection never sends `session.register`, so the daemon issues no session,
+ * records no agent connection and starts nothing. It throws when the daemon does not answer in time.
+ */
+export async function askDaemonStatus(state: DaemonState, timeoutMs = CONTROL_TIMEOUT_MS): Promise<{ browsers: BrowserStatus[]; browserRefused?: string }> {
+  const socket = new WebSocket(`ws://127.0.0.1:${state.port}/`, { headers: { authorization: `Bearer ${state.token}` } });
+  const requestId = randomUUID();
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('The background program did not answer')), timeoutMs);
+      const fail = (error: Error): void => {
+        clearTimeout(timer);
+        reject(error);
+      };
+      socket.once('error', fail);
+      socket.once('close', () => fail(new Error('The background program closed the connection')));
+      socket.once('open', () => {
+        const request: ControlRequest = { type: 'control.request', protocolVersion: PROTOCOL_VERSION, requestId, method: 'status' };
+        socket.send(JSON.stringify(request), (error?: Error | null) => {
+          if (error !== undefined && error !== null) fail(error);
+        });
+      });
+      socket.on('message', (data) => {
+        let response: ControlResponse;
+        try {
+          response = JSON.parse(data.toString()) as ControlResponse;
+        } catch {
+          return;
+        }
+        if (response.type !== 'control.response' || response.requestId !== requestId) return;
+        clearTimeout(timer);
+        if (!response.ok) reject(new Error(response.error));
+        else if (!('browsers' in response.result) || !Array.isArray(response.result.browsers)) reject(new Error('The background program returned an unexpected reply'));
+        else {
+          const { browsers, browserRefused } = response.result;
+          resolve({ browsers, ...(typeof browserRefused === 'string' ? { browserRefused } : {}) });
+        }
+      });
+    });
+  } finally {
+    socket.terminate();
   }
 }
 
