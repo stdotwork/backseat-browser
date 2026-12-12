@@ -57,6 +57,64 @@ leaves the field as it was. `read` prints such an input as one field with its va
 `e14 inputtime "Delivery time" value="19:30"`, without the hour, day or year spinbuttons and the picker button the
 browser draws inside it (`VALUE_ONLY_CHILDREN` in `format.ts`).
 
+## Typing text
+
+A `fill`, and a `type` with a ref, put their text into the field in the same page call that focuses it
+(`SET_VALUE_IN` in `field-values.ts`, sent by `setFieldValue` in `actions.ts`), not as browser input afterwards.
+`Input.insertText` goes to whichever frame holds the focus when it arrives, and a frame of another site runs in a
+process of its own, so its script can take the focus between two commands. Replaying the commands `fill` used to send
+(focus, select, `Input.insertText`) in headless Chromium, a frame of another site that focused its own input again 0 ms
+after losing the focus got the text in 20 fills out of 20, and one that took the focus every 1 ms got it in 2 of 20.
+The page call runs as one task of the field's page, and the insert edits that document only: with the shipped page
+function in its place, the same two frames got the text in 0 of 20 and the field got it in 20 of 20.
+
+The call, with `userGesture` set:
+
+1. focuses the field (a `type` types at the caret). A `fill` selects what the field holds in a call of its own just before, so
+   the page sees the selection first: an editor such as Draft.js or CKEditor 5 takes its selection from the document on
+   `selectionchange`, which the browser sends once the call that changed it has ended, and an editor that has not seen
+   the selection puts the text in at its old caret instead of over what was selected;
+2. checks that the field takes text: an input of type `text`, `search`, `url`, `tel`, `email`, `password` or
+   `number`, or a textarea, that is not read-only or disabled, or editable content; when the ref'd element does not (a
+   `div` with a role and a `tabindex` that hands the focus to an input inside it), the text goes into the element that
+   holds the focus after the focus call, if that one takes text and is a descendant of the ref'd element in the same
+   document (found through open shadow roots, and from inside a closed one, but not into a closed root of the ref'd
+   element, which the page cannot see into), and any other focus, a sibling or a frame, fails the step;
+3. checks that the field is the focused element of its document, through any shadow roots, open or closed;
+4. sends `beforeinput` and `textInput`, as typing does, and stops there when a handler of the page cancels one, because
+   the page put the text in itself;
+5. checks the focus again, since those handlers may have moved it, and inserts the text with
+   `document.execCommand('insertText')`, which sends a trusted `input` event, so a framework such as React takes the
+   change as typing.
+
+`userGesture` gives the page the user activation that typing gives it, so a form a script sends into a new tab after
+the change still opens one. `execCommand` alone gives none, and the browser blocks that tab.
+
+When a check fails or the browser does not take the text, nothing is typed and the step fails with one of these lines,
+none of which quotes the text: `e8 lost the focus before the text went in, so nothing was typed: the page or a frame in
+it moved the focus. Read the page and try again.`, `e8 does not take typed text (it is not a text field, or it is
+read-only or disabled), so nothing was typed.` or `The browser did not take the text for e8, so nothing was typed.`
+The step is not tried again.
+
+A `fill` with empty text selects what the field holds in that call, then sends Backspace as a key press. A `type`
+without a ref and a `press` go to whatever holds the focus, by design, as `Input.insertText` and key events. A value
+only the owner enters never goes that way: `convertStep` takes `secret` only on a `fill`, which always has a ref.
+
+### Not covered
+
+- The Backspace of an empty `fill`, a `type` without a ref and a `press` are browser input: a frame of another site
+  that took the focus gets them.
+- `beforeinput` and `textInput` are sent from script, so their `isTrusted` is false; a page that ignores untrusted
+  events gets the text from the insert alone. No key events are sent, as `Input.insertText` sent none.
+- An element that does not take text (a checkbox, a `div` with `tabindex`) fails the step unless the page cancels
+  `beforeinput` or `textInput` on it, or it hands the focus to a field inside it (step 2). `Input.insertText` used to type wherever the document's selection was, which in
+  headless Chromium was another field.
+- Not checked: a browser window that is not in focus (headless Chromium reports every page as focused), and rich-text
+  editors such as Lexical, ProseMirror, Slate or Draft.js. Checked in headless Chromium with the shipped page function:
+  text, password, `maxlength` and React 19 controlled inputs, a textarea, editable content, a field whose
+  `beforeinput` handler inserts the text itself, and fields in a closed shadow root and in a same-origin frame.
+  `pnpm e2e` checks the focus-taking frame through the real tools (`e2e/checks-real-use.mjs`).
+
 ## `run_js`
 
 `run_js` evaluates an expression or async function body in the page for cases the structured tools do not cover.

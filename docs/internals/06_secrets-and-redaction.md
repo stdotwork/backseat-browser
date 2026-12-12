@@ -28,9 +28,11 @@ How the card is drawn and answered is in [side panel](./08_side-panel.md#approva
 
 ### Typing the value
 
-The panel sends the value to the service worker (`panel.secretFill`), which types it as `fill` does (focus, select
-what the field holds, `Input.insertText`, or the setter of a drawn input), after the step's own checks run on the page
-as it is then. Before typing it, the value is remembered as a secret of the tab (`rememberSecrets`) and the field's
+The panel sends the value to the service worker (`panel.secretFill`), which types it as `fill` does, after the step's
+own checks run on the page as it is then: in one page call that focuses the field, selects what it holds and inserts
+the value only while the field holds the focus, or through the setter of a drawn input. It is never sent as browser
+input, which a frame of another site that took the focus would get; when the field lost the focus, nothing is typed and
+the step fails ([typing text](./05_actions.md#typing-text)). Before typing it, the value is remembered as a secret of the tab (`rememberSecrets`) and the field's
 node as one the owner filled (`noteOwnerFilled` in `page.ts`), which a read of that document redacts whatever kind of
 field it is, so a value of under four characters in a plain text field is hidden on that field's line too. Anywhere
 else (another node, a title, an address, a dialog's message) only a value of four characters or more is taken out, as

@@ -194,6 +194,24 @@ const pages = (otherSite) => ({
      <script>const d = blank.contentDocument; d.open(); d.write('<!doctype html><body contenteditable><p>editor text</p></body>'); d.close();</script>`,
   ),
   '/secret': page('Secret', '<p>OTHER-ORIGIN-SECRET</p>'),
+  // A frame of another site (localhost, so the browser runs it in a process of its own) with an input that takes the
+  // focus on load and tells the page what reached it. With `?steal` it takes the focus back whenever it loses it.
+  '/focus-frame': '<!doctype html><html lang="en"><body><input id="t" aria-label="Frame input"><script>const t = document.getElementById("t"); t.addEventListener("input", () => parent.postMessage({ stolen: t.value }, "*")); if (location.search === "?steal") t.addEventListener("blur", () => setTimeout(() => t.focus(), 0)); t.focus();</script></body></html>',
+  // A login form beside that frame, which takes the focus back.
+  '/focus-thief': page(
+    'Focus thief',
+    `<label>Name <input name="name" type="text"></label><label>Password <input name="password" type="password"></label>
+     <iframe id="fr" title="other site" src="${otherSite.replace('127.0.0.1', 'localhost')}/focus-frame?steal"></iframe>
+     <script>window.stolen = ''; addEventListener('message', (event) => { if (typeof event.data?.stolen === 'string') window.stolen = event.data.stolen; });</script>`,
+  ),
+  // A form whose fields hand the focus to that frame as soon as they get it.
+  '/focus-handoff': page(
+    'Focus handoff',
+    `<label>Name <input name="name" type="text" value="before"></label><label>Password <input name="password" type="password"></label>
+     <iframe id="fr" title="other site" src="${otherSite.replace('127.0.0.1', 'localhost')}/focus-frame"></iframe>
+     <script>window.stolen = ''; addEventListener('message', (event) => { if (typeof event.data?.stolen === 'string') window.stolen = event.data.stolen; });
+       for (const field of document.querySelectorAll('input')) field.addEventListener('focus', () => fr.focus());</script>`,
+  ),
 });
 
 export async function checkRealUse() {
@@ -740,6 +758,65 @@ export async function checkRealUse() {
       const leaked = sent.filter((message) => holds(message, SECRET) || message.includes(`"${SHORT}"`));
       assert(leaked.length === 0, `the extension sent the owner's value to the daemon:\n${leaked.join('\n').slice(0, 2000)}`);
       console.log(`Real use: ${sent.length} messages to the daemon and ${replies.length} replies carry neither value the owner entered`);
+    });
+
+    await check('text a fill types never reaches a frame of another site that takes the focus', async () => {
+      const SECRET = 'Owner-Focus-7Qp!';
+      const ownerFills = async (pending, value) => {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          const state = await browser.panel({ type: 'panel.state' });
+          if (state.secrets?.length > 0) {
+            await browser.panel({ type: 'panel.secretFill', requestId: state.secrets[0].id, value });
+            return await pending;
+          }
+          await sleep(100);
+        }
+        throw new Error('no card asked the owner for the value');
+      };
+      const stolen = async (tab) => {
+        // The frame posts what reached it; give the message time to arrive.
+        await sleep(300);
+        return await js(tab, 'window.stolen');
+      };
+
+      // The frame takes the focus back on a timer each time it loses it: the text still goes into the field.
+      // In front, as the owner watching the agent has it: focus moves between frames only in a page that has it.
+      const tab = await open('/focus-thief');
+      assert(!(await call('tabs', { action: 'switch', tab })).error, 'switch to the focus thief');
+      await sleep(300);
+      const first = await read(tab);
+      const filled = await act(tab, { action: 'fill', ref: refFor(first.text, 'textbox "Name"'), text: 'Ada Lovelace' });
+      const tookName = await stolen(tab);
+      assert(tookName === '""', `the frame of another site got the typed name: ${tookName}`);
+      assert(!filled.error, `fill beside the frame: ${filled.text}`);
+      assert((await js(tab, 'document.querySelector("input[name=name]").value')) === '"Ada Lovelace"', 'the name did not reach its field');
+      const owner = await ownerFills(call('act', { tab, steps: [{ action: 'fill', ref: refFor(first.text, 'textbox "Password"'), secret: true }] }), SECRET);
+      assert(!owner.error && !owner.text.includes(SECRET), `the owner's fill beside the frame:\n${owner.text}`);
+      assert((await js(tab, `document.querySelector("input[name=password]").value === ${JSON.stringify(SECRET)}`)) === 'true', 'the owner\'s value did not reach its field');
+      const took = await stolen(tab);
+      assert(took === '""', `the frame of another site got typed text: ${took.includes('Owner-Focus') ? '<the owner\'s value>' : took}`);
+
+      // The page hands the focus to the frame as the field gets it: the step fails and nothing is typed anywhere.
+      const handoff = await open('/focus-handoff');
+      assert(!(await call('tabs', { action: 'switch', tab: handoff })).error, 'switch to the focus handoff');
+      await sleep(300);
+      const blank = await read(handoff);
+      const refused = await act(handoff, { action: 'fill', ref: refFor(blank.text, 'textbox "Name"'), text: 'HANDOFF-VALUE-1' });
+      const tookHanded = await stolen(handoff);
+      assert(tookHanded === '""', `the frame of another site got the typed name: ${tookHanded}`);
+      assert(refused.error && refused.text.includes('lost the focus before the text went in, so nothing was typed'), `fill handed to the frame:\n${refused.text}`);
+      const ownerRefused = await ownerFills(
+        call('act', { tab: handoff, steps: [{ action: 'fill', ref: refFor(blank.text, 'textbox "Password"'), secret: true }] }),
+        SECRET,
+      );
+      assert(ownerRefused.error && ownerRefused.text.includes('nothing was typed') && !ownerRefused.text.includes(SECRET), `the owner's fill handed to the frame:\n${ownerRefused.text}`);
+      assert((await js(handoff, 'document.querySelector("input[name=name]").value')) === '"before"', 'the field changed although the step failed');
+      assert((await js(handoff, 'document.querySelector("input[name=password]").value')) === '""', 'the password field changed although the step failed');
+      const handedTook = await stolen(handoff);
+      assert(handedTook === '""', `the frame of another site got typed text: ${handedTook.includes('Owner-Focus') ? '<the owner\'s value>' : handedTook}`);
+      // Their frames take the focus whenever they can: close them before the next checks.
+      await call('tabs', { action: 'close', tab });
+      await call('tabs', { action: 'close', tab: handoff });
     });
 
     await check('a password the page sends in its address stays out of the title and address a reply shows', async () => {

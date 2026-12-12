@@ -4,6 +4,7 @@ import type { ActStep, PageActionResult } from '@backseat-browser/protocol';
 
 import { actOnPage, type AskSecret } from '../src/actions';
 import { documentEpoch, ensureAttached, initCdp } from '../src/cdp';
+import { SET_VALUE_IN } from '../src/field-values';
 import { ownerUsingMessage } from '@backseat-browser/protocol';
 
 import { setOwnerUsing } from '../src/owner-use';
@@ -31,7 +32,7 @@ const reload = async (): Promise<StoredSession> => session;
 
 const browser = new FakeBrowser();
 let tabId = 300;
-/** What the field answers when the step asks it to take a value: text, or a refusal of the value's format. */
+/** What the field answers when the step asks it to take a value: typed, or a refusal of the value's format. */
 let fieldAnswer: unknown;
 
 beforeAll(() => {
@@ -42,15 +43,24 @@ beforeAll(() => {
 beforeEach(() => {
   browser.reset();
   ownerFilled.length = 0;
-  fieldAnswer = { text: true };
+  fieldAnswer = { typed: true };
   tabId += 10;
   browser.addTab({ id: tabId, groupId: 5, url: `${A}/login`, title: 'Login' });
-  browser.commandHook = (_id, method) => {
+  browser.commandHook = (_id, method, params) => {
     if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
-    if (method === 'Runtime.callFunctionOn') return { result: { value: fieldAnswer } };
+    if (method === 'Runtime.callFunctionOn') return { result: { value: answerFor(params) } };
     return undefined;
   };
 });
+
+/**
+ * What the page answers a call of `SET_VALUE_IN`: a call that only selects the field (no text argument) finds a text
+ * field, whatever `fieldAnswer` says the typing does.
+ */
+function answerFor(params: Record<string, unknown> | undefined): unknown {
+  const args = (params?.arguments as unknown[] | undefined) ?? [];
+  return args.length < 4 && typeof fieldAnswer === 'object' && fieldAnswer !== null && 'typed' in fieldAnswer ? { text: true } : fieldAnswer;
+}
 
 async function run(steps: ActStep[], askSecret?: AskSecret, signal?: AbortSignal): Promise<PageActionResult> {
   await ensureAttached(tabId);
@@ -58,16 +68,24 @@ async function run(steps: ActStep[], askSecret?: AskSecret, signal?: AbortSignal
   return await actOnPage(session, tabId, steps, steps.map((_, index) => 40 + index), documentEpoch(tabId), A, reload, askSecret, signal);
 }
 
-const typed = (): unknown[] => browser.commands.filter((command) => command.tabId === tabId && command.method === 'Input.insertText').map((command) => command.params?.text);
+/** The text each step sent to be typed: in the page call that focuses the field (its fourth argument), or as input. */
+const typed = (): unknown[] =>
+  browser.commands
+    .filter((command) => command.tabId === tabId)
+    .flatMap((command) => {
+      if (command.method === 'Input.insertText') return [command.params?.text];
+      const text = (command.params?.arguments as Array<{ value?: unknown }> | undefined)?.[3];
+      return command.method === 'Runtime.callFunctionOn' && command.params?.functionDeclaration === SET_VALUE_IN && text !== undefined ? [text.value] : [];
+    });
 
 describe('a fill whose value the owner enters', () => {
   it('types nothing when the batch is cancelled after the value came in, before it was typed', async () => {
     const batch = new AbortController();
-    browser.commandHook = (_id, method) => {
+    browser.commandHook = (_id, method, params) => {
       // The cancel lands while the field is scrolled into view, after the owner submitted the value.
       if (method === 'DOM.scrollIntoViewIfNeeded') batch.abort();
       if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
-      if (method === 'Runtime.callFunctionOn') return { result: { value: fieldAnswer } };
+      if (method === 'Runtime.callFunctionOn') return { result: { value: answerFor(params) } };
       return undefined;
     };
     const result = run([{ fill: { ref: 'e2', secret: true } }], async () => 'Owner-Secret-42', batch.signal);

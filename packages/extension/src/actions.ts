@@ -389,26 +389,25 @@ async function runElementStep(tabId: number, step: ActStep, backendId: number, r
       await scrollElementIntoView(tabId, backendId, ref);
       before();
       await focusElement(tabId, backendId, ref);
-      // A date, a time, a color or a range takes its value whole; any other field is selected for the text to replace.
-      if ((await setValueOrSelect(tabId, backendId, ref, step.fill.value, before)) === 'set') return;
+      // A date, a time, a color or a range takes its value whole; any other field is selected for the text to replace,
+      // which then goes in with a call of its own that focuses the field again (`SET_VALUE_IN`).
+      if (step.fill.value !== '') {
+        await setFieldValue(tabId, backendId, ref, step.fill.value, 'select', before);
+        return;
+      }
+      if ((await setFieldValue(tabId, backendId, ref, '', 'select', before, false)) === 'set') return;
       before();
-      if (step.fill.value === '') await pressKey(tabId, 'Backspace');
-      else await sendCommand(tabId, 'Input.insertText', { text: step.fill.value });
+      await pressKey(tabId, 'Backspace');
       return;
     case 'type':
       if (!('type' in step)) return;
-      if (step.type.ref !== undefined) {
-        before();
-        await scrollElementIntoView(tabId, backendId, ref);
-        before();
-        await focusElement(tabId, backendId, ref);
-      }
-      // A date, a time, a color or a range takes the text as its whole value; it is the focused element after a click
-      // on one of its parts as well as after a focus.
       before();
-      if ((await setFocusedValue(tabId, step.type.text, step.type.ref === undefined ? 'The focused field' : ref)) === 'set') return;
+      await scrollElementIntoView(tabId, backendId, ref);
       before();
-      await sendCommand(tabId, 'Input.insertText', { text: step.type.text });
+      await focusElement(tabId, backendId, ref);
+      // A date, a time, a color or a range takes the text as its whole value; into any other field it is typed where its
+      // caret is, within the same call.
+      await setFieldValue(tabId, backendId, ref, step.type.text, 'focus', before);
       return;
     case 'select':
       if (!('select' in step)) return;
@@ -568,11 +567,21 @@ async function focusElement(tabId: number, backendId: number, ref: string): Prom
 }
 
 /**
- * Sets the value of an input the browser draws as its own control (`field-values.ts`), or, when the element takes text,
- * focuses it and selects what it holds for the text that replaces it. Fails with the format the input takes
- * when the value does not fit it.
+ * Sets the value of an input the browser draws as its own control (`field-values.ts`); on any other element, focuses it
+ * (`prepare` `'select'` also selects what it holds, in a call before the one that types) and, when `typeText` is set,
+ * types `value` into it in the same call that focuses it, only while it holds the focus of its page. Fails with the
+ * format the input takes when the value does not fit it, and when the text could not be typed into the element; the
+ * error never quotes the text.
  */
-async function setValueOrSelect(tabId: number, backendId: number, ref: string, value: string, before: BeforeInput): Promise<'set' | 'text'> {
+async function setFieldValue(
+  tabId: number,
+  backendId: number,
+  ref: string,
+  value: string,
+  prepare: 'select' | 'focus',
+  before: BeforeInput,
+  typeText = true,
+): Promise<'set' | 'typed' | 'text'> {
   let resolved: ResolvedNode;
   try {
     resolved = await sendCommand<ResolvedNode>(tabId, 'DOM.resolveNode', { backendNodeId: backendId });
@@ -582,33 +591,61 @@ async function setValueOrSelect(tabId: number, backendId: number, ref: string, v
   const objectId = resolved.object?.objectId;
   if (objectId === undefined) throw staleRef(ref, 'the element has no JavaScript object');
   const wanted = value.trim();
-  before();
-  const answer = await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', {
-    objectId,
-    functionDeclaration: SET_VALUE_IN,
-    arguments: [{ value: formatChecks(wanted) }, { value: wanted }, { value: true }],
-    returnByValue: true,
-  });
-  return setValueOutcome(answer, ref, wanted);
+  const callSetValue = async (how: 'select' | 'focus', text?: string) => {
+    before();
+    const answer = await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: SET_VALUE_IN,
+      arguments: [{ value: formatChecks(wanted) }, { value: wanted }, { value: how }, ...(text === undefined ? [] : [{ value: text }])],
+      returnByValue: true,
+      // Typing is a person's input: the page gets the user activation it would (a form it then sends into a new tab
+      // opens one), in the frame of the field and the frames around it only.
+      ...(text === undefined ? {} : { userGesture: true }),
+    });
+    return setValueOutcome(answer, ref, wanted);
+  };
+  // A fill selects what the field holds in a call of its own, and the text goes in with the next one (which focuses the
+  // field again, so a frame that took the focus in between does not get the text). An editor takes its selection from the
+  // document on `selectionchange`, which the browser sends only once the call that changed it has ended; text typed in the
+  // same call went in at the editor's old caret instead of over what was selected (Draft.js, CKEditor 5).
+  const selectFirst = typeText && prepare === 'select';
+  let outcome = await callSetValue(prepare, typeText && !selectFirst ? value : undefined);
+  if (selectFirst && outcome === 'text') outcome = await callSetValue('focus', value);
+  if (outcome === 'set' || outcome === 'typed') return outcome;
+  if (!typeText) return 'text';
+  throw new Error(notTypedError(ref, outcome));
 }
 
-/** `setValueOrSelect` for the focused element, for a `type` step; `name` is what its error calls the field. */
+/** Why the text of a `fill` or a `type` with a ref was not typed, in one line that does not quote it. */
+function notTypedError(ref: string, why: 'field' | 'focus' | 'browser' | 'text'): string {
+  if (why === 'focus') {
+    return `${ref} lost the focus before the text went in, so nothing was typed: the page or a frame in it moved the focus. Read the page and try again.`;
+  }
+  if (why === 'field') return `${ref} does not take typed text (it is not a text field, or it is read-only or disabled), so nothing was typed.`;
+  return `The browser did not take the text for ${ref}, so nothing was typed.`;
+}
+
+/** `setFieldValue` for the focused element, for a `type` step without a ref; `name` is what its error calls the field. */
 async function setFocusedValue(tabId: number, value: string, name: string): Promise<'set' | 'text'> {
   const wanted = value.trim();
   const answer = await sendCommand<EvaluateResult>(tabId, 'Runtime.evaluate', {
     expression: setFocusedValueExpression(wanted),
     returnByValue: true,
   });
-  return setValueOutcome(answer, name, wanted);
+  return setValueOutcome(answer, name, wanted) === 'set' ? 'set' : 'text';
 }
 
-function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' {
+function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' | 'typed' | 'field' | 'focus' | 'browser' {
   if (answer.exceptionDetails !== undefined) {
     throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text ?? 'JavaScript failed');
   }
   const result = answer.result?.value as SetValueResult | undefined;
-  if (result !== undefined && 'refused' in result) throw new Error(formatError(ref, result.refused, wanted));
-  return result !== undefined && 'set' in result ? 'set' : 'text';
+  if (result === undefined) return 'text';
+  if ('refused' in result) throw new Error(formatError(ref, result.refused, wanted));
+  if ('set' in result) return 'set';
+  if ('typed' in result) return 'typed';
+  if ('notTyped' in result) return result.notTyped;
+  return 'text';
 }
 
 async function selectOption(tabId: number, backendId: number, ref: string, value: string, before: BeforeInput): Promise<void> {
