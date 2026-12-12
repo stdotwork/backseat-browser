@@ -79,7 +79,7 @@ const FORMAT = /\p{Cf}/gu;
 const QUOTES = /[\p{Pi}\p{Pf}"＂＇„‚〝〞〟❛❜❝❞❮❯「」『』﹁﹂﹃﹄]/gu;
 
 /** A page's own words, safe to show: one line, no hidden characters, no quote marks of its own, at most `NAME_MAX` characters. */
-function plainName(name: string, max = NAME_MAX): string {
+export function plainName(name: string, max = NAME_MAX): string {
   const text = name.replace(FORMAT, '').replace(BREAKS, ' ').replace(QUOTES, "'").replace(/\s+/g, ' ').trim();
   return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 }

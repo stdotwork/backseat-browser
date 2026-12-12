@@ -77,8 +77,10 @@ at least one session is connected.
 The gear opens Settings.
 
 - **General**: the project a new tab's thread starts in (no project, the last used one, or a fixed one, with T3 Code
-  connected); whether the agent's own chat can answer permission prompts (see [permissions](./permissions.md#prompts));
-  **Connections**, for the helper, adding Backseat Browser to your own agents, and T3 Code; and
+  connected); **Notify me when an agent is waiting**, a system notification when an agent asks and no panel is in
+  view (on by default); whether the agent's own chat can answer permission prompts (see
+  [permissions](./permissions.md#prompts)); **Connections**, for the helper, adding Backseat Browser to your own agents,
+  and T3 Code; and
   **Appearance**. "Your own agents" lists only the supported agents found on this machine (Claude Code, Codex, Claude
   Desktop, Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and T3 Code), each with an Add button. Below them are a
   copyable "Use with any MCP client" configuration and an optional `AGENTS.md` tip.

@@ -4,6 +4,7 @@ import { AGENTS_MD_TIP } from '@backseat-browser/protocol';
 
 import { CHAT_ANSWERS_SETTING_KEY } from '../../src/chat-answers';
 import type { SitePermission } from '../../src/permissions';
+import { NOTIFY_SETTING_KEY } from '../../src/prompt-notify';
 import {
   createVividThemeColors,
   getThemeColorsForMode,
@@ -585,6 +586,22 @@ function Connections({ live, state, startOpen }: { live: LiveState; state: T3Sta
   );
 }
 
+/** Whether a prompt that waits while no panel is in view shows a system notification. On unless the owner turns it off. */
+function NotifyWhenWaiting(): ReactNode {
+  const [on, setOn] = useStored<boolean>(NOTIFY_SETTING_KEY, true);
+  return (
+    <label className="setting-row">
+      <span className="setting-text">
+        Notify me when an agent is waiting
+        <small>A system notification when an agent asks and no side panel is in view</small>
+      </span>
+      <span className="check-field">
+        <input type="checkbox" checked={on !== false} onChange={(event) => setOn(event.target.checked)} />
+      </span>
+    </label>
+  );
+}
+
 /** Whether an Allow or Decline given in the agent's own app answers a prompt. On unless the owner turns it off. */
 function AnswerInChat(): ReactNode {
   const [on, setOn] = useStored<boolean>(CHAT_ANSWERS_SETTING_KEY, true);
@@ -690,6 +707,7 @@ export function Settings({
             <>
               <div className="settings-page settings-top">
                 {state.status === 'ready' ? <DefaultProject state={state} /> : null}
+                <NotifyWhenWaiting />
                 <AnswerInChat />
                 <Connections live={live} state={state} startOpen={connections === true} />
               </div>

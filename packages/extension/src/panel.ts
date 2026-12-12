@@ -26,6 +26,7 @@ import {
   type StoredSitePermission,
 } from './permissions';
 import { ownerUsingTabs, setOwnerUsing } from './owner-use';
+import { clearWaitingNotifications } from './prompt-notify';
 import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
 import type { SecretRequest } from './secret-fill';
 import { canSessionUseTab, type StoredSession } from './sessions';
@@ -117,7 +118,9 @@ export type PanelRequest =
   /** "Pick element" on the panel's tab: the browser's own picker, then the element as `panel.pickTake` hands it over. */
   | { type: 'panel.pickStart'; tabId?: number }
   | { type: 'panel.pickCancel'; tabId?: number }
-  | { type: 'panel.pickTake'; tabId?: number };
+  | { type: 'panel.pickTake'; tabId?: number }
+  /** A panel is on screen: it shows every waiting prompt, so their notifications go. */
+  | { type: 'panel.seen' };
 
 /** The extension API the side panel uses; the end-to-end harness calls the same messages. */
 export async function handlePanelRequest(
@@ -146,6 +149,10 @@ export async function handlePanelRequest(
   if (request.type === 'panel.pickCancel') return await cancelPick((await panelTab(request.tabId)).id);
   if (request.type === 'panel.pickTake') return takePick((await panelTab(request.tabId)).id);
   if (request.type === 'panel.state') return await panelState(request.tabId);
+  if (request.type === 'panel.seen') {
+    await clearWaitingNotifications();
+    return { ok: true };
+  }
   if (request.type === 'panel.helper') return await daemonLinkState();
   if (request.type === 'panel.build') return { buildId: BUILD_ID };
   if (request.type === 'panel.setup') return await askDaemon('setup.status', request.refresh === true ? { refresh: true } : {});
@@ -450,7 +457,7 @@ function parsePanelRequest(value: unknown): PanelRequest {
   ) {
     return { type: 'panel.t3Session', kind: candidate.kind, origin: candidate.origin, accessToken: candidate.accessToken, dpop: candidate.dpop };
   }
-  if (candidate.type === 'panel.helper' || candidate.type === 'panel.build' || candidate.type === 'panel.t3Unpair' || candidate.type === 'panel.agentList') {
+  if (candidate.type === 'panel.helper' || candidate.type === 'panel.build' || candidate.type === 'panel.t3Unpair' || candidate.type === 'panel.agentList' || candidate.type === 'panel.seen') {
     return { type: candidate.type };
   }
   if (candidate.type === 'panel.setup') return { type: 'panel.setup', refresh: candidate.refresh === true };

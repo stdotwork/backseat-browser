@@ -249,6 +249,27 @@ describe('the pace of the timed poll of direct runs', () => {
   });
 });
 
+describe('telling the worker the panel is on screen', () => {
+  it('says so when it starts shown and each time it is shown again, never while it is hidden', async () => {
+    const listeners: Array<() => void> = [];
+    const doc = { hidden: false, addEventListener: (type: string, listener: () => void) => void (type === 'visibilitychange' && listeners.push(listener)) };
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('chrome', { runtime: { id: 'x', onMessage: { addListener: () => undefined } }, storage: { onChanged: { addListener: () => undefined } }, tabs: {} });
+    api.readStored.mockResolvedValue(undefined);
+    api.panel.mockImplementation(async (request: { type: string }) => (request.type === 'panel.helper' ? { connected: false } : { pending: [], sites: [] }));
+    const seen = (): number => api.panel.mock.calls.filter(([request]) => (request as { type: string }).type === 'panel.seen').length;
+    const store = await load();
+    store.startPolling();
+    expect(seen()).toBe(1);
+    doc.hidden = true;
+    for (const listener of listeners) listener();
+    expect(seen()).toBe(1);
+    doc.hidden = false;
+    for (const listener of listeners) listener();
+    expect(seen()).toBe(2);
+  });
+});
+
 describe('which tabs the panel offers to share', () => {
   const tabAt = (url: string) => ({ id: 7, title: 'A page', url });
 

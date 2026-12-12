@@ -210,6 +210,12 @@ For current behaviour, module paths and commands, see the [docs index](./README.
   Backseat Browser asks for `scripting` with host access and uses it for one fixed function that points those
   frames at `about:blank`, which also blanks that extension's menu on a tab an agent is using.
   `debugger` already reaches every page, so this adds no reach, but it is a wider declared permission.
+- **`notifications` so a waiting prompt is not missed.** An agent that asks waits until the owner answers, and with
+  the side panel closed or the browser in the background the toolbar badge was the only sign. A system notification for
+  each prompt that starts waiting while no panel is in view keeps the owner in control without watching the browser.
+  Chrome shows "Display notifications" for it on install, and an update that adds it disables the extension until the
+  owner accepts. It is on by default and can be turned off in Settings; the text says who asks, what and on which site,
+  never a value. Details: [prompts](./internals/07_sessions-and-permissions.md#notifications-for-a-prompt-that-waits).
 - **Dialogs are answered through `act`.** Enter accepts, Escape dismisses and `type` fills a prompt,
   so the tool schema did not grow. A dialog from a frame of another origin shows no text and can
   only be dismissed.
