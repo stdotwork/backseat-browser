@@ -152,7 +152,7 @@ input and output), running the helper's launcher with the argument `mcp`. On Lin
 
 On macOS the launcher is `backseat-browser` in the helper folder in the table above. On Windows the launcher is
 `backseat-browser.cmd`, but agent entries run Node directly: the command is the path of `node.exe` and the arguments
-are the installed `cli.js` (`%LOCALAPPDATA%\Backseat Browser\cli.js`, written out in full) and `mcp`.
+are the installed `cli.js` (`%LOCALAPPDATA%\Backseat Browser\cli.js`, written out in full), `mcp`, `--agent` and the agent's id.
 
 Settings → General → Connections also has a "Use with any MCP client" row that copies this configuration for you,
 and an optional `AGENTS.md` tip you can paste into your agent's instructions.

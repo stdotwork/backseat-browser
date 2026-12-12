@@ -37,7 +37,7 @@ export function connectedAgent(agent: unknown, clientName: string): SetupAgent |
 
 /**
  * When each agent last started a Backseat Browser session, kept across daemon restarts in `agent-connections.json`
- * (0600, written whole through a temporary file). An MCP client that is no setup agent is kept by its cleaned-up name,
+ * (0600 on Linux and macOS, written whole through a temporary file). An MCP client that is no setup agent is kept by its cleaned-up name,
  * at most `MAX_CLIENT_NAMES` of them.
  */
 export class AgentConnections {
@@ -111,7 +111,8 @@ async function readConnections(path: string, now: number): Promise<ConnectionsFi
 function isTime(value: unknown, now: number): value is string {
   if (typeof value !== 'string' || !ISO_TIME.test(value)) return false;
   const time = Date.parse(value);
-  return !Number.isNaN(time) && time <= now + FUTURE_TOLERANCE_MS;
+  // `Date.parse` rolls an impossible date over (31 February becomes 3 March); `toISOString` never writes one.
+  return !Number.isNaN(time) && new Date(time).toISOString() === value && time <= now + FUTURE_TOLERANCE_MS;
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;

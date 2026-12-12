@@ -23,10 +23,17 @@ export function agentStatus(agent: SetupAgent | undefined, name: string, records
       : { text: 'Not installed', ready: false, add: false };
   }
   if (!recordsConnections) return { text: `Sessions you start in ${name} can use this browser`, ready: true, add: false };
-  const at = agent.lastConnectedAt === undefined ? Number.NaN : Date.parse(agent.lastConnectedAt);
+  const at = connectionTime(agent.lastConnectedAt);
   if (!Number.isNaN(at) && at <= now + CLOCK_SKEW_MS) return { text: `Connected ${sinceText(at, now)}`, ready: true, add: false };
   if (agent.tagged !== true) return { text: `Sessions you start in ${name} can use this browser`, ready: true, add: false };
   return { text: `Added. Restart ${name} to use this browser`, ready: false, add: false };
+}
+
+/** The time as `toISOString` writes it, or NaN for anything else (an older helper kept any string `Date.parse` read). */
+function connectionTime(value: string | undefined): number {
+  if (value === undefined) return Number.NaN;
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value ? time : Number.NaN;
 }
 
 /** A time this far ahead of the panel's clock is still "just now"; one further ahead is not a time a session connected. */

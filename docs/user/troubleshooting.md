@@ -44,8 +44,8 @@ Open **Settings → General → Connections** and find the agent under "Your own
   without the agent's name, so Backseat Browser cannot tell whether a session from that agent has connected. It
   may work already. To see when a session connects, run `setup` again: it rewrites the entry with the agent's name, and
   the row then shows one of the other lines.
-- **Connected … ago**: a session from that agent did get the tools at that time. If the agent you are talking to still
-  has none, it is an older session, or it was started some other way (another config folder, another profile); start a
+- **Connected … ago**: a session from that agent started Backseat Browser at that time. If the agent you are talking
+  to has no browser tools, it is an older session, or it was started some other way (another config folder, another profile); start a
   new one.
 
 An agent that is not listed is not one `setup` knows. Add the configuration from "Use with any MCP client" to it

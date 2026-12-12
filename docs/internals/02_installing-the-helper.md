@@ -71,8 +71,8 @@ bundler):
   The entry is the launcher with `mcp --agent <id>` (`mcpCommand`, then `agentServer` in `install.ts`), or Node and
   the installed file on Windows, never a checkout path or the npx cache. `--agent` names the client the entry is for, so
   the daemon can record when that client last connected ([agent connections](./01_architecture.md#agent-connections)).
-  An entry without it, from an older `setup` or written by hand, still counts as added, and `setup` or Add replaces it
-  with the new one; there is only ever one `backseat-browser` entry per config. Claude Code and Codex keep one server per
+  An entry without it, from an older `setup` or written by hand, still counts as added (the panel offers no Add for it),
+  and running `setup` again replaces it with the new one; there is only ever one `backseat-browser` entry per config. Claude Code and Codex keep one server per
   name, so in a T3 Code thread T3's entry (`--agent t3`) takes the place of the thread's own entry of the same name
   instead of adding a second server (checked with Claude Code 2.1.339 through `--mcp-config` and the SDK's
   `mcp_set_servers`, which T3 Code uses, and Codex 0.174.0 through a `-c mcp_servers.backseat-browser=...` override, each

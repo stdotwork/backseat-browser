@@ -35,6 +35,9 @@ describe('an agent row', () => {
     expect(row(ahead(5 * 60_000 + 1), true)).toEqual({ text: 'Added. Restart Claude Code to use this browser', ready: false, add: false });
     expect(row('2999-01-01T00:00:00.000Z', false)).toEqual({ text: 'Sessions you start in Claude Code can use this browser', ready: true, add: false });
     expect(row('not a time', true).text).toBe('Added. Restart Claude Code to use this browser');
+    // Strings an older helper kept because `Date.parse` reads them: not as `toISOString` writes a time.
+    expect(row('2026', true).text).toBe('Added. Restart Claude Code to use this browser');
+    expect(row('2026-02-31T00:00:00.000Z', true).text).toBe('Added. Restart Claude Code to use this browser');
   });
 
   it('offers Add for an installed agent without the entry, even one that connected another way', () => {
