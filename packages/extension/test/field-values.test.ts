@@ -126,6 +126,8 @@ class FakeSelection {
   removeAllRanges(): void {
     this.in = null;
   }
+  /** Moves the caret; the stand-in's insert always goes at the end of the field the selection is in. */
+  modify(): void {}
   addRange(range: { startContainer: Selectable }): void {
     this.in = range.startContainer;
   }
@@ -146,6 +148,10 @@ class FakeTextArea {
   losesFocusOn: string | undefined;
   /** The event on which the page's handler moves the selection out of the field, the focus staying on it. */
   losesSelectionOn: string | undefined;
+  /** It has no selection API, as an email or a number input: `setSelectionRange` throws. */
+  noSelectionApi = false;
+  /** Focusing it when it is not the focused element leaves the document's selection where it was. */
+  focusLeavesSelection = false;
   /** What the page's handler of each event does, as the page's own code: after the event, before the browser's insert. */
   onEvent: ((type: string, field: FakeTextArea) => void) | undefined;
   events: string[] = [];
@@ -195,11 +201,15 @@ class FakeTextArea {
       this.document.activeElement = { tagName: 'IFRAME' };
       return;
     }
-    if (this.document.activeElement !== this) this.selection.in = this;
+    if (this.document.activeElement !== this && !this.focusLeavesSelection) this.selection.in = this;
     this.document.activeElement = this;
+  }
+  blur(): void {
+    if (this.document.activeElement === this) this.document.activeElement = null;
   }
   select(): void {}
   setSelectionRange(): void {
+    if (this.noSelectionApi) throw new Error("InvalidStateError: The input element's type does not support selection.");
     this.selection.in = this;
   }
   dispatchEvent(event: { type: string }): boolean {
@@ -431,6 +441,67 @@ describe('setting a drawn input\'s value in the page', () => {
       expect(editable.document.inserted).toEqual([]);
     });
 
+    it('does not count a fill as typed when the page empties the field a microtask or a task after cancelling, though it held the text', async () => {
+      const later: Array<(apply: () => void) => void> = [(apply) => queueMicrotask(apply), (apply) => setTimeout(apply, 0)];
+      for (const [index, when] of later.entries()) {
+        const area = new FakeTextArea();
+        area.value = 'HELLO';
+        area.cancels = 'beforeinput';
+        area.onEvent = (event, field) => {
+          if (event === 'beforeinput') when(() => (field.value = ''));
+        };
+        expect(await typeInto(area, 'selected', 'HELLO'), String(index)).toEqual({ notTyped: 'cancelled' });
+        expect(area.document.inserted).toEqual([]);
+      }
+    });
+
+    it('does not count it as typed when the page puts other text in, or adds to the field without another copy of the text', async () => {
+      for (const how of ['focus', 'selected'] as const) {
+        const area = new FakeTextArea();
+        area.value = 'x';
+        area.cancels = 'beforeinput';
+        area.onEvent = (event, field) => {
+          if (event === 'beforeinput') field.value = 'NOPE';
+        };
+        expect(await typeInto(area, how, 'Q'), how).toEqual({ notTyped: 'cancelled' });
+      }
+      const again = new FakeTextArea();
+      again.value = 'Ada';
+      again.cancels = 'beforeinput';
+      again.onEvent = (event, field) => {
+        if (event === 'beforeinput') field.value += '!';
+      };
+      expect(await typeInto(again, 'focus', 'Ada')).toEqual({ notTyped: 'cancelled' });
+    });
+
+    it('counts text the page formats as it takes it, as a mask does', async () => {
+      const phone = new FakeTextArea();
+      phone.cancels = 'beforeinput';
+      phone.onEvent = (event, field) => {
+        if (event === 'beforeinput') field.value = '123-4';
+      };
+      expect(await typeInto(phone, 'focus', '1234')).toEqual({ typed: true });
+      const capitals = new FakeTextArea();
+      capitals.value = 'old';
+      capitals.cancels = 'beforeinput';
+      capitals.onEvent = (event, field) => {
+        if (event === 'beforeinput') field.value = 'AB 12';
+      };
+      expect(await typeInto(capitals, 'selected', 'ab12')).toEqual({ typed: true });
+    });
+
+    it('ends the wait on a page whose clock stands still', { timeout: 3_000 }, async () => {
+      const realNow = Date.now;
+      try {
+        Date.now = () => 1;
+        const area = new FakeTextArea();
+        area.cancels = 'beforeinput';
+        expect(await typeInto(area)).toEqual({ notTyped: 'cancelled' });
+      } finally {
+        Date.now = realNow;
+      }
+    });
+
     it('counts a fill as typed when its field already holds the text, and a type only when it changed the field', async () => {
       const fill = new FakeTextArea();
       fill.value = 'Ada';
@@ -460,6 +531,22 @@ describe('setting a drawn input\'s value in the page', () => {
         expect(area.value).toBe('oldAda');
         expect(area.document.insertedElsewhere).toEqual([]);
       }
+    });
+
+    it('puts a type\'s text into an email or a number input, which has no selection API, by focusing it again', async () => {
+      const area = focusedWithSelectionElsewhere();
+      area.noSelectionApi = true;
+      expect(await run(area, formatChecks('Ada'), 'Ada', 'focus', 'Ada')).toEqual({ typed: true });
+      expect(area.value).toBe('oldAda');
+      expect(area.document.insertedElsewhere).toEqual([]);
+      // Focusing it again leaves the selection elsewhere: nothing is typed, there or into the field.
+      const stays = focusedWithSelectionElsewhere();
+      stays.noSelectionApi = true;
+      stays.focusLeavesSelection = true;
+      expect(await run(stays, formatChecks('Ada'), 'Ada', 'focus', 'Ada')).toEqual({ notTyped: 'focus' });
+      expect(stays.events).toEqual([]);
+      expect(stays.value).toBe('old');
+      expect(stays.document.insertedElsewhere).toEqual([]);
     });
 
     it('types nothing for a fill whose selection of the field is gone', async () => {

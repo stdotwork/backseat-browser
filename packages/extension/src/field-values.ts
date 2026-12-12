@@ -43,10 +43,10 @@ export function formatError(ref: string, type: string, value: string): string {
 
 /**
  * What `SET_VALUE_IN` did: set the value, found an input of another kind, refused the value for this type, typed the
- * text it was given (or the page's own handler of the typing took it and the field changed), or typed nothing, and why:
- * the element does not take text (`field`), it did not hold the focus and the document's selection when the text was to
- * go in (`focus`), the browser did not insert it (`browser`), or the page cancelled the typing and the field did not
- * change (`cancelled`).
+ * text it was given (or the page's own handler of the typing took it and the field then held it), or typed nothing, and
+ * why: the element does not take text (`field`), it did not hold the focus and the document's selection when the text
+ * was to go in (`focus`), the browser did not insert it (`browser`), or the page cancelled the typing and the field did
+ * not then hold the text (`cancelled`).
  */
 export type SetValueResult =
   | { set: true }
@@ -57,6 +57,9 @@ export type SetValueResult =
 
 /** How long the page function waits for the field to change after the page cancelled the typing, in milliseconds. */
 export const CANCELLED_TYPING_WAIT_MS = 500;
+
+/** How often it checks the field in that wait, in milliseconds; it also stops after `CANCELLED_TYPING_WAIT_MS` / this many checks. */
+const CANCELLED_TYPING_CHECK_MS = 10;
 
 /** Input types that take typed text; the ones above take their value whole. */
 const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'];
@@ -84,13 +87,16 @@ const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', '
  * of the field, and a fill (`'selected'`), whose selection of what the field holds is gone, types nothing. The field then
  * gets the `beforeinput` and `textInput` events typing sends, and when the page's handlers leave the text to the
  * browser and the field still holds the focus and the selection, `execCommand('insertText')`, which inserts into this
- * document only and sends a trusted `input` event.
+ * document only and sends a trusted `input` event. An email or a number input, which has no selection API, gets the
+ * caret at its end by being focused again and moving the document's selection to its end.
  *
  * When a handler cancels one of those events, the page took the typing: nothing more is inserted, so the text never goes
- * in twice. The answer is `{ typed: true }` only when the field's text (its value, or the text of editable content) then
- * changes, or, for a fill, already is the text. An editor may change it after the handler returns (Lexical and Draft.js a
- * microtask later, Slate a task later), so the function then answers with a promise that checks again until the field
- * changes or `CANCELLED_TYPING_WAIT_MS` pass, and then answers `{ notTyped: 'cancelled' }`: the caller awaits it.
+ * in twice. The function then answers with a promise, settled no sooner than a microtask and a timer turn later, since an
+ * editor changes the field after its handler returns (Lexical and Draft.js a microtask later, Slate a task later). It is
+ * `{ typed: true }` once the field's text (its value, or the text of editable content) holds the text: for a fill, the
+ * text itself, and for a type, one more copy of it than before, comparing letters and digits only, without case, so a
+ * mask that formats what it takes counts. Otherwise, once `CANCELLED_TYPING_WAIT_MS` have passed by the page's clock or
+ * by the number of checks, it is `{ notTyped: 'cancelled' }`. The caller awaits it with a deadline of its own.
  */
 export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
   const input = this instanceof HTMLInputElement ? this : undefined;
@@ -180,8 +186,17 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
       // its selection on selectionchange typing at its old caret: nothing is typed. A type goes in at the end of the field.
       if (prepare !== 'focus') return { notTyped: 'focus' };
       try {
-        if (textControl) field.setSelectionRange(field.value.length, field.value.length);
-        else {
+        if (textControl) {
+          try {
+            field.setSelectionRange(field.value.length, field.value.length);
+          } catch {
+            // An email or a number input has no selection API. Focusing it again puts the document's selection inside
+            // it, and moving that to the end puts the caret after what it holds; the checks below then decide.
+            field.blur();
+            field.focus();
+            selection.modify('move', 'forward', 'documentboundary');
+          }
+        } else {
           const range = doc.createRange();
           range.selectNodeContents(field);
           range.collapse(false);
@@ -196,26 +211,43 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     const fieldText = () => (textControl ? field.value : field.textContent);
     const was = fieldText();
     // A handler cancelled the typing: the page took it, and nothing more goes in. It counts as typed only when the field
-    // changed, or a fill's field already holds the text.
+    // then holds the text: a fill's field holds the text itself, and a type's one more copy of the text than it held
+    // before. Both compare letters and digits only, ignoring case, so a page that formats what it takes (a mask that
+    // puts 1234 in as 123-4, or capitals) counts; a text with neither compares whole.
+    const squash = (value) => value.toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '');
+    const whole = (value) => value.replace(/\\u00a0/g, ' ');
+    const copies = (value, part) => {
+      let count = 0;
+      for (let at = value.indexOf(part); at !== -1; at = value.indexOf(part, at + part.length)) count += 1;
+      return count;
+    };
     const tookIt = () => {
       const now = fieldText();
-      return now !== was || (prepare !== 'focus' && now === text);
+      const compare = squash(text) === '' ? whole : squash;
+      const want = compare(text);
+      if (prepare !== 'focus') return compare(now) === want;
+      return now !== was && want !== '' && copies(compare(now), want) > copies(compare(was), want);
     };
-    const cancelled = () => {
-      if (tookIt()) return { typed: true };
-      const until = Date.now() + ${CANCELLED_TYPING_WAIT_MS};
-      return new Promise((resolve) => {
+    // The page's handlers run before the wait: the timer and the clock it uses are the ones the page had before them.
+    // A page that replaced them earlier can stop the wait; the extension's own deadline then ends the step.
+    const later = setTimeout;
+    const clock = Date.now;
+    // The answer waits a microtask and a timer turn at least, since an editor changes the field after its handler
+    // returns (Lexical and Draft.js a microtask later, Slate a task later) and a page may change it again in them. It
+    // then checks on a timer until the field holds the text or the wait is over, by the clock or by the number of
+    // checks: counting them ends the wait on a page whose clock stands still.
+    const cancelled = () =>
+      new Promise((resolve) => {
+        const started = clock();
+        let checks = 0;
         const check = () => {
+          checks += 1;
           if (tookIt()) resolve({ typed: true });
-          else if (Date.now() >= until) resolve({ notTyped: 'cancelled' });
-          else setTimeout(check, 10);
+          else if (checks >= ${CANCELLED_TYPING_WAIT_MS / CANCELLED_TYPING_CHECK_MS} || clock() - started >= ${CANCELLED_TYPING_WAIT_MS}) resolve({ notTyped: 'cancelled' });
+          else later(check, ${CANCELLED_TYPING_CHECK_MS});
         };
-        Promise.resolve().then(() => {
-          if (tookIt()) resolve({ typed: true });
-          else setTimeout(check, 0);
-        });
+        Promise.resolve().then(() => later(check, 0));
       });
-    };
     const before = new InputEvent('beforeinput', { inputType: 'insertText', data: text, bubbles: true, cancelable: true, composed: true });
     if (!field.dispatchEvent(before)) return cancelled();
     let textEvent;

@@ -5,6 +5,7 @@ import {
   answerDialog,
   blockedLoadCount,
   blockedLoadSince,
+  CommandTimeoutError,
   DialogOpenError,
   dialogNotice,
   documentEpoch,
@@ -18,7 +19,7 @@ import {
   setRecoveryOrigin,
 } from './cdp';
 import { armClickGuard, type GuardVerdict } from './click-guard';
-import { formatChecks, formatError, SET_VALUE_IN, setFocusedValueExpression, type SetValueResult } from './field-values';
+import { CANCELLED_TYPING_WAIT_MS, formatChecks, formatError, SET_VALUE_IN, setFocusedValueExpression, type SetValueResult } from './field-values';
 import { noteOwnerFilled, readPage, rememberPageSecrets } from './page';
 import { originOf } from './permissions';
 import { scrollWithWheel } from './scroll';
@@ -41,7 +42,7 @@ interface ResolvedNode {
 }
 
 interface EvaluateResult {
-  result?: { value?: unknown; description?: string };
+  result?: { value?: unknown; description?: string; objectId?: string; subtype?: string };
   exceptionDetails?: { text?: string; exception?: { description?: string } };
 }
 
@@ -593,17 +594,15 @@ async function setFieldValue(
   const wanted = value.trim();
   const callSetValue = async (how: 'select' | 'focus' | 'selected', text?: string) => {
     before();
-    const answer = await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', {
+    const call = {
       objectId,
       functionDeclaration: SET_VALUE_IN,
       arguments: [{ value: formatChecks(wanted) }, { value: wanted }, { value: how }, ...(text === undefined ? [] : [{ value: text }])],
-      returnByValue: true,
-      // Typing is a person's input: the page gets the user activation it would (a form it then sends into a new tab
-      // opens one), in the frame of the field and the frames around it only. When the page cancels the typing, the
-      // answer is a promise that settles once the field changed or did not (`SET_VALUE_IN`).
-      ...(text === undefined ? {} : { userGesture: true, awaitPromise: true }),
-    });
-    return setValueOutcome(answer, ref, wanted);
+    };
+    if (text === undefined) return setValueOutcome(await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', { ...call, returnByValue: true }), ref, wanted);
+    // Typing is a person's input: the page gets the user activation it would (a form it then sends into a new tab
+    // opens one), in the frame of the field and the frames around it only.
+    return setValueOutcome(await typeInPage(tabId, ref, { ...call, userGesture: true }), ref, wanted);
   };
   // A fill selects what the field holds in a call of its own, and the text goes in with the next one (which focuses the
   // field again, so a frame that took the focus in between does not get the text). An editor takes its selection from the
@@ -617,6 +616,52 @@ async function setFieldValue(
   throw new Error(notTypedError(ref, outcome));
 }
 
+/** The object group of the page's answer to a typing call, released once the answer is read. */
+const TYPING_ANSWER_GROUP = 'backseat-typing';
+
+/**
+ * How long the extension waits for the page's answer once the page cancelled the typing. The page waits
+ * `CANCELLED_TYPING_WAIT_MS` for the field to change, about a second in a hidden tab without focus emulation, whose
+ * timers run once a second (in headless Chromium 159), and a page that replaced its timers never answers.
+ */
+const TYPING_ANSWER_DEADLINE_MS = CANCELLED_TYPING_WAIT_MS + 2_500;
+
+/**
+ * Runs the call that types (`SET_VALUE_IN` with its text) and reads its answer. The call has the usual command deadline:
+ * inserting a long text into a large editor takes seconds (a 1,000-line fill into CKEditor 5 took 4.5 s in headless
+ * Chromium 159). When the page cancelled the typing, the answer is a promise that settles once the field holds the text
+ * or the page's wait is over, awaited with a deadline of its own (`TYPING_ANSWER_DEADLINE_MS`). Either deadline
+ * passed fails the step without quoting the text: it may or may not have gone in.
+ */
+async function typeInPage(tabId: number, ref: string, call: Record<string, unknown>): Promise<EvaluateResult> {
+  let answered = true;
+  try {
+    const answer = await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', { ...call, returnByValue: false, objectGroup: TYPING_ANSWER_GROUP });
+    const answerId = answer.result?.objectId;
+    if (answer.exceptionDetails !== undefined || answerId === undefined) return answer;
+    if (answer.result?.subtype === 'promise') {
+      return await sendCommand<EvaluateResult>(tabId, 'Runtime.awaitPromise', { promiseObjectId: answerId, returnByValue: true }, TYPING_ANSWER_DEADLINE_MS);
+    }
+    return await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', {
+      objectId: answerId,
+      functionDeclaration: 'function () { return this; }',
+      returnByValue: true,
+    });
+  } catch (error) {
+    if (!(error instanceof CommandTimeoutError)) throw error;
+    answered = false;
+    throw new Error(noAnswerError(ref));
+  } finally {
+    // A page that did not answer in time may not answer this either; what the group holds goes with the document.
+    if (answered) await sendCommand(tabId, 'Runtime.releaseObjectGroup', { objectGroup: TYPING_ANSWER_GROUP }).catch(() => undefined);
+  }
+}
+
+/** The step's error when the page did not answer the typing call in time, in one line that does not quote the text. */
+function noAnswerError(ref: string): string {
+  return `The page did not answer in time while the text was typed into ${ref}, so it may or may not have gone in. Read the page before trying again.`;
+}
+
 /** Why the text of a `fill` or a `type` with a ref was not typed, in one line that does not quote it. */
 function notTypedError(ref: string, why: 'field' | 'focus' | 'browser' | 'cancelled' | 'text'): string {
   if (why === 'focus') {
@@ -624,7 +669,7 @@ function notTypedError(ref: string, why: 'field' | 'focus' | 'browser' | 'cancel
   }
   if (why === 'field') return `${ref} does not take typed text (it is not a text field, or it is read-only or disabled), so nothing was typed.`;
   if (why === 'cancelled') {
-    return `The page cancelled the typing in ${ref} and the field did not change, so the text did not go in. Read the page before trying again.`;
+    return `The page cancelled the typing in ${ref} and the field does not hold the text, so it may not have gone in. Read the page before trying again.`;
   }
   return `The browser did not take the text for ${ref}, so nothing was typed.`;
 }

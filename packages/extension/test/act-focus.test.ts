@@ -6,6 +6,7 @@ import type { ActStep, PageActionResult } from '@backseat-browser/protocol';
 
 import { actOnPage } from '../src/actions';
 import { documentEpoch, ensureAttached, initCdp } from '../src/cdp';
+import { SET_VALUE_IN } from '../src/field-values';
 import type { StoredSession } from '../src/sessions';
 import { FakeBrowser } from './fake-browser';
 
@@ -38,6 +39,8 @@ class Page {
   handsFocusToFrame = false;
   /** The page's handler of `beforeinput` cancels typing it did not get from the browser, and puts nothing in. */
   cancelsUntrustedTyping = false;
+  /** The page replaced its timers with ones that never run, before the step. */
+  stoppedTimers = false;
   /** The page's body: the parent of its fields. */
   readonly body = { childNodes: [] as unknown[] };
   readonly frameElement = { tagName: 'IFRAME' };
@@ -198,6 +201,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   browser.reset();
+  heldAnswers.clear();
   tabId += 10;
   page = new Page();
   browser.addTab({ id: tabId, groupId: 5, url: `${A}/login`, title: 'Login' });
@@ -213,14 +217,24 @@ beforeEach(() => {
   };
 });
 
+/** The page's answers the extension asked for as objects (`returnByValue: false`), by their object id. */
+const heldAnswers = new Map<string, unknown>();
+
 function pageAnswer(method: string, params: Record<string, unknown> | undefined): unknown {
   switch (method) {
+    case 'Runtime.awaitPromise':
+      return Promise.resolve(heldAnswers.get(String(params?.promiseObjectId))).then((settled) => ({ result: { value: settled } }));
+    case 'Runtime.releaseObjectGroup':
+      heldAnswers.clear();
+      return {};
     case 'DOM.focus':
       page.focusField();
       return {};
     case 'DOM.resolveNode':
       return { object: { objectId: 'field-1' } };
     case 'Runtime.callFunctionOn': {
+      // A call on an answer held as an object reads it back.
+      if (heldAnswers.has(String(params?.objectId))) return { result: { value: heldAnswers.get(String(params?.objectId)) } };
       const sandbox = {
         HTMLInputElement: FakeField,
         HTMLTextAreaElement: class {},
@@ -232,13 +246,20 @@ function pageAnswer(method: string, params: Record<string, unknown> | undefined)
         },
         getSelection: () => null,
         document: page.document,
-        setTimeout,
+        setTimeout: page.stoppedTimers ? () => 0 : setTimeout,
       };
       const run = vm.runInNewContext(`(${String(params?.functionDeclaration)})`, sandbox) as (...args: unknown[]) => unknown;
       const args = ((params?.arguments as Array<{ value?: unknown }> | undefined) ?? []).map((argument) => argument.value);
       const value = run.apply(page.target, args);
-      // As the browser answers: a promise is awaited only when the call asks for it, and is otherwise an empty object.
-      if (typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function') {
+      // As the browser answers: a promise is awaited only when the call asks for it, and is otherwise an empty object
+      // by value, or an object id (a promise's with its subtype) when the call asks for objects.
+      const promise = typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function';
+      if (params?.returnByValue === false && typeof value === 'object' && value !== null) {
+        const objectId = `answer-${heldAnswers.size + 1}`;
+        heldAnswers.set(objectId, value);
+        return { result: { type: 'object', objectId, ...(promise ? { subtype: 'promise' } : {}) } };
+      }
+      if (promise) {
         return params?.awaitPromise === true ? Promise.resolve(value).then((settled) => ({ result: { value: settled } })) : { result: { value: {} } };
       }
       return { result: { value } };
@@ -263,16 +284,15 @@ describe('selecting what a fill replaces', () => {
     expect(result.failure).toBeUndefined();
     expect(page.field.value).toBe('Ada Lovelace');
     const calls = browser.commands
-      .filter((command) => command.tabId === tabId && command.method === 'Runtime.callFunctionOn')
+      .filter((command) => command.tabId === tabId && command.method === 'Runtime.callFunctionOn' && command.params?.functionDeclaration === SET_VALUE_IN)
       .map((command) => ({
         args: ((command.params?.arguments ?? []) as Array<{ value?: unknown }>).map((argument) => argument.value),
         userGesture: command.params?.userGesture,
-        awaitPromise: command.params?.awaitPromise,
       }));
     // The first call selects (no text argument); the second focuses again and types over what the first selected.
-    expect(calls.map((call) => [call.args[2], call.args.length, call.userGesture, call.awaitPromise])).toEqual([
-      ['select', 3, undefined, undefined],
-      ['selected', 4, true, true],
+    expect(calls.map((call) => [call.args[2], call.args.length, call.userGesture])).toEqual([
+      ['select', 3, undefined],
+      ['selected', 4, true],
     ]);
     expect(calls[1]?.args[3]).toBe('Ada Lovelace');
   });
@@ -356,8 +376,30 @@ describe('a page that cancels the typing and puts nothing in', () => {
     page.cancelsUntrustedTyping = true;
     const result = await run([{ fill: { ref: 'e2', value: 'Ada Lovelace' } }, { click: { ref: 'e3' } }]);
     expect(result.failure).toMatchObject({ step: 1, action: 'fill' });
-    expect(result.failure?.error).toBe('The page cancelled the typing in e2 and the field did not change, so the text did not go in. Read the page before trying again.');
+    expect(result.failure?.error).toBe('The page cancelled the typing in e2 and the field does not hold the text, so it may not have gone in. Read the page before trying again.');
     expect(page.field.value).toBe('old value');
     expect(browser.commands.some((command) => command.method === 'Input.dispatchMouseEvent')).toBe(false);
+  });
+
+  it('fails the step after its own deadline, without the text, when the page stopped its timers and never answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      page.cancelsUntrustedTyping = true;
+      page.stoppedTimers = true;
+      let settled = false;
+      const result = run([{ fill: { ref: 'e2', value: 'Ada Lovelace' } }, { click: { ref: 'e3' } }]).finally(() => (settled = true));
+      // Not the 15 s of any other command: about 3 s.
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(settled).toBe(true);
+      const failure = (await result).failure;
+      expect(failure).toMatchObject({ step: 1, action: 'fill' });
+      expect(failure?.error).toBe('The page did not answer in time while the text was typed into e2, so it may or may not have gone in. Read the page before trying again.');
+      expect(failure?.error).not.toContain('Ada Lovelace');
+      expect(browser.commands.some((command) => command.method === 'Input.dispatchMouseEvent')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
