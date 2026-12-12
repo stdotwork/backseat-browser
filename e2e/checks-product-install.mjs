@@ -181,6 +181,9 @@ export async function checkProductInstall() {
     assert(await serviceWorker.evaluate(() => globalThis.__backseatBrowserBeforeSetup === true), 'The extension was reloaded to find the helper');
     const state = JSON.parse(await readFile(home.statePath, 'utf8'));
     assert(state.helperVersion === JSON.parse(await readFile(join(home.rootDir, 'packages/helper/package.json'), 'utf8')).version, `The daemon does not report the helper version: ${JSON.stringify({ ...state, token: undefined })}`);
+    // The side panel's setup status carries that version too (what the Helper row shows), read through the extension's own request.
+    const reported = (await panelRequest(serviceWorker, { type: 'panel.setup', refresh: true })).helperVersion;
+    assert(reported === state.helperVersion, `setup.status reports helperVersion ${JSON.stringify(reported)}, daemon.json says ${JSON.stringify(state.helperVersion)}`);
     console.log(`Product install: the running browser found the helper without a reload (${JSON.stringify(found)}); daemon pid ${state.pid} started by the browser`);
 
     // 3b. The side panel moves on by itself: the setup card goes, the task typed before is still there, and Send works.

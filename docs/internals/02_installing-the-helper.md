@@ -132,6 +132,9 @@ version says so), and shows the command or a pointer to the extensions page acco
 
 ## Helper connection errors
 
+A helper that is connected but older than the extension is not an error and is not shown here: its row says so and shows the
+command ([the helper row](./08_side-panel.md#the-helper-row)).
+
 Whatever the helper connection last hit is shown in the setup card and in the helper row of Settings → Connections
 (`helperNote` in `Setup.tsx`, from `HelperState` in `daemon-link.ts`): a native messaging error, a `native.error` from
 the host, or a WebSocket that never opened or was closed, with its code and reason (`noteSocketClosed`), each with its

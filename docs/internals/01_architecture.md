@@ -93,6 +93,16 @@ extensions page.
 The panel shows the same states while the helper is missing; see
 [installing the helper](./02_installing-the-helper.md#finding-the-helper-while-the-browser-runs).
 
+**The helper's version.** The protocol version is only an integer, so an older helper that speaks the same protocol is
+invisible to it. The helper therefore also reports its version: the background program sends `helperVersion` (`HELPER_VERSION`)
+in its `setup.status` answer, the one the panel already asks for. The field is optional and the protocol version did not
+change; nothing on either side validates the answer's fields, so a helper from before it and an extension from before it
+both work. It is the version of the running background program, as `daemon.json` also records it. A development build from
+a checkout has no version and leaves the field out, as does a helper from before the field. The panel keeps it only in the
+release format (`1.2.3` or `1.2.3-rc.1`, at most 32 characters; `cleanHelperVersion` in `lib/helper-version.ts`), because
+it is text from outside the panel, and shows it as plain text. How the Helper row uses it is in
+[the side panel](./08_side-panel.md#the-helper-row).
+
 ## Panel and worker builds
 
 An unpacked extension's panel files are read from disk each time the panel opens, but its service worker keeps the
