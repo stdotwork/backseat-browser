@@ -196,6 +196,25 @@ describe('a fill whose value the owner enters', () => {
     expect(result.dialog).not.toContain('Owner-Alert-77');
   });
 
+  it('never quotes a value with a quote and a backslash in the error of a later step when the page alerted it', async () => {
+    const value = 'p@ss"w0rd\\x';
+    browser.commandHook = (_id, method, params) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        const answer = answerFor(params);
+        if (typed().length > 0) browser.openDialog(tabId, `You entered ${value} here`);
+        return { result: { value: answer } };
+      }
+      return undefined;
+    };
+    const result = await run([{ fill: { ref: 'e2', secret: true } }, { press: { key: 'Tab' } }], async () => value);
+    expect(result.failure).toMatchObject({ step: 2, action: 'press' });
+    expect(result.failure?.error).toContain('waiting on a JavaScript alert: "You entered <redacted> here"');
+    expect(result.dialog).toContain('waiting on a JavaScript alert: "You entered <redacted> here"');
+    expect(result.failure?.error).not.toContain('w0rd');
+    expect(result.dialog).not.toContain('w0rd');
+  });
+
   it('never quotes the value in the error of a later step when the page threw it', async () => {
     let filled = false;
     browser.commandHook = (_id, method, params) => {

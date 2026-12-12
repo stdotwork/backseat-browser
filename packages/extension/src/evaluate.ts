@@ -77,16 +77,16 @@ export async function evaluatePage(
     }
     throw error;
   }
-  // A value the owner entered is taken out of what the script returns or throws, where it is written out whole.
+  // The tab's own values and the owner's are taken out of what the script returns or throws, where written out whole.
   if (evaluated.exceptionDetails !== undefined) {
     const message = evaluated.exceptionDetails.exception?.description ?? evaluated.exceptionDetails.text ?? 'JavaScript failed';
-    throw new Error(`run_js failed: ${String(scrubOwnerValues(message))}`);
+    throw new Error(`run_js failed: ${String(scrubOwnerValues(scrubKnown(tabId, message)))}`);
   }
   if (evaluated.result === undefined) return { value: null };
   if (evaluated.result.value !== undefined) return { value: scrubOwnerValues(evaluated.result.value) };
   if (evaluated.result.type === 'undefined') return { value: null };
   // The description can quote the value (a function's source, an error's text), so it is cleaned as the error is.
-  const description = scrubKnown(tabId, evaluated.result.description ?? evaluated.result.type ?? 'unknown');
+  const description = String(scrubOwnerValues(scrubKnown(tabId, evaluated.result.description ?? evaluated.result.type ?? 'unknown')));
   throw new Error(`run_js result cannot be returned as JSON (${description})`);
 }
 

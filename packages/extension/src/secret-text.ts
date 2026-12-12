@@ -450,6 +450,8 @@ export function scrubReported(tabId: number | undefined, text: string, address: 
 const OWNER_KEY = 'backseatbrowser.ownerSecrets';
 let ownerLoad: Promise<void> = Promise.resolve();
 let ownerSave: Promise<void> = Promise.resolve();
+/** Whether the stored values could not be read when this worker started, so a save must read them first. */
+let ownerLoadFailed = false;
 
 function sessionStorage(): chrome.storage.StorageArea | undefined {
   return (globalThis as { chrome?: { storage?: { session?: chrome.storage.StorageArea } } }).chrome?.storage?.session;
@@ -458,8 +460,11 @@ function sessionStorage(): chrome.storage.StorageArea | undefined {
 /**
  * Remembers a value the owner entered (of `MIN_SUBSTRING` characters or more) for every tab, from now until the browser
  * closes: what any read, title, address, dialog message or `run_js` result reports has it taken out. Written to session
- * storage once the stored values were loaded, so a save never drops what an earlier worker kept. Resolves once the save
- * ended; a save that failed is not reported, so a worker that restarts then does not have the value.
+ * storage once the stored values were loaded, so a save never drops what an earlier worker kept: when that load failed,
+ * the save reads the stored values once more and merges them first, and writes nothing if it cannot read them. Resolves
+ * once the save ended or after `SAVE_WAIT_MS`, whichever is first. A save that failed or comes later is not reported,
+ * so a worker that restarts then may not have the value; saves run one after another, so one that never settles holds
+ * up the saves after it.
  */
 export function rememberOwnerSecret(value: string): Promise<void> {
   let added = false;
@@ -468,15 +473,33 @@ export function rememberOwnerSecret(value: string): Promise<void> {
     owner.needles.add(text);
     added = true;
   }
-  if (!added) return ownerSave;
+  if (!added) return boundedWait(ownerSave);
   delete owner.plain;
   delete owner.address;
   delete owner.forms;
   ownerSave = ownerSave
     .then(async () => await ownerLoad)
-    .then(async () => await sessionStorage()?.set({ [OWNER_KEY]: [...owner.needles] }))
+    .then(async () => {
+      // Writing now would replace the stored values this worker could not read with only its own.
+      if (ownerLoadFailed && !(await mergeStored(readSession))) return;
+      ownerLoadFailed = false;
+      await sessionStorage()?.set({ [OWNER_KEY]: [...owner.needles] });
+    })
     .catch(() => undefined);
-  return ownerSave;
+  return boundedWait(ownerSave);
+}
+
+/** How long the owner's fill waits for the values to be saved before it goes on. */
+export const SAVE_WAIT_MS = 2_000;
+
+/** Resolves when `save` has ended or `SAVE_WAIT_MS` has passed; the save carries on either way. */
+async function boundedWait(save: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([save, new Promise<void>((resolve) => (timer = setTimeout(resolve, SAVE_WAIT_MS)))]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The values the owner entered, as they are matched. */
@@ -487,29 +510,39 @@ export function ownerSecrets(): string[] {
 /**
  * Loads the owner's values a worker kept before it restarted, from session storage, adding to any entered since this one
  * started. `ownerSecretsLoaded` waits for it. A read that fails is tried once more; if that fails too, the set holds only
- * what was entered since this worker started.
+ * what was entered since this worker started, until a save reads them again.
  */
-export function loadOwnerSecrets(stored: () => Promise<unknown> = async () => (await sessionStorage()?.get(OWNER_KEY))?.[OWNER_KEY]): Promise<void> {
+export function loadOwnerSecrets(stored: () => Promise<unknown> = readSession): Promise<void> {
   ownerLoad = (async () => {
-    let values: unknown;
+    ownerLoadFailed = !(await mergeStored(stored));
+  })();
+  return ownerLoad;
+}
+
+async function readSession(): Promise<unknown> {
+  return (await sessionStorage()?.get(OWNER_KEY))?.[OWNER_KEY];
+}
+
+/** Adds the stored values to the set, reading twice at most; false when neither read worked. */
+async function mergeStored(stored: () => Promise<unknown>): Promise<boolean> {
+  let values: unknown;
+  try {
+    values = await stored();
+  } catch {
     try {
       values = await stored();
     } catch {
-      try {
-        values = await stored();
-      } catch {
-        return;
-      }
+      return false;
     }
-    if (!Array.isArray(values)) return;
-    const before = owner.needles.size;
-    for (const text of needlesOf(values.filter((value): value is string => typeof value === 'string'))) owner.needles.add(text);
-    if (owner.needles.size === before) return;
-    delete owner.plain;
-    delete owner.address;
-    delete owner.forms;
-  })();
-  return ownerLoad;
+  }
+  if (!Array.isArray(values)) return true;
+  const before = owner.needles.size;
+  for (const text of needlesOf(values.filter((value): value is string => typeof value === 'string'))) owner.needles.add(text);
+  if (owner.needles.size === before) return true;
+  delete owner.plain;
+  delete owner.address;
+  delete owner.forms;
+  return true;
 }
 
 /** Resolves once the owner's values kept before a worker restart are back; requests from the agent wait for it. */

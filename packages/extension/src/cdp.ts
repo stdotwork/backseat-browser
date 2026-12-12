@@ -1,5 +1,6 @@
 import { clearForeignFrames } from './foreign-frames';
 import { originOf } from './permissions';
+import { scrubKnown, scrubOwnerValues } from './secret-text';
 
 const PROTOCOL = '1.3';
 const COMMAND_TIMEOUT_MS = 15_000;
@@ -470,7 +471,9 @@ export function openDialog(tabId: number): OpenDialog | undefined {
 
 /**
  * What the agent is told about an open dialog. A dialog from a frame of another origin is named by origin
- * only, as `read` treats that frame, and can only be dismissed.
+ * only, as `read` treats that frame, and can only be dismissed. The page wrote the message, so the tab's own values and
+ * the owner's (also in their address forms) are taken out of it as written, before it is cut and quoted: once it is
+ * quoted a value with a quote, a backslash or a line break no longer matches, and a cut can leave a piece of one.
  */
 export function dialogNotice(tabId: number, dialog: OpenDialog): string {
   const main = mainDocuments.get(tabId);
@@ -478,7 +481,8 @@ export function dialogNotice(tabId: number, dialog: OpenDialog): string {
   if (main === undefined || origin === undefined || origin !== originOf(main.url)) {
     return `Tab ${tabId} is waiting on a dialog from another site (${origin ?? 'unknown origin'}). Answer it with act: press Escape to dismiss it.`;
   }
-  const text = dialog.message.length > MAX_DIALOG_TEXT ? `${dialog.message.slice(0, MAX_DIALOG_TEXT - 1)}…` : dialog.message;
+  const message = String(scrubOwnerValues(scrubKnown(tabId, dialog.message)));
+  const text = message.length > MAX_DIALOG_TEXT ? `${message.slice(0, MAX_DIALOG_TEXT - 1)}…` : message;
   const fill = dialog.type === 'prompt' ? ', after a type step for its text' : '';
   return `Tab ${tabId} is waiting on a JavaScript ${dialog.type}: ${JSON.stringify(text)}. Answer it with act: press Enter for OK${fill}, or Escape to cancel.`;
 }

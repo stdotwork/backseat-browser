@@ -284,8 +284,8 @@ export async function actOnPage(
       url: scrubReported(tabId, tab.url ?? tab.pendingUrl ?? '', true),
       epoch: documentEpoch(tabId),
       nodes: [],
-      // The page wrote the message: it can repeat a value the tab's fields held.
-      dialog: scrubKnown(tabId, dialogNotice(tabId, waiting)),
+      // `dialogNotice` has the message cleaned of the tab's own values and the owner's.
+      dialog: dialogNotice(tabId, waiting),
       ...(failure === undefined ? {} : { failure }),
     };
   }

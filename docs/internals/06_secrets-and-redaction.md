@@ -57,24 +57,36 @@ the tab, because a copy of it can reach any tab: pasted there, or echoed by a pa
 more in that set is taken out of what every tab reports, as a tab's own values are: its page in a read, `find`, diffs
 and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`
 and the header of every reply); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
-whatever the step threw, such as the text of a dialog the page opened with the value in it, or an exception the page
-raised); the reason a page could not be read after a load (`unread`); the error of any request that fails
-(`scrubReported` with no tab, in `background.ts`: the owner's values only); the HTML of a picked element; and the result
-and error of `run_js` (`scrubOwnerValues`: every string and key of the returned value, in the address forms too, but
-only where the value is written out whole; the description of a result that cannot be returned as JSON goes through
-`scrubKnown`). A tab outside the tree of openers of the one the owner filled is covered the same way.
+whatever the step threw, such as an exception the page raised); the reason a page could not be read after a load
+(`unread`); the HTML of a picked element; and the result and error of `run_js` (`scrubOwnerValues`: every string and key
+of the returned value, in the address forms too, but only where the value is written out whole; the error the script threw
+and the description of a result that cannot be returned as JSON also go through `scrubKnown`, for the tab's own values).
+A tab outside the tree of openers of the one the owner filled is covered the same way.
+
+A dialog's message is cleaned where the notice is made (`dialogNotice` in `cdp.ts`), as the page wrote it: the tab's own
+values and the owner's, the owner's in their address forms too, are taken out of the raw message, and only then is it cut at
+300 characters and quoted. A value with a quote, a backslash or a line break, or one the cut would have split, is so found
+whole. Every error that quotes the notice is covered by that, including the one `read`, `find` or any other request
+fails with when a dialog is open. The error of a request that fails goes through `scrubReported` with no tab, in
+`background.ts`, as a last pass: it knows no tab, so it takes out the owner's values only, as written, not in their address
+forms and not the values a tab remembered. The messages that quote page text and have a tab are cleaned where they are built
+(the places above); the other errors say fixed words, repeat what the agent sent, or name an origin (a page's host name, which is not
+cleaned). That was found by reading the extension's `throw` sites that put text into a message, not proven.
 
 The set lasts until the browser closes: it has no 30-minute limit, and closing the tab the owner filled does not drop
 it. It is also written to `chrome.storage.session`, which the browser keeps in memory, not on disk, and only the
-extension's own pages and worker can read. The fill waits until the save has ended before it types the value. A worker
+extension's own pages and worker can read. The fill waits until the save has ended, or for 2 seconds (`SAVE_WAIT_MS`), before it types the value. A worker
 that starts again loads it (`loadOwnerSecrets`) before it answers any request from the agent (`ownerSecretsLoaded` in
 `requests.ts`) and before a picked element is cleaned (`element-pick.ts`), so a worker restart does not lose it, where it
 loses a tab's own values. Reloading, updating or turning off the extension empties it, as does closing the browser.
 
-Two failures are not reported to anyone. A save that fails does not stop the fill, and a worker that restarts then does
-not have that value. A read of session storage that fails when a worker starts is tried once more; if that fails too, the
-worker has only the values entered since it started, until the browser closes. In both cases the values the owner
-entered earlier are no longer taken out of what the agent sees or checked by the key check below.
+Three failures are not reported to anyone. A save that fails, or does not end within 2 seconds, does not stop the fill, and
+a worker that restarts before it ends does not have that value; saves run one after another, so one that never ends holds up
+the ones after it. A read of session storage that fails when a worker starts is tried once more; if that fails too, the
+worker has only the values entered since it started. The next save then reads session storage again (twice at most) and
+merges what it finds before it writes, so it never replaces the earlier values with its own; if it cannot read them, it
+writes nothing, and the values stay in memory only. Until the stored values are read, the values the owner entered earlier
+are not taken out of what the agent sees or checked by the key check below.
 
 The values pages hold never push an owner's value out: they are kept apart and not counted in a tab's or a tree's 400
 ([which values](#which-values)). The set has no limit of its own, because only the owner adds to it, one value each
@@ -126,8 +138,8 @@ Not covered:
 - keys that only move the selection (Shift with an arrow, Home or End), which copy nothing, and the context menu that
   Shift+F10 opens: whether key events sent through the debugger can choose its Copy was not checked;
 - the owner's values after the browser restarts or the extension is reloaded or updated: the set is empty then;
-- the owner's values after a worker restart when session storage could not be read twice or the earlier save failed
-  ([the owner's values](#the-owners-values)).
+- the owner's values after a worker restart when session storage could not be read twice, or the earlier save failed or
+  did not end within 2 seconds ([the owner's values](#the-owners-values)).
 
 A dialog open when the step comes takes the step as it does any fill, and nobody is asked.
 
@@ -245,7 +257,7 @@ for, not only its own field's).
 The tab's title and address come from the browser, not the tree, and a form that sends a password in its address (a
 GET login) puts it in both, in the header of every later reply and in `tabs list`. `scrubReported` takes the tab's
 remembered values out of the title and address (in their address forms) in `readPage`, `tabInfo` (`tabs list`, `open`,
-`switch`) and the dialog branch of `act`, whose dialog message also loses the tab's own values (`scrubKnown`). Both
+`switch`) and the dialog branch of `act`, whose dialog message also loses the tab's own values (`dialogNotice`). Both
 also take out the values the owner entered, in any tab ([the owner's values](#the-owners-values)).
 
 A form can also be sent into another tab, a new one or one it names (`target="results"`), which puts the values in that

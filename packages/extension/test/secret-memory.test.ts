@@ -101,4 +101,50 @@ describe('what the extension remembers of secret values', () => {
     expect(fresh.ownerSecrets()).toEqual(expect.arrayContaining(['Owner-Saved-Value-31', 'Stored-Owner-Value-77', 'Owner-Card-4111111111111111']));
     expect(fresh.scrubReported(5, 'Owner-Saved-Value-31', false)).toBe('<redacted>');
   });
+
+  it('reads the stored values again before a save when the load failed, and keeps them', async () => {
+    const data: Record<string, unknown> = { 'backseatbrowser.ownerSecrets': ['Older-Stored-Value-1'] };
+    let readable = false;
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        session: {
+          get: async (key: string) => {
+            if (!readable) throw new Error('storage busy');
+            return key in data ? { [key]: structuredClone(data[key]) } : {};
+          },
+          set: async (values: Record<string, unknown>) => void Object.assign(data, structuredClone(values)),
+        },
+      },
+    };
+    await loadOwnerSecrets();
+    expect(ownerSecrets()).not.toContain('Older-Stored-Value-1');
+    readable = true;
+    await rememberOwnerSecret('Newer-Value-2');
+    expect(data['backseatbrowser.ownerSecrets']).toEqual(expect.arrayContaining(['Older-Stored-Value-1', 'Newer-Value-2']));
+    expect(ownerSecrets()).toContain('Older-Stored-Value-1');
+  });
+
+  it('writes nothing over stored values it still cannot read, and keeps the new value in memory', async () => {
+    const data: Record<string, unknown> = { 'backseatbrowser.ownerSecrets': ['Unreadable-Stored-Value-3'] };
+    let writes = 0;
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        session: {
+          get: async () => {
+            throw new Error('storage gone');
+          },
+          set: async (values: Record<string, unknown>) => {
+            writes += 1;
+            Object.assign(data, structuredClone(values));
+          },
+        },
+      },
+    };
+    await loadOwnerSecrets();
+    await rememberOwnerSecret('Only-In-Memory-Value-4');
+    expect(writes).toBe(0);
+    expect(data['backseatbrowser.ownerSecrets']).toEqual(['Unreadable-Stored-Value-3']);
+    expect(ownerSecrets()).toContain('Only-In-Memory-Value-4');
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
 });
