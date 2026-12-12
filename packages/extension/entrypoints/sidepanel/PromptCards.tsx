@@ -13,7 +13,7 @@ import { useState, type ReactNode } from 'react';
 import type { PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
 import { ApprovalCard } from './Approval';
-import { promptApproval, secretApproval } from './approval-model';
+import { askerOf, promptApproval, secretApproval, type Asker } from './approval-model';
 import { panel } from './lib/api';
 
 const showTab = (tabId: number): void => {
@@ -42,7 +42,7 @@ export function PromptCards({
   prompts: PermissionPrompt[];
   secrets?: SecretRequest[] | undefined;
   currentTabId?: number | undefined;
-  askerName?: ((session: ToolSession) => string) | undefined;
+  askerName?: ((session: ToolSession) => Asker) | undefined;
   onManageSites?: (() => void) | undefined;
   /** Floats over the screen above the composer instead of taking room from it (the new-thread screen). */
   overlay?: boolean;
@@ -57,7 +57,7 @@ export function PromptCards({
           <li key={prompt.id} className="prompt-card" data-prompt-id={prompt.id} data-tab-id={tab?.id}>
             <ApprovalCard
               id={promptCardId(prompt.id)}
-              model={promptApproval(prompt, askerName?.(prompt.session) ?? prompt.session.name)}
+              model={promptApproval(prompt, askerName?.(prompt.session) ?? askerOf(prompt.session.name))}
               presentation="dock"
               onDecide={async (decision) => {
                 await panel({ type: 'panel.decide', promptId: prompt.id, decision });
@@ -73,7 +73,7 @@ export function PromptCards({
         const here = currentTabId === undefined || request.tab.id === currentTabId;
         return (
           <li key={request.id} className="prompt-card" data-secret-id={request.id} data-tab-id={request.tab.id}>
-            <SecretCard request={request} asker={askerName?.(request.session) ?? request.session.name} onGoToTab={here ? undefined : () => showTab(request.tab.id)} here={here} />
+            <SecretCard request={request} asker={askerName?.(request.session) ?? askerOf(request.session.name)} onGoToTab={here ? undefined : () => showTab(request.tab.id)} here={here} />
           </li>
         );
       })}
@@ -81,7 +81,7 @@ export function PromptCards({
   );
 }
 
-function SecretCard({ request, asker, onGoToTab, here }: { request: SecretRequest; asker: string; onGoToTab: (() => void) | undefined; here: boolean }): ReactNode {
+function SecretCard({ request, asker, onGoToTab, here }: { request: SecretRequest; asker: Asker; onGoToTab: (() => void) | undefined; here: boolean }): ReactNode {
   // The value lives only in this card's state: nothing stores it, and it goes with the card.
   const [value, setValue] = useState('');
   return (

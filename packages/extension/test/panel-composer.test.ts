@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { acceptFor, attachmentProblems, draftAttachment, fileBase64, t3Kind, type DraftAttachment } from '../entrypoints/sidepanel/lib/attachments';
 import { DEFAULT_SPEECH, speechOptions } from '../entrypoints/sidepanel/lib/t3-client';
+import { tabChipName } from '../entrypoints/sidepanel/lib/tab-chip';
 import { choiceLabel, directProviders } from '../entrypoints/sidepanel/lib/catalog';
 import { formatElapsed, insertDictation, micPermissionNote, micShown, voiceBlock, VoiceStream, type SocketLike } from '../entrypoints/sidepanel/lib/voice';
 import { workingTime } from '../entrypoints/sidepanel/ui';
@@ -213,5 +214,19 @@ describe('the composer chip and the running header', () => {
     expect(workingTime(7400)).toBe('7s');
     expect(workingTime(59_900)).toBe('59s');
     expect(workingTime(61_000)).toBe('1m 1s');
+  });
+});
+
+describe('what a tab chip names', () => {
+  it('names one tab by its title, and a group by its cleaned title and the count', () => {
+    expect(tabChipName(1, undefined, 'Cart')).toBe('Cart');
+    expect(tabChipName(1, undefined, '')).toBe('Current tab');
+    expect(tabChipName(3, 'Shop', 'Cart')).toBe('\u2068Shop\u2069 · 3 tabs');
+    expect(tabChipName(3, undefined, 'Cart')).toBe('Tab group · 3 tabs');
+  });
+
+  it('puts each part of the group title in its own isolate, so right-to-left letters in an agent\'s name cannot reorder the id or the count', () => {
+    // The title of an agent's group arrives with the isolate its builder put there; the chip cleans it and isolates each part again.
+    expect(tabChipName(2, '\u2068bank.comא\u2069 · 1234abcd', 'Cart')).toBe('\u2068bank.comא\u2069 · \u20681234abcd\u2069 · 2 tabs');
   });
 });

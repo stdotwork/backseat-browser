@@ -1,4 +1,4 @@
-import type { TabInfo, ToolSession } from '@backseat-browser/protocol';
+import { AGENT_NAME_MAX, isolate, plainName, type TabInfo, type ToolSession } from '@backseat-browser/protocol';
 
 import { isOriginKey, restrictedPageReason } from './permissions';
 import { scrubReported } from './secret-text';
@@ -100,8 +100,25 @@ export function sessionColor(id: string): SessionColor {
   return COLORS[hash % COLORS.length] ?? 'blue';
 }
 
+/** Most visible characters of a tab group's title (the two isolate marks around the name are not counted). */
+const GROUP_TITLE_MAX = 50;
+const NAME_SEPARATOR = ' · ';
+/** What the session id may take of the title: the rest of it after the name at its longest and the separator. */
+const GROUP_ID_MAX = GROUP_TITLE_MAX - AGENT_NAME_MAX - NAME_SEPARATOR.length;
+
+/**
+ * A session's name as its tab group's title. The name is `<client name> · <id>`: split at its last ` · `, the client's
+ * part (an older helper may send up to 80 characters of anything) is cleaned as an element's name is and cut to
+ * `AGENT_NAME_MAX` whole characters, then put in a bidirectional isolate so right-to-left letters in it cannot reorder or
+ * join the id after it; the id follows, kept whole (it is at most 8 characters from the helper; `GROUP_ID_MAX` bounds
+ * what anything else sends). That is at most `GROUP_TITLE_MAX` visible characters, whatever the name. A name with no
+ * ` · ` is just the cleaned, cut, isolated name.
+ */
 export function groupTitle(name: string): string {
-  return name.length <= 50 ? name : `${name.slice(0, 47)}…`;
+  const split = name.lastIndexOf(NAME_SEPARATOR);
+  const client = isolate(plainName(split === -1 ? name : name.slice(0, split), AGENT_NAME_MAX));
+  if (split === -1) return client;
+  return `${client}${NAME_SEPARATOR}${plainName(name.slice(split + NAME_SEPARATOR.length), GROUP_ID_MAX)}`.trim();
 }
 
 const SESSIONS_KEY = 'sessions';

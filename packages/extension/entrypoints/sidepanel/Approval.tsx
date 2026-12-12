@@ -18,7 +18,7 @@ import { ArrowUpRight, Ellipsis, ShieldAlert, TriangleAlert } from 'lucide-react
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { errorText } from './lib/api';
-import { approvalKey, COVERING, KeyGate, keyedCard, lockAll, menuPlace, updateLocks, type ApprovalAction, type ApprovalModel } from './approval-model';
+import { approvalKey, askerText, COVERING, KeyGate, keyedCard, lockAll, menuPlace, updateLocks, type ApprovalAction, type ApprovalModel } from './approval-model';
 import { ICON, useDismiss } from './ui';
 
 interface Slot {
@@ -195,8 +195,14 @@ export function ApprovalCard<D extends string>({ id, model, presentation, onDeci
     <div ref={element} className={`approval-card ${presentation}`} role="group" aria-labelledby={askId} data-keyed={keyed ? 'true' : undefined} {...data}>
       <ShieldAlert size={ICON.sm} className="approval-icon" aria-hidden="true" />
       <div className="approval-main">
-        <p className="approval-ask" id={askId}>
-          {ask.who === undefined ? null : <strong>{ask.who} </strong>}
+        <p className={ask.who === undefined ? 'approval-ask' : 'approval-ask named'} id={askId}>
+          {ask.who === undefined ? null : (
+            <>
+              <strong className="approval-who">
+                <bdi>{askerText(ask)}</bdi>
+              </strong>{' '}
+            </>
+          )}
           {ask.verb} {ask.mono ? <code className="approval-subject">{ask.subject}</code> : <span className="approval-subject">{ask.subject}</span>}
         </p>
         {detail === undefined ? null : <p className={detail.mono ? 'approval-where mono' : 'approval-where'}>{detail.text}</p>}

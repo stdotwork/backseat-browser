@@ -1,4 +1,7 @@
 import {
+  AGENT_NAME_MAX,
+  cleanName,
+  plainName,
   PROTOCOL_VERSION,
   type BrowserMessage,
   type ClaimFileProblem,
@@ -72,20 +75,19 @@ export function isControlRequest(value: unknown): value is {
   );
 }
 
+/** A session's name: the client's name as `plainName` cuts it to `AGENT_NAME_MAX` characters, then a short id. The side panel and the tab group show it. */
 export function makeSessionName(clientName: string, id: string): string {
-  const base = visibleClientName(clientName) || 'MCP client';
+  const base = plainName(visibleClientName(clientName), AGENT_NAME_MAX) || 'MCP client';
   return `${base} · ${id.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'session'}`;
 }
 
-/** An MCP client's self-reported name, safe to show and store: control characters become spaces, at most 80 characters, '' when nothing is left. */
+/**
+ * An MCP client's self-reported name, safe to show and store: cleaned as an element's name is (`cleanName`: one line, no
+ * control, format, bidirectional or default-ignorable characters such as the Hangul fillers, no quote marks), at most 80
+ * characters, '' when nothing is left. The client picks it, so it can be anything; a session's name is cut shorter.
+ */
 export function visibleClientName(clientName: string): string {
-  const visible = [...clientName]
-    .map((character) => {
-      const code = character.codePointAt(0) ?? 0;
-      return code < 32 || code === 127 ? ' ' : character;
-    })
-    .join('');
-  return visible.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return [...cleanName(clientName)].slice(0, 80).join('').trim();
 }
 
 export function validSession(value: unknown): ToolSession | undefined {

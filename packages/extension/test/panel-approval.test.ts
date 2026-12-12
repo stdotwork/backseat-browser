@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { approvalKey, BUTTON_DELAY_MS, KeyGate, keyedCard, lockAll, menuPlace, promptApproval, secretApproval, t3Approval, updateLocks, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
+import { approvalKey, askerOf, askerText, BUTTON_DELAY_MS, clientName, KeyGate, keyedCard, lockAll, menuPlace, promptApproval, secretApproval, sessionRowTitle, t3Approval, updateLocks, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { t3ThreadView, type PendingApproval } from '../entrypoints/sidepanel/lib/thread-model';
 import type { PermissionPrompt } from '../src/permissions';
 
@@ -101,6 +101,71 @@ describe('one approval card for both kinds of ask', () => {
     const model = promptApproval(prompt('act', { tab: { id: 7, title: 'Shop\u0007\u001b[2J' } }), 'Claude\u0000 Code');
     expect(model.tab).toBe('“Shop[2J”');
     expect(model.ask.who).toBe('Claude Code');
+  });
+});
+
+describe('who asks, when the agent chose its own name', () => {
+  const read = (asker: Parameters<typeof promptApproval>[1]) => promptApproval(prompt('read'), asker).ask;
+  const text = (asker: Parameters<typeof promptApproval>[1]) => askerText(read(asker));
+
+  it('shows a name of blank fillers as no name, not as blank space that pushes the site out', () => {
+    expect(read('\u3164'.repeat(80)).who).toBe('MCP client');
+    expect(text('\u3164'.repeat(80))).toBe('“MCP client”');
+    expect(clientName(`${'\u3164'.repeat(80)} · 1e2fb543`)).toBe('MCP client');
+    expect(clientName(`${'\u115F\u1160\uFFA0'.repeat(30)} · 1e2fb543`)).toBe('MCP client');
+    expect(clientName(`${'\u2800'.repeat(80)} · 1e2fb543`)).toBe('MCP client');
+  });
+
+  it('puts the name in an isolate inside the quotes only when the text is plain (a notification), and a known name never', () => {
+    const ask = read('אpaypal.com');
+    expect(askerText(ask)).toBe('“אpaypal.com”');
+    expect(askerText(ask, true)).toBe('“\u2068אpaypal.com\u2069”');
+    expect(askerText(read(askerOf('claude-code · 1e2fb543')), true)).toBe('Claude Code');
+  });
+
+  it('puts each name in a row\'s tooltip in its own isolate', () => {
+    expect(sessionRowTitle('אb', undefined, '2 tabs')).toBe('\u2068אb\u2069 · 2 tabs');
+    expect(sessionRowTitle('אb', 'בc', '1 tab')).toBe('\u2068אb\u2069 · \u2068בc\u2069 · 1 tab');
+  });
+
+  it('shows a reordering or hidden character as nothing, so the words keep their order', () => {
+    expect(read('\u202Eelpmaxe.knab').who).toBe('elpmaxe.knab');
+    expect(read('Zero\u200Bwidth\u2060').who).toBe('Zerowidth');
+    expect(clientName('\u202Ebank.com · 1e2fb543')).toBe('bank.com');
+  });
+
+  it('quotes and shortens a name that imitates the card\'s own words, so it reads as a name', () => {
+    const crafted = 'Claude Code wants to read bank.com';
+    expect(read(crafted).who).toBe('Claude Code wants to read bank.…');
+    expect(text(crafted)).toBe('“Claude Code wants to read bank.…”');
+    expect(clientName(`${crafted} · 1e2fb543`)).toBe('Claude Code wants to read bank.…');
+    // Its own quote marks cannot end the quotes the card puts around it.
+    expect(text('Save” on bank.example “x')).toBe("“Save' on bank.example 'x”");
+  });
+
+  it('shows a name the panel\'s own mapping made bare, and the same text sent by a client quoted', () => {
+    expect(askerOf('claude-code · 1e2fb543')).toEqual({ name: 'Claude Code', known: true });
+    expect(text(askerOf('claude-code · 1e2fb543'))).toBe('Claude Code');
+    expect(text(askerOf('t3code · 1e2fb543'))).toBe('T3 Code');
+    expect(askerOf('Claude Code · 1e2fb543')).toEqual({ name: 'Claude Code' });
+    expect(text(askerOf('Claude Code · 1e2fb543'))).toBe('“Claude Code”');
+    expect(text('Claude Code')).toBe('“Claude Code”');
+    // A known name is still cleaned, and a thread's title is never known.
+    expect(read({ name: 'Claude\u202E Code', known: true })).toMatchObject({ who: 'Claude Code', known: true });
+    expect(text(askerOf('claude-code · 1e2fb543', 'Claude Code'))).toBe('“Claude Code”');
+  });
+
+  it('cleans and shortens a T3 thread\'s title shown as the asker, and falls back to the client when nothing is left', () => {
+    expect(askerOf('claude-code · 1e2fb543', 'Fix\u202E the checkout')).toEqual({ name: 'Fix the checkout' });
+    expect(askerOf('claude-code · 1e2fb543', 'Claude Code wants to read bank.com')).toEqual({ name: 'Claude Code wants to read bank.…' });
+    expect(askerOf('claude-code · 1e2fb543', '\u3164'.repeat(80))).toEqual({ name: 'Claude Code', known: true });
+    expect(askerOf('x · 1e2fb543', '')).toEqual({ name: 'x' });
+  });
+
+  it('is the same for a request for a value, and never longer than 32 characters', () => {
+    const request = { id: 'r1', origin: 'https://bank.test', session, tab: { id: 7, title: 'Sign in' }, field: { role: 'textbox', name: 'Password' } };
+    expect(secretApproval(request, '\u202E'.repeat(5) + 'a'.repeat(100)).ask.who).toBe(`${'a'.repeat(31)}…`);
+    expect(secretApproval(request, '\u3164'.repeat(80)).ask.who).toBe('MCP client');
   });
 });
 

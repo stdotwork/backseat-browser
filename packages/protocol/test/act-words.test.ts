@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { actStepsText, cleanActSummary, namedKey, summaryForSteps, type ActStep } from '../src/index.js';
+import { actStepsText, AGENT_NAME_MAX, cleanActSummary, cleanName, isolate, namedKey, plainName, summaryForSteps, type ActStep } from '../src/index.js';
 
 describe('act steps in words', () => {
   it('names each step and its element, sharing a verb between steps in a row', () => {
@@ -111,5 +111,44 @@ describe('act steps in words', () => {
       { action: 'fill' },
       { action: 'hover', target: { role: 'link', name: 'y'.repeat(200) } },
     ]);
+  });
+});
+
+describe('a name somebody else chose', () => {
+  it('loses blank fillers, hidden and reordering characters, and line breaks, so it cannot pad, hide or reorder', () => {
+    // The Hangul fillers draw as blank space and are not format characters; every other default-ignorable one is dropped too.
+    expect(plainName('\u3164'.repeat(80))).toBe('');
+    expect(plainName('A\u115F\u1160\u3164\uFFA0B')).toBe('AB');
+    expect(plainName('a\u034Fb\u180Ec\u00ADd\uFE0Fe\u{E0041}f')).toBe('abcdef');
+    expect(plainName('\u202EClaude Code wants to read bank.com')).toBe('Claude Code wants to read bank.com');
+    expect(plainName('zero\u200Bwidth\u2060')).toBe('zerowidth');
+    expect(plainName('one\u2028two\u2029three\nfour')).toBe('one two three four');
+    expect(plainName('  many \t\t   spaces  ')).toBe('many spaces');
+  });
+
+  it('is cut to whole characters, with an ellipsis, counted in code points', () => {
+    expect(plainName('Claude Code wants to read bank.com', AGENT_NAME_MAX)).toBe('Claude Code wants to read bank.…');
+    expect([...plainName('x'.repeat(40), AGENT_NAME_MAX)]).toHaveLength(AGENT_NAME_MAX);
+    const emoji = plainName('\u{1F600}'.repeat(40), 5);
+    expect(emoji).toBe('\u{1F600}'.repeat(4) + '…');
+    expect(cleanName('x'.repeat(200))).toHaveLength(200);
+    expect(cleanName('Save” on bank.example “x')).toBe("Save' on bank.example 'x");
+  });
+
+  it('turns the quote-like marks that are no initial or final quote into \'', () => {
+    // The primes, the ornamental low quotes, the Hebrew gershayim and the modifier double prime: each could close the card's “ ”.
+    for (const mark of ['\u2033', '\u2036', '\u2057', '\u275F', '\u2760', '\u05F4', '\u02BA']) {
+      expect(cleanName(`Save${mark} on bank.example`)).toBe("Save' on bank.example");
+    }
+  });
+
+  it('loses a name of only U+2800 BRAILLE PATTERN BLANK, which draws as blank space', () => {
+    expect(plainName('\u2800'.repeat(80))).toBe('');
+    expect(plainName('A\u2800\u2800B')).toBe('AB');
+  });
+
+  it('puts a cleaned name in an isolate, and leaves no name empty', () => {
+    expect(isolate('אpaypal.com')).toBe('\u2068אpaypal.com\u2069');
+    expect(isolate('')).toBe('');
   });
 });

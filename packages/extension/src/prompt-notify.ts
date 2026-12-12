@@ -1,6 +1,4 @@
-import { plainName } from '@backseat-browser/protocol';
-
-import { clientName, mappedClientName, promptApproval, secretApproval, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
+import { askerOf, askerText, promptApproval, secretApproval, type Asker, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { openPanelOn } from './panel-tab';
 import type { PermissionPrompt } from './permissions';
 import type { SecretRequest } from './secret-fill';
@@ -40,22 +38,20 @@ export async function notificationsWanted(): Promise<boolean> {
 /** Most characters of the site's host the title shows: a toast clips a long title from its end, so the host is cut from its start. */
 const HOST_MAX = 40;
 
-/** Most characters of the agent's name a notification shows: the MCP client names itself, up to 80 characters. */
-const WHO_MAX = 32;
-
 /**
  * The text a notification shows: the site's host in the title (the end of a long one, which is the registrable part), and in the message who asks and what, as the card's ask
  * line says it. The site is the title's own words, so no agent name and no cut of a long message can push it out or
- * stand in for it. The agent's name is the MCP client's own, so it is cleaned as an element's name is (one line, no
- * hidden or reordering characters, no quote marks) and shortened, and shown in “ ” as an element's name is, so a name
- * that looks like a site (`paypal.com`) or like the card's own words reads as a name. Only a well-known client's name
- * that the panel's mapping produced from its id (`claude-code` is Claude Code) is shown bare: `mapped` says it was. There is no full address or tab title: the system keeps
+ * stand in for it. The agent's name is the card's own (`askerText`): the MCP client's, cleaned as an element's name is
+ * (one line, no hidden or reordering characters, no quote marks) and shortened, and shown in “ ” as an element's name is,
+ * so a name that looks like a site (`paypal.com`) or like the card's own words reads as a name; a notification has no
+ * `<bdi>`, so the name is in a bidirectional isolate inside the quotes and right-to-left letters in it cannot reorder the
+ * words around it. Only a well-known
+ * client's name that the panel's mapping produced from its id (`claude-code` is Claude Code) is shown bare. There is no full address or tab title: the system keeps
  * notifications in its own history (and some setups mirror them to a phone), and an address can carry a token in its
  * query or a title a mail subject. No value is ever part of it.
  */
-export function notificationText(model: ApprovalModel, mapped = false): { title: string; message: string } {
-  const name = plainName(model.ask.who ?? '', WHO_MAX);
-  const who = name === '' || mapped ? name : `“${name}”`;
+export function notificationText(model: ApprovalModel): { title: string; message: string } {
+  const who = askerText(model.ask, true);
   // The card's verb ends in "on" when the site follows it; here the site is in the title.
   const verb = model.ask.verb.replace(/\s+on$/, '');
   const host = [...model.ask.subject];
@@ -115,17 +111,16 @@ async function frontTab(): Promise<number | undefined> {
  * Brings the notifications in line with what waits now: a new prompt or request for a value gets one when the setting
  * is on and the owner is not looking at a panel; one that no longer waits loses its own.
  */
-export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], secrets: readonly SecretRequest[], asker: (session: PermissionPrompt['session']) => string = (session) => clientName(session.name)): Promise<void> {
-  const waiting = new Map<string, () => { model: ApprovalModel; mapped: boolean; tabId: number | undefined }>();
-  // Bare only when the mapping made the name: a client that sent the text of a well-known name itself is not that client.
-  const isMapped = (session: PermissionPrompt['session'], who: string): boolean => mappedClientName(session.name) === who;
+export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], secrets: readonly SecretRequest[], asker: (session: PermissionPrompt['session']) => Asker = (session) => askerOf(session.name)): Promise<void> {
+  const waiting = new Map<string, () => { model: ApprovalModel; tabId: number | undefined }>();
+  // Bare only when the mapping made the name (`Asker`): a client that sent the text of a well-known name itself is not that client.
   for (const prompt of prompts) {
     const who = asker(prompt.session);
-    waiting.set(promptKey(prompt.id), () => ({ model: promptApproval(prompt, who), mapped: isMapped(prompt.session, who), tabId: prompt.tab?.id }));
+    waiting.set(promptKey(prompt.id), () => ({ model: promptApproval(prompt, who), tabId: prompt.tab?.id }));
   }
   for (const request of secrets) {
     const who = asker(request.session);
-    waiting.set(secretKey(request.id), () => ({ model: secretApproval(request, who), mapped: isMapped(request.session, who), tabId: request.tab.id }));
+    waiting.set(secretKey(request.id), () => ({ model: secretApproval(request, who), tabId: request.tab.id }));
   }
   // Marked at once, before any clear is awaited: a click while a clear is still running is on a prompt that is over.
   for (const [id, shown] of known) {
@@ -143,13 +138,13 @@ export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], s
     for (const [id] of fresh) known.set(id, undefined);
     if (!(await notificationsWanted().catch(() => true)) || (await ownerSeesPanel())) return;
     for (const [id, describe] of fresh) {
-      const { model, mapped, tabId } = describe();
+      const { model, tabId } = describe();
       const target = tabId ?? (await frontTab());
       try {
         await chrome.notifications.create(id, {
           type: 'basic',
           iconUrl: chrome.runtime.getURL('/icons/icon-128.png'),
-          ...notificationText(model, mapped),
+          ...notificationText(model),
           requireInteraction: true,
         });
         known.set(id, target === undefined ? {} : { tabId: target });

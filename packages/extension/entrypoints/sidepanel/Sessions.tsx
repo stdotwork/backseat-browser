@@ -3,10 +3,11 @@
  * T3's sidebar has no such section, so it sits at the foot of the thread list, where T3 keeps its own status, one slim
  * row per session, and leaves T3's list to start right under the search.
  */
+import { isolate } from '@backseat-browser/protocol';
 import { Globe } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { clientName } from './approval-model';
+import { clientName, sessionRowTitle } from './approval-model';
 import { askerName, type Screen } from './Frame';
 import { errorText, panel } from './lib/api';
 import { canShareTab, refreshPanel, type LiveState } from './lib/store';
@@ -38,26 +39,36 @@ export function ActiveSessions({ live, state, onOpen }: { live: LiveState; state
           const shared = tab !== undefined && session.sharedTabIds.includes(tab.id);
           const count = session.sharedTabIds.length;
           const thread = state.threads.find((entry) => entry.id === session.t3ThreadId);
-          const name = nameOf(session);
+          const name = nameOf(session).name;
           const tabs = count === 0 ? 'no tabs' : count === 1 ? '1 tab' : `${count} tabs`;
           const who = clientName(session.name);
-          const meta = thread === undefined ? tabs : `${who} · ${tabs}`;
+          const rowTitle = sessionRowTitle(name, thread === undefined ? undefined : who, tabs);
+          // The names are the agent's own: each in its own bidirectional isolate, so one cannot reorder what is around it.
+          const metaText = thread === undefined ? tabs : (
+            <>
+              <bdi>{who}</bdi> · {tabs}
+            </>
+          );
           return (
             <li key={session.id}>
               <span className="session-live" aria-hidden="true" />
               {thread === undefined ? (
-                <span className="session-text" title={`${name} · ${meta}`}>
-                  <strong>{name}</strong>
-                  <small>{meta}</small>
+                <span className="session-text" title={rowTitle}>
+                  <strong>
+                    <bdi>{name}</bdi>
+                  </strong>
+                  <small>{metaText}</small>
                 </span>
               ) : (
-                <button type="button" className="session-text" title={`${name} · ${meta}`} onClick={() => onOpen({ name: 'thread', id: thread.id, source: 't3' })}>
-                  <strong>{name}</strong>
-                  <small>{meta}</small>
+                <button type="button" className="session-text" title={rowTitle} onClick={() => onOpen({ name: 'thread', id: thread.id, source: 't3' })}>
+                  <strong>
+                    <bdi>{name}</bdi>
+                  </strong>
+                  <small>{metaText}</small>
                 </button>
               )}
               {shared || shareable ? (
-                <IconButton label={shared ? `Stop sharing this tab with ${name}` : `Share this tab with ${name}`} aria-pressed={shared} className="icon-btn session-share" onClick={() => void toggle(session.id, shared)}>
+                <IconButton label={shared ? `Stop sharing this tab with ${isolate(name)}` : `Share this tab with ${isolate(name)}`} aria-pressed={shared} className="icon-btn session-share" onClick={() => void toggle(session.id, shared)}>
                   <Globe size={ICON.sm} />
                 </IconButton>
               ) : null}

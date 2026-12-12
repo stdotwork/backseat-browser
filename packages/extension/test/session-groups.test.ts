@@ -84,7 +84,7 @@ describe('which sessions count as started from the side panel', () => {
 describe('the tab group of a session that reached for the tools by itself', () => {
   it('is created collapsed with its first tab', async () => {
     const { claims, sessions } = await setup();
-    expect(await openTab(claims, sessions, 1)).toEqual({ title: 'Agent', color: expect.any(String), collapsed: true });
+    expect(await openTab(claims, sessions, 1)).toEqual({ title: '\u2068Agent\u2069', color: expect.any(String), collapsed: true });
     expect((await sessions.get('s'))?.groupStartedCollapsed).toBe(true);
   });
 

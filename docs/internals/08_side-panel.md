@@ -110,7 +110,7 @@ Browser steps name the action and the element it was on (`Clicked “Add to cart
 ref on that tab (`RefNames` in `lib/thread-model.ts`), or the site when the element is not known, with one icon per
 tool; never the text typed into a field, an option chosen or a key that is a character. An element's name is the
 page's own words, so it is shown on one line of at most 40 characters, with its quote marks of every kind turned into
-`'` and its bidirectional and zero-width marks dropped (`plainName` in `act-words.ts`): a name cannot end the quotes
+`'` and its bidirectional and zero-width marks and its blank fillers dropped (`plainName` in `act-words.ts`): a name cannot end the quotes
 it is shown in or reorder the words after it, such as the site a permission card names. A reply's part about each tab
 starts at its `tab <id>` or `Opened tab <id>` line (a failed step's error before it names no element), and a tab's
 names start again with a load, a document the session sees for the first time (its head names title and address) or a
@@ -141,6 +141,23 @@ about), then the address a prompt would load or T3's reason, then the tab it is 
 the action's names use, its own quote marks turned into `'` and its bidirectional and zero-width marks dropped
 (`in “<title>”` under an address, as for `goto`, `back`, `forward` and `reload`), then Decline, the primary answer
 (Allow once, or T3's Approve) and More, in T3's order on one row.
+
+A browser prompt's ask line starts with who asks, and the agent chose that name
+([a session's name](./07_sessions-and-permissions.md#a-sessions-name)). The card shows it cleaned and cut to 32
+characters, in “ ” as an element's name is, so a name that imitates the card's own words or a site reads as a name:
+`“Claude Code wants to read bank.…” wants to read evil.example`. Only a name the panel's own mapping made from a
+well-known client id is bare (`Claude Code wants to read evil.example`); a thread's title and a client that sends the
+text `Claude Code` itself are quoted. A name with nothing left shows as `“MCP client”`. The name is in its own
+bidirectional isolate (`<bdi>`) and takes one line at most, cut with `…`, and a browser prompt's ask line never scrolls,
+so the site, the last words of the line, is always in view and in the card, which stays within the 160 px every card is
+held to (the layout check, `checkNamedCards`, draws crafted names at 320, 360 and 400 px). A T3 approval has
+no name in its ask line, and its command or path still scrolls inside three lines. The Threads screen's "Using the
+browser" rows are cleaned the same way, and the row's names are each in a `<bdi>`; their tooltips and the share button's
+label are plain text, so each name there is in a bidirectional isolate instead. The tab chip of a group names it by
+`plainName(group, 50)` (`tabChipName` in `lib/tab-chip.ts`): the group's title, which for an agent's group is built by
+`groupTitle` (the name cleaned and cut to 32 characters, in an isolate, then ` · ` and the id; see
+[sessions and permissions](07_sessions-and-permissions.md)), cleaned again, which drops that isolate, and cut to 50
+characters, then each ` · ` part isolated again, since the chip's text has no `<bdi>`, so the id and the count keep their places.
 
 More holds the other answers with what each grants: for a browser prompt the lasting choice and Manage sites, for T3
 its own (such as Always allow this session and Cancel), with T3's warning on an answer shown as T3 shows it.

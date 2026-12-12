@@ -3,7 +3,7 @@ import type { ToolSession } from '@backseat-browser/protocol';
 import { AlertCircle, PanelLeft, Settings as SettingsIcon, SquarePen, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 
-import { clientName } from './approval-model';
+import { askerOf, type Asker } from './approval-model';
 import type { SettingsTab } from './Settings';
 import { helperNote } from './Setup';
 import { panel } from './lib/api';
@@ -38,12 +38,12 @@ export function directProviderName(via: string | undefined): string {
   return `${via[0]?.toUpperCase() ?? ''}${via.slice(1)}`;
 }
 
-/** Who a card or row names: the T3 thread's title when the session is known to run for one, else the agent. */
+/** Who a card or row names: the T3 thread's title when the session is known to run for one, else the agent (`askerOf`: either way cleaned, cut short and, on a card, quoted). */
 export const askerName =
   (live: LiveState, state: T3State) =>
-  (session: ToolSession): string => {
+  (session: ToolSession): Exclude<Asker, string> => {
     const threadId = live.sessions.find((entry) => entry.id === session.id)?.t3ThreadId;
-    return state.threads.find((thread) => thread.id === threadId)?.title ?? clientName(session.name);
+    return askerOf(session.name, state.threads.find((thread) => thread.id === threadId)?.title);
   };
 
 /** The direct Claude Code and Codex runs; a run through T3 is listed as its T3 thread. */

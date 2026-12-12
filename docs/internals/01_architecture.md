@@ -37,7 +37,8 @@ them and none more than 5 minutes after its clock; other entries are dropped.
 The client is the `--agent <id>` the entry passed (`backseat-browser mcp --agent claude`, written by `setup`), when that
 is one of the setup client ids; any other value is ignored. Without it, the MCP client's own name maps `claude-code` to
 Claude Code and `codex-mcp-client` or `codex` to Codex, which also covers the panel's direct runs. Any other name is kept
-as the client named it, with control characters turned into spaces and cut to 80 characters, for at most 20 such names;
+as the client named it, cleaned as [a session's name](./07_sessions-and-permissions.md#a-sessions-name) is and cut to 80
+characters, for at most 20 such names;
 the oldest goes first. The file stays on this machine: only two things read it, `setup.status`, which gives each
 setup client its `lastConnectedAt` for the side panel's Connections
 ([adding the tools](./08_side-panel.md#adding-the-tools-to-the-owners-agents)), and the `status` command, which reads the file
