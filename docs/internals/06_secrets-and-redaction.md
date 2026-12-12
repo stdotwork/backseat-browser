@@ -56,7 +56,8 @@ A value the owner entered is kept in a set of its own (`rememberOwnerSecret` in 
 the tab, because a copy of it can reach any tab: pasted there, or echoed by a page. Every value of four characters or
 more in that set is taken out of what every tab reports, as a tab's own values are: its page in a read, `find`, diffs
 and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`
-and the header of every reply); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
+and the header of every reply); the page's text a `wait` for text is matched against
+([waiting for text](./05_actions.md#waiting-for-text)); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
 whatever the step threw, such as an exception the page raised); the reason a page could not be read after a load
 (`unread`); the HTML of a picked element; and the result and error of `run_js` (`scrubOwnerValues`: every string and key
 of the returned value, in the address forms too, but only where the value is written out whole; the error the script threw
