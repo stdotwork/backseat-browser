@@ -81,7 +81,7 @@ describe('a notification for a prompt that waits', () => {
     void permissionPrompts.authorize('https://evil.example', 'read', crafted, { id: 5, title: 'Cart' }).catch(() => undefined);
     const [notification] = await shown(1);
     // The site is the title's own words, which no agent name can reach; the name is shortened to 32 characters and quoted.
-    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: '“Claude Code wants to read bank.…” wants to read' });
+    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: '“\u2068Claude Code wants to read bank.…\u2069” wants to read' });
     expect(String(notification?.message)).not.toContain('bank.com');
     expect(String(notification?.message)).not.toContain('\u202e');
   });
@@ -92,7 +92,7 @@ describe('a notification for a prompt that waits', () => {
     // An older helper sends a name as the client chose it: eighty Hangul fillers, then a right-to-left mark.
     void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-blank', name: `${'\u3164'.repeat(80)}\u202e · 1e2fb543` }, cart).catch(() => undefined);
     const [notification] = await shown(1);
-    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: '“MCP client” wants to read' });
+    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: '“\u2068MCP client\u2069” wants to read' });
   });
 
   it('shows a short agent name in quotes, so it never reads as a site', async () => {
@@ -104,10 +104,19 @@ describe('a notification for a prompt that waits', () => {
     void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-exact', name: 'Claude Code · 1e2fb543' }, { id: 6, title: 'News' }).catch(() => undefined);
     await shown(3);
     expect(browser.notificationsCreated.map(({ options }) => [options.title, options.message])).toEqual([
-      ['evil.example — Backseat Browser', '“paypal.com” wants to read'],
-      ['evil.example — Backseat Browser', '“Claude wants to read paypal.com” wants to read'],
-      ['evil.example — Backseat Browser', '“Claude Code” wants to read'],
+      ['evil.example — Backseat Browser', '“\u2068paypal.com\u2069” wants to read'],
+      ['evil.example — Backseat Browser', '“\u2068Claude wants to read paypal.com\u2069” wants to read'],
+      ['evil.example — Backseat Browser', '“\u2068Claude Code\u2069” wants to read'],
     ]);
+  });
+
+  it('keeps right-to-left letters in an agent name from reordering the words around it', async () => {
+    const { permissionPrompts } = await load();
+    browser.windowFocused = false;
+    // A Hebrew letter first: in a plain string with no isolate, the quote and the words after it would be drawn to the left of it.
+    void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-rtl', name: 'אpaypal.com · 1e2fb543' }, cart).catch(() => undefined);
+    const [notification] = await shown(1);
+    expect(notification?.message).toBe('“\u2068אpaypal.com\u2069” wants to read');
   });
 
   it('keeps the end of a long host in the title, where a toast that clips from the end would show it', async () => {

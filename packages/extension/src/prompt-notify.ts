@@ -43,13 +43,15 @@ const HOST_MAX = 40;
  * line says it. The site is the title's own words, so no agent name and no cut of a long message can push it out or
  * stand in for it. The agent's name is the card's own (`askerText`): the MCP client's, cleaned as an element's name is
  * (one line, no hidden or reordering characters, no quote marks) and shortened, and shown in “ ” as an element's name is,
- * so a name that looks like a site (`paypal.com`) or like the card's own words reads as a name. Only a well-known
+ * so a name that looks like a site (`paypal.com`) or like the card's own words reads as a name; a notification has no
+ * `<bdi>`, so the name is in a bidirectional isolate inside the quotes and right-to-left letters in it cannot reorder the
+ * words around it. Only a well-known
  * client's name that the panel's mapping produced from its id (`claude-code` is Claude Code) is shown bare. There is no full address or tab title: the system keeps
  * notifications in its own history (and some setups mirror them to a phone), and an address can carry a token in its
  * query or a title a mail subject. No value is ever part of it.
  */
 export function notificationText(model: ApprovalModel): { title: string; message: string } {
-  const who = askerText(model.ask);
+  const who = askerText(model.ask, true);
   // The card's verb ends in "on" when the site follows it; here the site is in the title.
   const verb = model.ask.verb.replace(/\s+on$/, '');
   const host = [...model.ask.subject];

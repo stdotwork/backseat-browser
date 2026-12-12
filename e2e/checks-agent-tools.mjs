@@ -307,7 +307,7 @@ export async function checkAgentTools() {
       const { tab, text: loaded } = await openAllowedPage('/red');
       const first = await group(tab);
       assert(first?.collapsed === true, `the group of a self-started session is not collapsed: ${JSON.stringify(first)}`);
-      assert(first.title.startsWith('agent-tools ·'), `the group does not name the session: ${JSON.stringify(first)}`);
+      assert(first.title.startsWith('\u2068agent-tools\u2069 ·'), `the group does not name the session: ${JSON.stringify(first)}`);
       // Straight after the load, as for any background tab: one left idle for seconds draws no frame, group or not.
       const shot = await call('screenshot', { tab });
       assert(shot.content.some((item) => item.type === 'image'), `a screenshot of a collapsed group's tab: ${shot.text}`);

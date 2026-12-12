@@ -1,4 +1,4 @@
-import { plainName, type AgentImage } from '@backseat-browser/protocol';
+import type { AgentImage } from '@backseat-browser/protocol';
 import { Check, ChevronUp, FileText, Globe, Hand, Lock, MousePointerSquareDashed, Paperclip, PenLine, Plus, Search, ShieldCheck, ShieldOff, SquareDashedMousePointer, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -14,6 +14,7 @@ import { linkLabel, newElementKey, type DraftElement } from './lib/element-conte
 import { compactModelName } from './lib/model-short-name';
 import { canShareTab, refreshPanel, type LiveState } from './lib/store';
 import { t3, type ChatAttachment } from './lib/t3-client';
+import { tabChipName } from './lib/tab-chip';
 import { insertDictation } from './lib/voice';
 import { GLYPH_STROKE, ICON, ProviderIcon, useDismiss, useInkAlign } from './ui';
 
@@ -336,7 +337,7 @@ export function TabChip({
       </button>
     );
   }
-  const name = count > 1 ? `${plainName(group ?? '', 50) || 'Tab group'} · ${count} tabs` : title || 'Current tab';
+  const name = tabChipName(count, group, title);
   const hint = state === 'held' ? `"${title}" is shared with this thread` : count > 1 ? `Shared when you send:\n${(tabs ?? []).map((tab) => tab.title || 'Untitled').join('\n')}` : `"${title}" is shared when you send`;
   return (
     <span className={state === 'pending' && nextMessage === true ? 'tab-chip pending' : 'tab-chip'} title={hint}>

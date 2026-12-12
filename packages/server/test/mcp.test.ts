@@ -18,6 +18,8 @@ describe('MCP sessions', () => {
   it('shows a name the client chose only as the card may: no blank fillers, no reordering or hidden characters, at most 32 characters', () => {
     // Eighty Hangul fillers draw as blank space and pushed the site off the card; they leave nothing, so the fallback shows.
     expect(makeSessionName('\u3164'.repeat(80), 'abc')).toBe('MCP client · abc');
+    // U+2800 BRAILLE PATTERN BLANK draws as blank space too.
+    expect(makeSessionName('\u2800'.repeat(80), 'abc')).toBe('MCP client · abc');
     expect(makeSessionName('\u202Eelpmaxe\u202C', 'abc')).toBe('elpmaxe · abc');
     expect(makeSessionName('Zero\u200Bwidth\u2060 name', 'abc')).toBe('Zerowidth name · abc');
     // A name that imitates the card's own words is cut short, so it cannot say more than a name.

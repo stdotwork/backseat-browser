@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { actStepsText, AGENT_NAME_MAX, cleanActSummary, cleanName, namedKey, plainName, summaryForSteps, type ActStep } from '../src/index.js';
+import { actStepsText, AGENT_NAME_MAX, cleanActSummary, cleanName, isolate, namedKey, plainName, summaryForSteps, type ActStep } from '../src/index.js';
 
 describe('act steps in words', () => {
   it('names each step and its element, sharing a verb between steps in a row', () => {
@@ -133,5 +133,22 @@ describe('a name somebody else chose', () => {
     expect(emoji).toBe('\u{1F600}'.repeat(4) + '…');
     expect(cleanName('x'.repeat(200))).toHaveLength(200);
     expect(cleanName('Save” on bank.example “x')).toBe("Save' on bank.example 'x");
+  });
+
+  it('turns the quote-like marks that are no initial or final quote into \'', () => {
+    // The primes, the ornamental low quotes, the Hebrew gershayim and the modifier double prime: each could close the card's “ ”.
+    for (const mark of ['\u2033', '\u2036', '\u2057', '\u275F', '\u2760', '\u05F4', '\u02BA']) {
+      expect(cleanName(`Save${mark} on bank.example`)).toBe("Save' on bank.example");
+    }
+  });
+
+  it('loses a name of only U+2800 BRAILLE PATTERN BLANK, which draws as blank space', () => {
+    expect(plainName('\u2800'.repeat(80))).toBe('');
+    expect(plainName('A\u2800\u2800B')).toBe('AB');
+  });
+
+  it('puts a cleaned name in an isolate, and leaves no name empty', () => {
+    expect(isolate('אpaypal.com')).toBe('\u2068אpaypal.com\u2069');
+    expect(isolate('')).toBe('');
   });
 });

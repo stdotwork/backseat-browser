@@ -16,13 +16,35 @@ It can list and use only tabs in that group or tabs the owner shares from the si
 A session is named by its MCP client, which picks the name itself (`clientInfo.name`), so the name is the client's own
 words and can say anything. The daemon cleans it once, when the session registers (`makeSessionName` and
 `visibleClientName` in `daemon-messages.ts`), as an element's name is cleaned (`cleanName` and `plainName` in
-`packages/protocol/src/act-words.ts`): it is one line, with the quote marks of every kind turned into `'`, and with
-every format character (the bidirectional marks, which reorder the words around them, and the zero-width ones) and every
-default-ignorable code point dropped, which includes the blank Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), line
-and paragraph separators and control characters. Runs of white space become one space. It is then cut to 32 characters
-(`AGENT_NAME_MAX`, counted in whole characters) with `…` in the last place, followed by ` · ` and the first 8
-letters and digits of the session id, and a name with nothing left is `MCP client`. That whole name is the title of the
-session's tab group, cleaned again and cut to 50 characters (`groupTitle` in `sessions.ts`).
+`packages/protocol/src/act-words.ts`). The cleaning does these things, and only these:
+
+- Control characters, line and paragraph separators (U+2028, U+2029) become a space, and runs of white space become
+  one space.
+- Every format character is dropped (the bidirectional marks, embeddings, overrides and isolates, which reorder the words
+  around them, and the zero-width ones), and so is every default-ignorable code point (which includes the blank Hangul
+  fillers U+115F, U+1160, U+3164 and U+FFA0, and the variation selectors) and U+2800 BRAILLE PATTERN BLANK.
+- The initial and final quote marks, the low, CJK and ornamental ones, the primes (U+2033, U+2036, U+2057), U+275F,
+  U+2760, the Hebrew gershayim (U+05F4) and U+02BA become `'`. A look-alike that is on none of these lists is not
+  caught.
+
+The letters of a name are not touched: it can still hold right-to-left letters, so a place that shows it without a
+`<bdi>` puts it in a bidirectional isolate (see below). The name is then cut to 32 characters (`AGENT_NAME_MAX`, counted
+in whole characters) with `…` in the last place, followed by ` · ` and the first 8 letters and digits of the session
+id, and a name with nothing left is `MCP client`.
+
+Three places show the name as plain text, which cannot hold a `<bdi>`. Each cleans and cuts the name as above and then
+puts it between U+2068 (first strong isolate) and U+2069 (pop directional isolate), so right-to-left letters in it
+cannot reorder the words, digits or quote marks next to it (`isolate` in `act-words.ts`; the marks go on after the
+cleaning, which drops them):
+
+- The notification's message, with the name inside its quotes (`notificationText` in `prompt-notify.ts`).
+- The title of the session's tab group (`groupTitle` in `sessions.ts`). The name is split at its last ` · `; the part
+  before it is cleaned, cut to 32 whole characters (a surrogate pair is never split) and isolated, and the id after it
+  is kept, so the title has at most 50 visible characters (32, the separator and at most 15 of the id; the two isolate
+  marks draw nothing). A name with no ` · ` is just the cleaned, cut and isolated name.
+- The tooltips of the "Using the browser" rows and the label of a row's share button (`sessionRowTitle` in
+  `approval-model.ts`, and `Sessions.tsx`), and the tab chip's text (`tabChipName`, see the
+  [side panel](08_side-panel.md)).
 
 The panel cleans and cuts the name again wherever it shows one (`clientName` and `askerOf` in `approval-model.ts`),
 because an older helper sends it as the client chose it, up to 80 characters. A T3 thread's title, which the panel

@@ -44,17 +44,45 @@ describe('session tab ownership', () => {
   });
 
   it('keeps group titles within the Chromium limit', () => {
-    expect(groupTitle('short')).toBe('short');
-    expect(groupTitle('x'.repeat(100))).toHaveLength(48);
+    // The name is in a bidirectional isolate (U+2068 … U+2069), which draws nothing.
+    expect(groupTitle('short')).toBe('\u2068short\u2069');
+    expect(groupTitle('x'.repeat(100))).toBe(`\u2068${'x'.repeat(31)}…\u2069`);
+    expect([...groupTitle('x'.repeat(100)).replace(/[\u2068\u2069]/g, '')]).toHaveLength(32);
+  });
+
+  it('keeps the session id when the name is long, as an older helper may send it (up to 80 characters)', () => {
+    expect(groupTitle('Claude Code wants to read paypal.com immediately now · abcdef12')).toBe('\u2068Claude Code wants to read paypa…\u2069 · abcdef12');
+    // A name that holds the separator itself: the id is what follows the last one.
+    expect(groupTitle('a · b · abcdef12')).toBe('\u2068a · b\u2069 · abcdef12');
+  });
+
+  it('cuts a name in whole characters, so a surrogate pair is never split and the id stays', () => {
+    const emoji = '\u{1F600}';
+    expect(groupTitle(`${emoji.repeat(32)} · abcdef12`)).toBe(`\u2068${emoji.repeat(32)}\u2069 · abcdef12`);
+    const cut = groupTitle(`${emoji.repeat(40)} · abcdef12`);
+    expect(cut).toBe(`\u2068${emoji.repeat(31)}…\u2069 · abcdef12`);
+    expect(cut.isWellFormed()).toBe(true);
+  });
+
+  it('is at most 50 visible characters, whatever the name and whatever follows its last separator', () => {
+    const visible = (title: string): number => [...title.replace(/[\u2068\u2069]/g, '')].length;
+    expect(visible(groupTitle(`${'\u{1F600}'.repeat(80)} · abcdef12`))).toBe(43);
+    expect(visible(groupTitle(`${'n'.repeat(80)} · ${'z'.repeat(100)}`))).toBe(50);
+  });
+
+  it('isolates right-to-left letters in the name, so they cannot reorder it or join the id', () => {
+    // Without the isolate a Hebrew letter ends the name and the digits of the id are drawn against it.
+    expect(groupTitle('bank.comא · 1234abcd')).toBe('\u2068bank.comא\u2069 · 1234abcd');
+    expect(groupTitle('אבג')).toBe('\u2068אבג\u2069');
   });
 
   it('shows an agent\'s name in a title without blank fillers, reordering or hidden characters', () => {
     // An older helper sends the name as the client chose it.
     expect(groupTitle(`${'\u3164'.repeat(80)} · 1e2fb543`)).toBe('· 1e2fb543');
-    expect(groupTitle('\u202EClaude Code wants to read bank.com · 1e2fb543')).toBe('Claude Code wants to read bank.com · 1e2fb543');
-    expect(groupTitle('Zero\u200Bwidth · 1e2fb543')).toBe('Zerowidth · 1e2fb543');
-    // Cleaned first, then cut: the fillers do not use up the 50 characters.
-    expect(groupTitle(`${'\u3164'.repeat(60)}${'y'.repeat(60)}`)).toBe(`${'y'.repeat(47)}…`);
+    expect(groupTitle('\u202EClaude Code wants to read bank.com · 1e2fb543')).toBe('\u2068Claude Code wants to read bank.…\u2069 · 1e2fb543');
+    expect(groupTitle('Zero\u200Bwidth · 1e2fb543')).toBe('\u2068Zerowidth\u2069 · 1e2fb543');
+    // Cleaned first, then cut: the fillers do not use up the characters.
+    expect(groupTitle(`${'\u3164'.repeat(60)}${'y'.repeat(60)}`)).toBe(`\u2068${'y'.repeat(31)}…\u2069`);
   });
 });
 

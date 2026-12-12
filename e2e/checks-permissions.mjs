@@ -50,7 +50,9 @@ export async function checkPermissions({ mcpClient, mcpClientB, page, serviceWor
   const groupB = await tabGroup(serviceWorker, tabB);
   assert(groupA.groupId >= 0 && groupB.groupId >= 0, `Opened tabs are not grouped: A ${JSON.stringify(groupA)}, B ${JSON.stringify(groupB)}`);
   assert(groupA.groupId !== groupB.groupId, `Both sessions use group ${groupA.groupId}`);
-  assert(groupA.title === sessionA.name && groupB.title === sessionB.name, `Group titles do not name their sessions: ${JSON.stringify({ groupA, groupB })}`);
+  // The title is the session's name with its client part in a bidirectional isolate (U+2068 … U+2069).
+  const isolated = (name) => { const split = name.lastIndexOf(' · '); return `\u2068${name.slice(0, split)}\u2069${name.slice(split)}`; };
+  assert(groupA.title === isolated(sessionA.name) && groupB.title === isolated(sessionB.name), `Group titles do not name their sessions: ${JSON.stringify({ groupA, groupB })}`);
   console.log(`Tab groups: A ${groupA.groupId} "${groupA.title}", B ${groupB.groupId} "${groupB.title}"`);
 
   const ownerTabs = await serviceWorker.evaluate(async () => (await chrome.tabs.query({})).map((tab) => ({ id: tab.id, url: tab.url, title: tab.title })));

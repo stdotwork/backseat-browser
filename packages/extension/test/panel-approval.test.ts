@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { approvalKey, askerOf, askerText, BUTTON_DELAY_MS, clientName, KeyGate, keyedCard, lockAll, menuPlace, promptApproval, secretApproval, t3Approval, updateLocks, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
+import { approvalKey, askerOf, askerText, BUTTON_DELAY_MS, clientName, KeyGate, keyedCard, lockAll, menuPlace, promptApproval, secretApproval, sessionRowTitle, t3Approval, updateLocks, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { t3ThreadView, type PendingApproval } from '../entrypoints/sidepanel/lib/thread-model';
 import type { PermissionPrompt } from '../src/permissions';
 
@@ -113,6 +113,19 @@ describe('who asks, when the agent chose its own name', () => {
     expect(text('\u3164'.repeat(80))).toBe('“MCP client”');
     expect(clientName(`${'\u3164'.repeat(80)} · 1e2fb543`)).toBe('MCP client');
     expect(clientName(`${'\u115F\u1160\uFFA0'.repeat(30)} · 1e2fb543`)).toBe('MCP client');
+    expect(clientName(`${'\u2800'.repeat(80)} · 1e2fb543`)).toBe('MCP client');
+  });
+
+  it('puts the name in an isolate inside the quotes only when the text is plain (a notification), and a known name never', () => {
+    const ask = read('אpaypal.com');
+    expect(askerText(ask)).toBe('“אpaypal.com”');
+    expect(askerText(ask, true)).toBe('“\u2068אpaypal.com\u2069”');
+    expect(askerText(read(askerOf('claude-code · 1e2fb543')), true)).toBe('Claude Code');
+  });
+
+  it('puts each name in a row\'s tooltip in its own isolate', () => {
+    expect(sessionRowTitle('אb', undefined, '2 tabs')).toBe('\u2068אb\u2069 · 2 tabs');
+    expect(sessionRowTitle('אb', 'בc', '1 tab')).toBe('\u2068אb\u2069 · \u2068בc\u2069 · 1 tab');
   });
 
   it('shows a reordering or hidden character as nothing, so the words keep their order', () => {

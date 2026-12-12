@@ -152,7 +152,12 @@ bidirectional isolate (`<bdi>`) and takes one line at most, cut with `…`, and 
 so the site, the last words of the line, is always in view and in the card, which stays within the 160 px every card is
 held to (the layout check, `checkNamedCards`, draws crafted names at 320, 360 and 400 px). A T3 approval has
 no name in its ask line, and its command or path still scrolls inside three lines. The Threads screen's "Using the
-browser" rows and the tab chip's group title are cleaned the same way, and the row's names are each in a `<bdi>`.
+browser" rows are cleaned the same way, and the row's names are each in a `<bdi>`; their tooltips and the share button's
+label are plain text, so each name there is in a bidirectional isolate instead. The tab chip of a group names it by
+`plainName(group, 50)` (`tabChipName` in `lib/tab-chip.ts`): the group's title, which for an agent's group is built by
+`groupTitle` (the name cleaned and cut to 32 characters, in an isolate, then ` · ` and the id; see
+[sessions and permissions](07_sessions-and-permissions.md)), cleaned again, which drops that isolate, and cut to 50
+characters, then isolated again, since the chip's text has no `<bdi>`.
 
 More holds the other answers with what each grants: for a browser prompt the lasting choice and Manage sites, for T3
 its own (such as Always allow this session and Cancel), with T3's warning on an answer shown as T3 shows it.

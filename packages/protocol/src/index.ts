@@ -773,5 +773,5 @@ export interface NativeErrorResponse {
 
 export type NativeResponse = NativeDaemonResponse | NativeErrorResponse;
 
-export { actStepsText, AGENT_NAME_MAX, cleanActSummary, cleanName, fieldWords, namedKey, plainName, summaryForSteps, type ActStepSummary, type ActTarget } from './act-words.js';
+export { actStepsText, AGENT_NAME_MAX, cleanActSummary, cleanName, fieldWords, isolate, namedKey, plainName, summaryForSteps, type ActStepSummary, type ActTarget } from './act-words.js';
 import type { ActStepSummary } from './act-words.js';

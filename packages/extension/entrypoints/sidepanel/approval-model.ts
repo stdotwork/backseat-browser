@@ -4,7 +4,7 @@
  * (`ComposerPendingApprovalActions` in T3's web app): Decline and the primary answer on the row, every other answer
  * under More. A browser prompt's lasting choice is one of those others, so it is kept but never the dominant button.
  */
-import { actStepsText, AGENT_NAME_MAX, fieldWords, plainName, type ActStepSummary } from '@backseat-browser/protocol';
+import { actStepsText, AGENT_NAME_MAX, fieldWords, isolate, plainName, type ActStepSummary } from '@backseat-browser/protocol';
 
 import type { PermissionDecision, PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
@@ -91,10 +91,23 @@ export function askerOf(sessionName: string, threadTitle?: string): { name: stri
   return title === '' ? clientAsker(sessionName) : { name: title };
 }
 
-/** The asker's name as the card and the notification show it: in “ ” unless this panel's own mapping made it. */
-export function askerText(ask: Pick<ApprovalModel['ask'], 'who' | 'known'>): string {
+/**
+ * The asker's name as the card and the notification show it: in “ ” unless this panel's own mapping made it. The card
+ * puts it in a `<bdi>`; a plain string (the notification) asks for `isolated`, which puts the chosen name in an isolate
+ * inside the quotes.
+ */
+export function askerText(ask: Pick<ApprovalModel['ask'], 'who' | 'known'>, isolated = false): string {
   if (ask.who === undefined || ask.who === '') return '';
-  return ask.known === true ? ask.who : `“${ask.who}”`;
+  if (ask.known === true) return ask.who;
+  return `“${isolated ? isolate(ask.who) : ask.who}”`;
+}
+
+/**
+ * The tooltip of a "Using the browser" row: the row's name, then the client's name when a thread names the row, then
+ * the tabs. A tooltip is plain text, so each chosen name is in its own isolate (the row's JSX has a `<bdi>` for each).
+ */
+export function sessionRowTitle(name: string, client: string | undefined, tabs: string): string {
+  return `${isolate(name)} · ${client === undefined ? tabs : `${isolate(client)} · ${tabs}`}`;
 }
 
 /** The ask line's `who`, and whether it is a known client's, from whatever asker the caller has. */
