@@ -65,6 +65,22 @@ describe('refreshing the setup state', () => {
     expect(store.useLive().setup).toEqual(setupOf('new'));
   });
 
+  it('keeps only the agents it knows when a newer helper reports another', async () => {
+    const store = await load();
+    api.panel.mockImplementation(async (request: { type: string }) => {
+      if (request.type === 'panel.helper') return { connected: true };
+      return {
+        agents: [
+          { id: 'claude', found: true, registered: false },
+          { id: 'future-agent', found: true, registered: true },
+        ],
+        t3: { state: 'running' },
+      };
+    });
+    await store.refreshSetup(true);
+    expect(store.useLive().setup?.agents).toEqual([{ id: 'claude', found: true, registered: false }]);
+  });
+
   it('drops an older helper answer too, and an older failure', async () => {
     const store = await load();
     const olderHelper = deferred<unknown>();
