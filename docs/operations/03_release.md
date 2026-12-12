@@ -10,7 +10,9 @@ Nothing here publishes anything; publishing to a web store or npm needs the owne
 `scripts/check-versions.mjs` looks at: the `package.json` of the root and of each package, the extension's manifest
 (`packages/extension/src/manifest.ts`, numeric part only) and the MCP server's version in
 `packages/server/src/mcp.ts`. `scripts/check-versions.mjs [tag]` fails when they differ, or, given a tag, when any is
-not that version.
+not that version. Given a tag, it also fails while `HELPER_CHANNEL` is not `'product'`
+([the helper's command](#before-the-first-npm-and-store-release)); without a tag, as in CI, it gates nothing beyond the
+versions agreeing.
 
 The side panel compares the helper's version with the extension's (numeric parts, so a prerelease counts as its release) and
 tells the owner when the helper is older or newer ([the helper row](../internals/08_side-panel.md#the-helper-row)). Because
@@ -24,7 +26,8 @@ The protocol version is separate: see [protocol versions](../internals/01_archit
 
 `.github/workflows/release.yml` runs on pushing a tag `v*`.
 
-It checks that `scripts/check-versions.mjs <tag>` finds every version number equal to the tag, runs the `Checks`
+It checks that `scripts/check-versions.mjs <tag>` finds every version number equal to the tag and `HELPER_CHANNEL` set to
+`'product'` (so a tag cannot be built while the panel still sends users to the GitHub test build), runs the `Checks`
 steps, then zips the built extension as `backseat-browser-extension-<version>.zip`, packs the helper, writes
 `SHA256SUMS` and creates a draft GitHub release with those files and generated notes. It publishes nothing and uses no
 secrets beyond the job's own token.
@@ -38,14 +41,16 @@ secrets beyond the job's own token.
 3. The `Release` workflow drafts a release with `backseat-browser-extension-<version>.zip`, the packed helper
    `backseat-browser-<version>.tgz`, `SHA256SUMS` and generated notes. Read the draft, edit the notes, and publish it
    from the GitHub page. A tag that fails a check drafts nothing: fix it on a branch, delete the tag
-   (`git push origin :v0.2.0`) and tag again.
+   (`git push origin :v0.2.0`) and tag again. While `HELPER_CHANNEL` is `'test'`, every tag fails this way.
 
 ## Before the first npm and store release
 
 - **The helper's command.** The panel shows the test build's install command until `HELPER_CHANNEL` in
   `packages/extension/src/helper-command.ts` is switched from `'test'` to `'product'`, which makes it
-  `npx backseat-browser@latest setup`. See [the command](../internals/02_installing-the-helper.md#the-command).
-- **The store's extension ID.** The native host manifest allows `EXTENSION_IDS`: the ID of the manifest `key`, plus
+  `npx backseat-browser@latest setup`. The release workflow enforces this: `scripts/check-versions.mjs <tag>` fails
+  with the file and the value to set (`scripts/release-gates.mjs`, tested in `scripts/release-gates.test.mjs`). See [the command](../internals/02_installing-the-helper.md#the-command).
+- **The store's extension ID.** Not checked by the release workflow: the store assigns the ID only once the listing
+  exists, which is after a first build has been uploaded, so a tag cannot require it. The native host manifest allows `EXTENSION_IDS`: the ID of the manifest `key`, plus
   `STORE_EXTENSION_ID` once it is set in `packages/protocol/src/index.ts`. See
   [what `setup` does](../internals/02_installing-the-helper.md#what-setup-does).
 - **The npm package.** `packages/helper` is the npm package `backseat-browser`, not published yet. Until it is, test

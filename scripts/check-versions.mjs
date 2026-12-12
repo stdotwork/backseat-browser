@@ -1,7 +1,9 @@
 // Fails when the version is not the same everywhere it is written. With an argument (a tag such as `v0.2.0`, or a
-// version), every place must also be that version.
+// version), every place must also be that version, and settings that must not ship in a release are checked too
+// (`release-gates.mjs`).
 //
 //   node scripts/check-versions.mjs [v0.2.0]
+import { HELPER_CHANNEL_FILE, releaseGateProblems } from './release-gates.mjs';
 import { VERSION, places, readText } from './versions.mjs';
 
 const wanted = process.argv[2]?.replace(/^v/, '');
@@ -28,4 +30,9 @@ if (bad > 0) {
   console.error(`\n${bad} place(s) do not match${wanted === undefined ? ' each other' : ` ${wanted}`}. \`node scripts/set-version.mjs <version>\` writes them all.`);
   process.exit(1);
 }
-console.log(`\nAll ${found.length} places are at ${base}.`);
+const gates = releaseGateProblems({ tag: process.argv[2], helperChannelSource: readText(HELPER_CHANNEL_FILE) });
+if (gates.length > 0) {
+  for (const problem of gates) console.error(`FAIL ${problem}`);
+  process.exit(1);
+}
+console.log(`\nAll ${found.length} places are at ${base}${wanted === undefined ? '' : ', and nothing that must not ship is set'}.`);

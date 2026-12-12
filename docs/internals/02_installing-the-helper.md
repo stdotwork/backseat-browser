@@ -35,7 +35,8 @@ asks the owner to run it once in a terminal (`detectPlatform`, `helperCommandFor
 Node.js 20 or newer; without it the shell reports `npx` or `node` not found and the panel keeps showing the command.
 
 Switching `HELPER_CHANNEL` to npm is part of the first
-[release](../operations/03_release.md#before-the-first-npm-and-store-release).
+[release](../operations/03_release.md#before-the-first-npm-and-store-release), and the release workflow fails a version
+tag until it is switched.
 
 ## What `setup` does
 
