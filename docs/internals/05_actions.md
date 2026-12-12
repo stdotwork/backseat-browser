@@ -318,9 +318,11 @@ in `actions.ts`).
 The reason is a Chromium behaviour. When another debugger client has set a device metrics override and calls
 `Page.captureScreenshot`, Chromium sets the emulation's `scale` to the override's device scale factor divided by the
 screen's, until that capture ends (`PageHandler::CaptureScreenshot` in `content/browser/devtools/protocol/page_handler.cc`).
-While the scale is set, the page gets every injected mouse event at the sent point divided by that scale. With a
-device scale factor of 2, a click sent to (450, 320) reaches the page at (225, 160) and presses whatever is there. A
-recorder that took screenshots back to back made every click miss its button, and `act` reported the clicks as done.
+An override that sets `scale` itself does the same for as long as it is set. A device scale factor without a capture
+does not. While the scale is set, the page gets every injected mouse event at the sent point divided by that scale.
+With a device scale factor of 2, a click sent to (450, 320) reaches the page at (225, 160) and presses whatever is
+there. A recorder that took screenshots back to back made every click miss its button, and `act` reported the clicks
+as done.
 
 ### The guard
 
@@ -342,8 +344,12 @@ closes.
 - A try the page got none of is sent again 50 ms later. When the miss was the sent point divided by one scale, the next
   try goes to the element's point times that scale, so it lands while the capture lasts. A try sent that way after the
   capture ended is held back in turn, and the next one goes to the point itself.
-- A try the page got part of (the press landed, then the scale came on before the release) is never sent again,
-  because the page may have acted on the press. The step fails in one line that says so.
+- A try the page got part of (the press landed, then a capture began or ended before the release) is never sent
+  again, because the page may have acted on the press. The step fails in one line that says so. The extension cannot
+  prevent this: the press and the release are two `Input.dispatchMouseEvent` commands, the page's renderer applies the
+  other client's change between any two input events, and nothing tells the extension beforehand. So while another
+  client takes screenshots back to back, a click fails this way now and then: 7 and 12 of 360 in two runs of the end-to-end
+  check's loop, with four test browsers running at once on one machine.
 - After 2 seconds without a try that lands, the step fails in one line that gives both points.
 - When the element is inside a frame whose guard cannot start, the click is not sent and the step fails in one line.
 
