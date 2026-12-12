@@ -96,7 +96,8 @@ describe('status: the helper', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('says where the helper is installed and its version, and the command exits 0', async () => {
+  // The command itself uses this machine's own folders, which only match the Linux layout the other tests build on Linux.
+  it.skipIf(process.platform !== 'linux')('says where the helper is installed and its version, and the command exits 0', async () => {
     const folder = await installMarker('1.2.3');
     const report = await collect();
     expect(report.helper).toEqual({ installed: true, folder, installedVersion: '1.2.3', version: null });
@@ -291,7 +292,8 @@ describe('status: changes nothing', () => {
 });
 
 describe('status --json', () => {
-  it('prints the report as one JSON object with a small, fixed set of keys and no secrets', async () => {
+  // As above: `main` finds the helper and state folders of this machine's platform.
+  it.skipIf(process.platform !== 'linux')('prints the report as one JSON object with a small, fixed set of keys and no secrets', async () => {
     await installMarker('1.2.3');
     daemon = await startDaemon({ port: 0, stateDir });
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value ?? '');
