@@ -21,6 +21,10 @@ export async function checkPermissions({ mcpClient, mcpClientB, page, serviceWor
   const badgeWhilePending = await serviceWorker.evaluate(() => chrome.action.getBadgeText({}));
   assert(badgeWhilePending === '1', `The action badge does not show the pending prompt: ${badgeWhilePending}`);
   console.log(`Permission badge while waiting: ${badgeWhilePending}`);
+  // No side panel is open in the headless browser, so the owner cannot see the prompt: it gets one system notification.
+  const notificationId = `backseat-browser.wait.prompt.${openPromptA.id}`;
+  const notifiedWhilePending = await waitForNotifications(serviceWorker, (ids) => ids.includes(notificationId));
+  assert(notifiedWhilePending.filter((id) => id.startsWith('backseat-browser.wait.')).length === 1, `The waiting prompt does not have exactly one notification: ${JSON.stringify(notifiedWhilePending)}`);
   await decidePrompt(serviceWorker, openPromptA.id, 'allow-once');
   const openedA = await openA;
   assert(openedA.isError !== true, `Session A could not open its tab: ${text(openedA)}`);
@@ -28,6 +32,8 @@ export async function checkPermissions({ mcpClient, mcpClientB, page, serviceWor
   assert(Number.isInteger(tabA), `Session A open reply has no tab id: ${text(openedA)}`);
   const badgeAfterDecision = await serviceWorker.evaluate(() => chrome.action.getBadgeText({}));
   assert(badgeAfterDecision === '', `The action badge was not cleared: ${badgeAfterDecision}`);
+  const notifiedAfterDecision = await waitForNotifications(serviceWorker, (ids) => !ids.includes(notificationId));
+  console.log(`Prompt notification while waiting: ${notifiedWhilePending.join(', ')}; after the answer: ${JSON.stringify(notifiedAfterDecision)}`);
   console.log(`Open approval named ${openPromptA.url}, before any tab existed; it opened tab ${tabA}`);
   await assertPromptRows(panelPage, serviceWorker);
 
@@ -738,6 +744,17 @@ async function waitForPrompt(serviceWorker, match) {
     await sleep(100);
   }
   throw new Error('The side panel did not show the expected permission request');
+}
+
+/** The ids of the system notifications shown now, once `match` holds for them. */
+async function waitForNotifications(serviceWorker, match) {
+  let ids = [];
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    ids = await serviceWorker.evaluate(async () => Object.keys(await chrome.notifications.getAll()));
+    if (match(ids)) return ids;
+    await sleep(100);
+  }
+  throw new Error(`The system notifications did not change as expected: ${JSON.stringify(ids)}`);
 }
 
 export async function pendingPrompts(serviceWorker) {

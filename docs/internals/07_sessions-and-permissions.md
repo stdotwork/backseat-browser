@@ -137,6 +137,38 @@ direct run asks in the side panel only.
 
 T3 Code's Full access can answer a prompt instead of the owner; see [Full access](./09_t3-code.md#full-access).
 
+### Notifications for a prompt that waits
+
+A permission prompt or a [request for a value](./06_secrets-and-redaction.md#the-card) that starts waiting while the
+owner cannot see a side panel shows one system notification (`chrome.notifications`, `src/prompt-notify.ts`). The
+owner counts as seeing a panel when a browser window has the focus (`chrome.windows.getLastFocused`) and a side panel
+(`chrome.runtime.getContexts`, type `SIDE_PANEL`) is open on that window's front tab; every panel shows every waiting
+prompt, so the window the prompt is about does not matter. When the browser cannot say, the owner counts as not
+looking. Whether the owner is looking is checked once, when the prompt appears; nothing is shown again later.
+
+The notification's title is `Backseat Browser` and its text is the card's ask line, built by the same code
+(`promptApproval`, `secretApproval` in `approval-model.ts`): `Claude Code wants to read shop.example`,
+`Codex wants to click “Add to cart” on shop.example`, `Claude Code wants you to enter “Password” on shop.example`. Unlike
+the card, it has no full address and no tab title: the system keeps notifications in its own history (some setups
+mirror them to a phone), and an address can carry a token in its query and a title a mail subject. The agent is named by
+its MCP client (`clientName`); unlike the card, it is never a T3 thread's title, which only the panel knows. A request
+for a value names the field and the site; the value does not exist until the owner types it in the panel, and never
+reaches a notification.
+
+It is cleared when its prompt ends, however it ends (answered, declined, timed out, withdrawn, its session ended), when
+a panel comes on screen (`panel.seen`, sent when a panel opens and each time it is shown again), when the owner turns
+the setting off, and when it is clicked. A worker that starts clears the ones a stopped worker left, since their
+prompts ended with it. **Settings → General → Notify me when an agent is waiting** (`notify.whenWaiting` in
+`chrome.storage.local`, on unless set to `false`) turns them off; the toolbar badge still counts waiting prompts.
+
+Clicking one makes its tab the active one, opens the side panel there and focuses the tab's window; a page being opened,
+which has no tab yet, uses the front tab of the last focused normal window. `chrome.sidePanel.open` needs a user gesture,
+and Chromium dispatches `notifications.onClicked` with one (`ExtensionNotificationHandler::OnClick` sends it with
+`UserGestureState::kEnabled`) that lasts only while the listener runs, so the panel is asked for before anything is
+awaited. Not checked: that a real click opens the panel. The headless end-to-end run cannot click a system notification;
+it checks that a waiting prompt gets one notification and loses it when answered. If Chrome refuses to open the panel,
+the tab and its window still come to the front.
+
 ## Checks during a call
 
 Membership, restricted-page and approved-origin checks run again after every permission wait and before every `act`

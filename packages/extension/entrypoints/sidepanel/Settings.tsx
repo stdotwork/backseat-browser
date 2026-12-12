@@ -2,6 +2,7 @@ import { Check, ChevronDown, Copy, Download, Moon, MoreHorizontal, Paintbrush, P
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { SitePermission } from '../../src/permissions';
+import { NOTIFY_SETTING_KEY } from '../../src/prompt-notify';
 import {
   createVividThemeColors,
   getThemeColorsForMode,
@@ -586,6 +587,22 @@ function Connections({ live, state, startOpen }: { live: LiveState; state: T3Sta
   );
 }
 
+/** Whether a prompt that waits while no panel is in view shows a system notification. On unless the owner turns it off. */
+function NotifyWhenWaiting(): ReactNode {
+  const [on, setOn] = useStored<boolean>(NOTIFY_SETTING_KEY, true);
+  return (
+    <label className="setting-row">
+      <span className="setting-text">
+        Notify me when an agent is waiting
+        <small>A system notification when an agent asks and no side panel is in view</small>
+      </span>
+      <span className="check-field">
+        <input type="checkbox" checked={on !== false} onChange={(event) => setOn(event.target.checked)} />
+      </span>
+    </label>
+  );
+}
+
 function DefaultProject({ state }: { state: T3State }): ReactNode {
   const [value, setValue] = useStored<string>(DEFAULT_PROJECT_KEY, NO_PROJECT);
   const [open, setOpen] = useState(false);
@@ -675,6 +692,7 @@ export function Settings({
             <>
               <div className="settings-page settings-top">
                 {state.status === 'ready' ? <DefaultProject state={state} /> : null}
+                <NotifyWhenWaiting />
                 <Connections live={live} state={state} startOpen={connections === true} />
               </div>
               <Appearance />

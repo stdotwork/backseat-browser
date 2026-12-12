@@ -3,6 +3,7 @@ import type { ToolSession } from '@backseat-browser/protocol';
 import { AlertCircle, PanelLeft, Settings as SettingsIcon, SquarePen, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 
+import { clientName } from './approval-model';
 import type { SettingsTab } from './Settings';
 import { helperNote } from './Setup';
 import { panel } from './lib/api';
@@ -29,20 +30,12 @@ export const bindClaim = async (code: string, threadId: string): Promise<void> =
   await panel({ type: 'panel.t3ClaimBind', code, threadId }).catch(async () => await withdrawClaim(code));
 };
 
-const CLIENT_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', t3code: 'T3 Code' };
-
 /** Human-readable name for a direct provider id (`claude` -> `Claude Code`, `codex` -> `Codex`, else capitalized). */
 export function directProviderName(via: string | undefined): string {
   if (via === 'claude') return 'Claude Code';
   if (via === 'codex') return 'Codex';
   if (via === undefined || via === '') return 'Agent';
   return `${via[0]?.toUpperCase() ?? ''}${via.slice(1)}`;
-}
-
-/** An MCP client's name for people: `claude-code · 1e2fb543` is Claude Code. */
-export function clientName(sessionName: string): string {
-  const client = sessionName.split(' · ')[0]?.trim() ?? sessionName;
-  return CLIENT_NAMES[client] ?? client;
 }
 
 /** Who a card or row names: the T3 thread's title when the session is known to run for one, else the agent. */

@@ -47,6 +47,14 @@ const plain = (text: string): string => [...text].filter((character) => (charact
  */
 const plainTitle = (text: string): string => plain(text.replace(/\p{Cf}/gu, '')).replace(/[\p{Pi}\p{Pf}"＂＇„‚〝〞〟❛❜❝❞❮❯「」『』﹁﹂﹃﹄]/gu, "'");
 
+const CLIENT_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', t3code: 'T3 Code' };
+
+/** An MCP client's name for people: `claude-code · 1e2fb543` is Claude Code. */
+export function clientName(sessionName: string): string {
+  const client = sessionName.split(' · ')[0]?.trim() ?? sessionName;
+  return CLIENT_NAMES[client] ?? client;
+}
+
 const VERB: Record<PermissionPrompt['tool'], string> = {
   read: 'wants to read',
   open: 'wants to open',

@@ -63,6 +63,18 @@ export class FakeBrowser {
   readonly extraWindows = new Map<number, FakeWindowType>();
   /** The window the browser last gave the focus, which a new tab goes to when no window is named. */
   lastFocusedWindowId = 1;
+  /** The system notifications shown now, by id, with what each says. */
+  readonly notifications = new Map<string, Record<string, unknown>>();
+  /** Every `chrome.notifications.create`, in order, with what it said. */
+  readonly notificationsCreated: Array<{ id: string; options: Record<string, unknown> }> = [];
+  /** The listeners of `chrome.notifications.onClicked`; a test clicks a notification through them. */
+  readonly notificationClickListeners: Array<(id: string) => void> = [];
+  /** The open side panels, as `chrome.runtime.getContexts` lists them. */
+  readonly sidePanels: Array<{ documentUrl: string; windowId: number }> = [];
+  /** Every `chrome.sidePanel` call, in order. */
+  readonly sidePanelCalls: Array<{ method: 'setOptions' | 'open'; options: Record<string, unknown> }> = [];
+  /** Every `chrome.windows.update`, in order. */
+  readonly windowUpdates: Array<{ id: number; props: Record<string, unknown> }> = [];
   private nextWindowId = 100;
   private readonly listeners: EventListener[] = [];
   private contextSeq = 0;
@@ -88,6 +100,12 @@ export class FakeBrowser {
     this.extraWindows.clear();
     this.lastFocusedWindowId = 1;
     this.nextWindowId = 100;
+    this.notifications.clear();
+    this.notificationsCreated.length = 0;
+    this.notificationClickListeners.length = 0;
+    this.sidePanels.length = 0;
+    this.sidePanelCalls.length = 0;
+    this.windowUpdates.length = 0;
   }
 
   /** Another window, as `chrome.windows.create` makes it; `focus` gives it the focus. */
@@ -223,7 +241,21 @@ export class FakeBrowser {
       },
       windows: {
         get: async (id?: number) => this.windowInfo(id ?? 1),
-        getLastFocused: async () => this.windowInfo(this.lastFocusedWindowId),
+        getLastFocused: async (options?: { populate?: boolean }) => ({
+          ...this.windowInfo(this.lastFocusedWindowId),
+          ...(options?.populate === true
+            ? { tabs: [...this.tabs.values()].filter((tab) => (tab.windowId ?? 1) === this.lastFocusedWindowId).map((tab) => this.snapshot(tab)) }
+            : {}),
+        }),
+        // Focusing a window makes it the one last focused, and the browser's windows have the focus again.
+        update: async (id: number, props: { focused?: boolean }) => {
+          this.windowUpdates.push({ id, props });
+          if (props.focused === true) {
+            this.lastFocusedWindowId = id;
+            this.windowFocused = true;
+          }
+          return this.windowInfo(id);
+        },
         getAll: async (options?: { populate?: boolean; windowTypes?: FakeWindowType[] }) =>
           [...(this.noDefaultWindow ? [] : [1]), ...this.extraWindows.keys()]
             .filter((id) => options?.windowTypes === undefined || options.windowTypes.includes(this.windowType(id)))
@@ -249,6 +281,30 @@ export class FakeBrowser {
         },
       },
       webNavigation: { onCommitted: { addListener: () => undefined } },
+      notifications: {
+        create: async (id: string, options: Record<string, unknown>) => {
+          this.notificationsCreated.push({ id, options: structuredClone(options) });
+          this.notifications.set(id, structuredClone(options));
+          return id;
+        },
+        clear: async (id: string) => this.notifications.delete(id),
+        getAll: async () => Object.fromEntries([...this.notifications.keys()].map((id) => [id, true])),
+        onClicked: { addListener: (listener: (id: string) => void) => void this.notificationClickListeners.push(listener) },
+      },
+      sidePanel: {
+        setOptions: async (options: Record<string, unknown>) => void this.sidePanelCalls.push({ method: 'setOptions', options }),
+        open: async (options: Record<string, unknown>) => void this.sidePanelCalls.push({ method: 'open', options }),
+      },
+      runtime: {
+        id: 'backseat-browser-test',
+        getURL: (path: string) => `chrome-extension://backseat-browser-test${path.startsWith('/') ? '' : '/'}${path}`,
+        getContexts: async (filter: { contextTypes?: string[]; windowIds?: number[] }) =>
+          filter.contextTypes !== undefined && !filter.contextTypes.includes('SIDE_PANEL')
+            ? []
+            : this.sidePanels
+                .filter((panel) => filter.windowIds === undefined || filter.windowIds.includes(panel.windowId))
+                .map((panel) => ({ contextType: 'SIDE_PANEL', documentUrl: panel.documentUrl, windowId: panel.windowId, tabId: -1 })),
+      },
       // Session storage that starts empty: the owner-use marks are read before every act and in every tab list.
       storage: { session: this.sessionStorage() },
     };

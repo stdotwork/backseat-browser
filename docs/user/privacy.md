@@ -9,6 +9,8 @@ Backseat Browser runs no model and has no server of its own. The extension talks
 helper talks to your agents. What an agent is sent then goes wherever that agent sends it, usually its model provider.
 The helper also keeps, on your computer only, when each agent last connected, so the side panel can show it. For other
 MCP clients that connected, it keeps their names (up to 20) and when they last connected.
+A [notification for a waiting prompt](./permissions.md#prompts) goes to your operating system, which may keep it in its
+notification history: it names the agent, what it asks and the site, never the full address, the tab's title or a value you type.
 
 ## What the agent can and cannot reach
 

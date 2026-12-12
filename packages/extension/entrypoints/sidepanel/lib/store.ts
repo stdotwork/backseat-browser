@@ -270,6 +270,11 @@ function runDuePolls(): void {
   schedulePolls();
 }
 
+/** The panel is on screen and shows every waiting prompt, so the worker clears their notifications. */
+function seen(): void {
+  void panel({ type: 'panel.seen' }).catch(() => undefined);
+}
+
 let changeTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Something changed: one refresh for a burst of events. */
@@ -289,6 +294,7 @@ export function startPolling(): void {
   if (started || headlessRender) return;
   started = true;
   void refreshPanelState();
+  if (!document.hidden) seen();
   void checkWorkerBuild();
   void refreshSetup(true).then(refreshConversations);
   const now = Date.now();
@@ -310,6 +316,7 @@ export function startPolling(): void {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
+    seen();
     for (const task of Object.values(polls)) task.due = 0;
     runDuePolls();
   });

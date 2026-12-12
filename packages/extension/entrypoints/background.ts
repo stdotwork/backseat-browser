@@ -25,6 +25,7 @@ import { handlePanelRequest } from '../src/panel';
 import { isSidePanelSender } from '../src/panel-security';
 import { forgetPanelTab, keepPanelOnItsTab, openPanelOn } from '../src/panel-tab';
 import { originOf } from '../src/permissions';
+import { clearStaleNotifications, clearWaitingNotifications, notificationClicked, NOTIFY_SETTING_KEY } from '../src/prompt-notify';
 import { handleRequest } from '../src/requests';
 import { claimStore, resetPermissionBadge, sessionStore } from '../src/runtime';
 import { forgetSecrets, noteCommitted, replaceSecretsTab } from '../src/secret-text';
@@ -182,6 +183,16 @@ export default defineBackground(() => {
   (globalThis as typeof globalThis & { __backseatBrowserHandlePanelRequest?: typeof handlePanelRequest }).__backseatBrowserHandlePanelRequest =
     handlePanelRequest;
   void keepPanelOnItsTab().catch(() => undefined);
+  // A prompt's notification: a click brings its tab forward and opens the panel there. Registered at once, so a click
+  // that wakes the worker is not missed; a notification a stopped worker left behind is gone with its prompt.
+  chrome.notifications.onClicked.addListener(notificationClicked);
+  void clearStaleNotifications().catch(() => undefined);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[NOTIFY_SETTING_KEY]?.newValue === false) void clearWaitingNotifications();
+  });
+  // The headless harness cannot click a system notification; it calls the same handler from the worker.
+  (globalThis as typeof globalThis & { __backseatBrowserNotificationClicked?: typeof notificationClicked }).__backseatBrowserNotificationClicked =
+    notificationClicked;
   chrome.action.onClicked.addListener((tab) => {
     if (tab.id !== undefined) void openPanelOn(tab.id).catch(() => undefined);
   });
