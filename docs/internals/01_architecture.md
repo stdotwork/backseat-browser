@@ -27,6 +27,37 @@ that token together with the extension's `Origin`, so an MCP client using the `d
 the extension. Any program running as the owner can read either file or run `backseat-browser native-host` to get the
 extension token. The native host is normally started by Chromium, not by hand.
 
+## Agent connections
+
+When an MCP server's session registers, the daemon records the time against the client it came from, in
+`agent-connections.json` in the same folder (written whole through a temporary file; `agent-connections.ts`). The file is
+`0600` on Linux and macOS; Windows has no file modes, as [direct runs and claims](./10_direct-runs-and-claims.md#on-windows)
+says, so none is set there. When the daemon reads the file, it keeps only times written the way `toISOString` writes
+them and none more than 5 minutes after its clock; other entries are dropped.
+The client is the `--agent <id>` the entry passed (`backseat-browser mcp --agent claude`, written by `setup`), when that
+is one of the setup client ids; any other value is ignored. Without it, the MCP client's own name maps `claude-code` to
+Claude Code and `codex-mcp-client` or `codex` to Codex, which also covers the panel's direct runs. Any other name is kept
+as the client named it, with control characters turned into spaces and cut to 80 characters, for at most 20 such names;
+the oldest goes first. The file stays on this machine: the only thing that reads it is `setup.status`, which gives each
+setup client its `lastConnectedAt` for the side panel's Connections
+([adding the tools](./08_side-panel.md#adding-the-tools-to-the-owners-agents)). The MCP server registers the session
+when the MCP handshake completes (`oninitialized` in `mcp.ts`, on the client's `initialized` notification), before any
+`tools/list` or tool call, so the time says the agent started the server, not that it listed or called a tool.
+
+**Entries that do not name their agent.** Only an entry with `--agent <id>` records under its client's id for every
+client; without it only Claude Code and Codex are recognised, by client name (above). `setup.status` therefore says
+per registered client whether its entry names that client (`tagged`: the entry's arguments hold `--agent <that id>`,
+read from the JSON config, Codex's TOML or T3 Code's settings). The panel shows a client with an entry as:
+
+- **Connected <time>**, with Ready, when it has a `lastConnectedAt` that is not more than 5 minutes ahead of the
+  panel's clock (a time further ahead counts as none);
+- "Added. Restart <client> to use this browser", with no badge, when it has no time and `tagged` is true;
+- "Sessions you start in <client> can use this browser", with Ready, when it has no time and `tagged` is not true
+  (an entry from an older `setup`, or a helper that does not report `tagged`): the helper cannot tell whether a session
+  from it connected. `setup` rewrites such an entry with `--agent <id>`; Add is not offered for it.
+
+A helper that does not report `recordsConnections` gets the third text for every client with an entry.
+
 ## The MCP server
 
 `backseat-browser mcp` serves the `tabs`, `read`, `screenshot`, `act` and `run_js` tools over stdio and starts the

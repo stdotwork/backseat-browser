@@ -78,13 +78,15 @@ With no argument, runs the browser link on stdin and stdout; the browser starts 
 Options:
   -h, --help   Show this help.
 `,
-  mcp: `Usage: backseat-browser mcp [--claim-file <path>]
+  mcp: `Usage: backseat-browser mcp [--claim-file <path>] [--agent <id>]
 
 The MCP server an agent runs over stdio. It starts the background program when needed. Agents are set up to run this for
 you (\`backseat-browser setup\`).
 
 Options:
   --claim-file <path>   A file holding a one-use claim code for tabs shared from the side panel (the panel passes it).
+  --agent <id>          The agent whose entry runs this (setup writes it), so the side panel can show when it last connected.
+                        An id setup does not know is ignored.
   -h, --help            Show this help.
 `,
   version: `Usage: backseat-browser version

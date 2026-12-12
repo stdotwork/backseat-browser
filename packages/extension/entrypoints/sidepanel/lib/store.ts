@@ -20,6 +20,8 @@ export interface SetupState {
   agents: SetupAgent[];
   t3: { state: T3RunState; origin?: string };
   server?: { command: string; args: string[] };
+  /** The helper records connections, so an agent without `lastConnectedAt` has not connected since. */
+  recordsConnections?: boolean;
 }
 
 export interface AutoAllowed {
