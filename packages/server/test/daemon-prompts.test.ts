@@ -148,6 +148,27 @@ describe('a permission prompt in the thread of the session that asked', () => {
     expect(requests.filter((request) => request.method === 'prompt.decide')).toEqual([]);
   });
 
+  it('tells the session nothing of a prompt the browser says is not to be asked in the chat, and refuses an answer to it', async () => {
+    const handle = await start();
+    const { socket: browser, requests } = await extension(handle);
+    const owner = await agent(handle, 'Codex CLI');
+    // As the extension sends it while the owner has turned off answering in the agent's chat.
+    browser.send(JSON.stringify({ type: 'browser.promptOpened', protocolVersion: PROTOCOL_VERSION, session: owner.session, prompt: notice('p1'), chatAnswers: false }));
+    // A prompt without the field, sent after it, is passed on: the first was dropped, not the connection.
+    opened(browser, owner.session, notice('p2'));
+    await until(() => events(owner).length >= 1, 'a prompt');
+    await settle();
+    expect(events(owner)).toEqual([{ type: 'control.event', protocolVersion: PROTOCOL_VERSION, event: 'prompt.opened', prompt: notice('p2') }]);
+
+    answer(owner, 'p1', 'allow-once', 'chat-allow');
+    answer(owner, 'p1', 'decline', 'chat-decline');
+    await until(() => ['chat-allow', 'chat-decline'].every((id) => owner.received.some((message) => message.requestId === id)), 'the refusals');
+    for (const id of ['chat-allow', 'chat-decline']) {
+      expect(owner.received.find((message) => message.requestId === id)).toMatchObject({ ok: false, error: 'No such permission request for this session' });
+    }
+    expect(requests.filter((request) => request.method === 'prompt.decide')).toEqual([]);
+  });
+
   it('closes the prompt for its session when the browser says it is over, and refuses a late answer', async () => {
     const handle = await start();
     const { socket: browser, requests } = await extension(handle);
