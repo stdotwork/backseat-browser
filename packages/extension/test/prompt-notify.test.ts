@@ -116,6 +116,14 @@ describe('a notification for a prompt that waits', () => {
     expect(second).toBe('shop.test — Backseat Browser');
   });
 
+  it('shows an IPv6 address whole, since its start is the network and not a label', async () => {
+    const { permissionPrompts } = await load();
+    browser.windowFocused = false;
+    void permissionPrompts.authorize('https://[2607:f8b0:4004:8111:1234:5678:abcd:ef01]', 'read', alice, cart).catch(() => undefined);
+    await shown(1);
+    expect(browser.notificationsCreated.map(({ options }) => options.title)).toEqual(['[2607:f8b0:4004:8111:1234:5678:abcd:ef01] — Backseat Browser']);
+  });
+
   it('names the address a page being opened would load', async () => {
     const { permissionPrompts } = await load();
     browser.windowFocused = false;
@@ -240,6 +248,26 @@ describe('a notification whose prompt ended while it could not be cleared', () =
       expect(browser.sidePanelCalls).toEqual([]);
     });
   }
+});
+
+describe('a click while the ended prompt\'s clear is still running', () => {
+  it('only clears: no window is raised and no panel opened', async () => {
+    const { permissionPrompts, handlePanelRequest, notificationClicked } = await load();
+    browser.windowFocused = false;
+    const asked = permissionPrompts.authorize('https://shop.test', 'read', alice, cart);
+    await shown(1);
+    const [id] = browser.notifications.keys();
+    const [prompt] = permissionPrompts.list();
+    // The owner answers and clicks the toast at once, before the queued clear has run.
+    const answered = handlePanelRequest({ type: 'panel.decide', promptId: prompt?.id, decision: 'allow-once' });
+    notificationClicked(id!);
+    await answered;
+    await expect(asked).resolves.toBe('approved');
+    await settle();
+    expect(browser.windowUpdates).toEqual([]);
+    expect(browser.sidePanelCalls).toEqual([]);
+    expect(browser.notifications.size).toBe(0);
+  });
 });
 
 describe('a notification for a value only the owner enters', () => {

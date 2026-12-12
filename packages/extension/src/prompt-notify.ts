@@ -59,7 +59,8 @@ export function notificationText(model: ApprovalModel, mapped = false): { title:
   // The card's verb ends in "on" when the site follows it; here the site is in the title.
   const verb = model.ask.verb.replace(/\s+on$/, '');
   const host = [...model.ask.subject];
-  const site = host.length <= HOST_MAX ? model.ask.subject : `…${host.slice(-(HOST_MAX - 1)).join('')}`;
+  // An IPv6 address ([…], at most 47 characters with a port) is shown whole: its start is the network, not a label.
+  const site = host.length <= HOST_MAX || model.ask.subject.startsWith('[') ? model.ask.subject : `…${host.slice(-(HOST_MAX - 1)).join('')}`;
   return { title: `${site} — ${TITLE}`, message: [who, verb].filter((part) => part !== '').join(' ') };
 }
 
@@ -126,13 +127,16 @@ export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], s
     const who = asker(request.session);
     waiting.set(secretKey(request.id), () => ({ model: secretApproval(request, who), mapped: isMapped(request.session, who), tabId: request.tab.id }));
   }
+  // Marked at once, before any clear is awaited: a click while a clear is still running is on a prompt that is over.
+  for (const [id, shown] of known) {
+    if (!waiting.has(id) && shown !== undefined) known.set(id, { ...shown, ended: true });
+  }
   queue = queue.then(async () => {
     // Deleting the entry being visited is safe while iterating a Map.
     for (const [id, shown] of known) {
       if (waiting.has(id)) continue;
+      // Kept (marked ended) until the system says it is cleared, as a panel's clear is.
       if (shown === undefined || (await clear(id))) known.delete(id);
-      // Kept until the system says it is cleared, as a panel's clear is, so a click on it is known to be on a prompt that is over.
-      else known.set(id, { ...shown, ended: true });
     }
     const fresh = [...waiting].filter(([id]) => !known.has(id));
     if (fresh.length === 0) return;

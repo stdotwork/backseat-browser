@@ -156,7 +156,8 @@ line without the site, built by the same code (`promptApproval`, `secretApproval
 is in the title so that nothing the agent sends can push it out of the notification or pose as it. A host longer than 40
 characters is cut from its start, with a leading `…`, because a toast clips a long title from its end and the end is the
 part that says whose site it is: `www.paypal.com.signin.secure.account.update.confirm.session.evil.example` reads
-`…unt.update.confirm.session.evil.example — Backseat Browser`. The agent's name is
+`…unt.update.confirm.session.evil.example — Backseat Browser`. An IPv6 address (in brackets, at most 47 characters
+with a port) is shown whole, since its start is the network rather than a label. The agent's name is
 the MCP client's own words, up to 80 characters, so it is cleaned as an element's name is (`plainName` in
 `act-words.ts`: one line, no hidden or reordering characters, no quote marks), cut to 32 characters with an ellipsis and
 shown in “ ” as an element's name is, so a name that looks like a site or like the card's own words reads as a name: a
@@ -174,7 +175,7 @@ It is cleared when its prompt ends, however it ends (answered, declined, timed o
 a panel comes on screen (`panel.seen`, sent when a panel opens and each time it is shown again), when the owner turns
 the setting off, and when it is clicked. When the system fails to clear one (an error, or an answer of false), whether
 on a panel, on the setting or because its prompt ended, it is kept, and the next such clear tries again; one whose prompt
-has ended is marked so, and a click on it, or on one this worker does not know, only clears it: no window comes forward
+has ended is marked so at once, before its clear is even tried, and a click on it (also while that clear is still running), or on one this worker does not know, only clears it: no window comes forward
 and no panel opens. A worker that starts clears the ones a stopped worker left, since their
 prompts ended with it. **Settings → General → Notify me when an agent is waiting** (`notify.whenWaiting` in
 `chrome.storage.local`, on unless set to `false`) turns them off; the toolbar badge still counts waiting prompts.
