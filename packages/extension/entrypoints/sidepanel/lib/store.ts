@@ -10,6 +10,7 @@ import type { StoredSession } from '../../../src/sessions';
 import { BUILD_ID } from '../../../src/build-id';
 import { panelTabKey } from '../../../src/panel-tab';
 import { restrictedPageReason } from '../../../src/permissions';
+import { cleanHelperVersion } from './helper-version';
 import { errorText, panel, readStored, readTabStored, removeStored, writeStored, writeTabStored } from './api';
 import type { SetupAgent } from './catalog';
 
@@ -22,6 +23,8 @@ export interface SetupState {
   server?: { command: string; args: string[] };
   /** The helper records connections, so an agent without `lastConnectedAt` has not connected since. */
   recordsConnections?: boolean;
+  /** The helper's version, when it reported one in the release format; see `cleanHelperVersion`. */
+  helperVersion?: string;
 }
 
 export interface AutoAllowed {
@@ -154,7 +157,10 @@ export async function refreshSetup(refresh = false): Promise<void> {
     const reply = await panel<SetupState>({ type: 'panel.setup', refresh });
     if (request !== latestSetup) return;
     // A newer helper may report an agent this panel cannot name or add; every consumer sees only the ids it knows.
-    const setup = { ...reply, agents: reply.agents.filter((agent) => isSetupAgent(agent.id)) };
+    // The helper's version is text from outside the panel: only one in the release format is kept.
+    const { helperVersion: reported, ...rest } = reply;
+    const helperVersion = cleanHelperVersion(reported);
+    const setup = { ...rest, agents: reply.agents.filter((agent) => isSetupAgent(agent.id)), ...(helperVersion === undefined ? {} : { helperVersion }) };
     setupFetchedAt = Date.now();
     merge({ helper, setup, loaded: true });
     if (!wasConnected) void refreshConversations();

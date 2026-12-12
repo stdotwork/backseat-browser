@@ -482,6 +482,8 @@ export interface SetupStatus {
   }>;
   /** True when the helper records agents' connections, so a missing `lastConnectedAt` means none yet. Older helpers leave it out. */
   recordsConnections?: boolean;
+  /** The version of the helper's background program (`1.2.3` or `1.2.3-rc.1`). Absent in a development build from a checkout, and in a helper from before this field existed. The extension treats it as untrusted text. */
+  helperVersion?: string;
   t3: {
     state: T3State;
     /** T3 Code's address, such as `http://127.0.0.1:3773`, when it is running and the address is one Backseat Browser can use. */
