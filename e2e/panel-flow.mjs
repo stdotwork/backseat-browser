@@ -625,6 +625,9 @@ async function runT3Flow() {
   }
 }
 
+/** A row just after Add, before any session from that agent: the line asking for a restart. */
+const ADDED = /^Added\. Restart /;
+
 /** Settings → Connections: Add for Claude Code and Codex, when each is found, then back to the screen before. */
 async function addAgentsInSettings(panelPage) {
   await panelPage.locator('#btn-settings').click();
@@ -634,9 +637,9 @@ async function addAgentsInSettings(panelPage) {
     const add = row.getByRole('button', { name: 'Add' });
     if (await add.isVisible()) {
       await add.click();
-      await row.getByText('Ready').waitFor({ timeout: 30_000 });
+      await row.getByText(ADDED).waitFor({ timeout: 30_000 });
     }
-    check(`browser tools added to ${name}`, await row.getByText('Ready').isVisible());
+    check(`browser tools added to ${name}`, await row.getByText(ADDED).isVisible());
   }
   await panelPage.locator('#btn-settings-back').click();
 }
@@ -679,7 +682,7 @@ async function runDirectFlow() {
     const claudeRow = panelPage.locator('.setup-row').filter({ hasText: 'Claude Code' });
     const add = claudeRow.getByRole('button', { name: 'Add' });
     if (await add.isVisible()) await add.click();
-    await claudeRow.getByText('Ready').waitFor({ timeout: 30_000 });
+    await claudeRow.getByText(ADDED).waitFor({ timeout: 30_000 });
     await panelPage.locator('#btn-settings-back').click();
     await panelPage.getByText('What should we work on?').waitFor();
     await shot('02-home');

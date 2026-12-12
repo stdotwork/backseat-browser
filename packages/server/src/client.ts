@@ -11,6 +11,7 @@ import {
   type ControlRequest,
   type ControlResponse,
   type ElicitedDecision,
+  type SetupAgent,
   type ToolContent,
   type ToolMethod,
   type ToolSession,
@@ -93,6 +94,8 @@ export class DaemonSession {
     private readonly env: NodeJS.ProcessEnv = process.env,
     claim?: string,
     claimFileProblem?: { file: string; problem: ClaimFileProblem },
+    /** The setup agent whose entry started this process (`--agent`); sent with every registration. */
+    private readonly agent?: SetupAgent,
   ) {
     this.claim = claim;
     this.claimFileProblem = claimFileProblem;
@@ -230,6 +233,7 @@ export class DaemonSession {
           method: 'session.register',
           clientName: this.clientName,
           pid: process.pid,
+          ...(this.agent === undefined ? {} : { agent: this.agent }),
           ...(this.claim === undefined ? {} : { claim: this.claim }),
           ...(this.claimFileProblem === undefined ? {} : { claimFileProblem: this.claimFileProblem }),
         },

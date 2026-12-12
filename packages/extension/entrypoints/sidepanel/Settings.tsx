@@ -15,6 +15,7 @@ import {
   type ThemeColors,
   type ThemeDefinition,
 } from '../../src/t3/theme-palette';
+import { agentStatus } from './lib/agent-status';
 import { errorText, panel } from './lib/api';
 import { DEFAULT_PROJECT_KEY, LAST_PROJECT, NO_PROJECT, pickableProjects } from './lib/new-thread';
 import { refreshPanel, useFreshSetup, useStored, type LiveState } from './lib/store';
@@ -524,8 +525,12 @@ function Connections({ live, state, startOpen }: { live: LiveState; state: T3Sta
   const registered = registeredAgents.map((agent) => removeCommandFor(agent.id));
   const summaryParts: string[] = [live.helper.connected ? 'Helper connected' : 'Helper not connected'];
   if (live.setup !== undefined) {
-    if (registeredAgents.length > 0) {
-      summaryParts.push(`${registeredAgents.length} ${registeredAgents.length === 1 ? 'agent' : 'agents'} ready`);
+    const recordsConnections = live.setup.recordsConnections === true;
+    const ready = registeredAgents.filter((agent) => agentStatus(agent, agent.id, recordsConnections).ready).length;
+    if (ready > 0) {
+      summaryParts.push(`${ready} ${ready === 1 ? 'agent' : 'agents'} ready`);
+    } else if (registeredAgents.length > 0) {
+      summaryParts.push(`${registeredAgents.length} ${registeredAgents.length === 1 ? 'agent' : 'agents'} added`);
     } else if (detected.length > 0) {
       summaryParts.push(`${detected.length} ${detected.length === 1 ? 'agent' : 'agents'} found`);
     }

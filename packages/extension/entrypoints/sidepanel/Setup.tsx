@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { detectPlatform, helperCommandFor, HELPER_REQUIREMENT, helperTerminalName, type Platform } from '../../src/helper-command';
 import { classifyHelperProblem } from '../../src/helper-problem';
+import { agentStatus } from './lib/agent-status';
 import { errorText, panel } from './lib/api';
 import type { LiveState } from './lib/store';
 import { refreshSetup, useFreshSetup } from './lib/store';
@@ -142,6 +143,7 @@ export function AgentRow({ id, live }: { id: SetupAgent; live: LiveState }): Rea
   const [error, setError] = useState<string>();
   const agent = live.setup?.agents.find((entry) => entry.id === id);
   const name = AGENT_NAMES[id];
+  const status = agentStatus(agent, name, live.setup?.recordsConnections === true);
   const add = async (): Promise<void> => {
     setBusy(true);
     setError(undefined);
@@ -161,11 +163,11 @@ export function AgentRow({ id, live }: { id: SetupAgent; live: LiveState }): Rea
       </span>
       <span className="setup-text">
         <strong>{name}</strong>
-        <small>{error ?? (agent === undefined ? 'Waiting for the helper' : !agent.found && !agent.registered ? 'Not installed' : agent.registered ? `Sessions you start in ${name} can use this browser` : `Add to use this browser from sessions you start in ${name}`)}</small>
+        <small>{error ?? status.text}</small>
       </span>
-      {agent?.registered === true ? (
+      {status.ready ? (
         <Ready />
-      ) : agent?.found === true ? (
+      ) : status.add ? (
         <button type="button" className="row-btn" disabled={busy} onClick={() => void add()}>
           {busy ? <Spinner /> : 'Add'}
         </button>

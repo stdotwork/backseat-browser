@@ -22,9 +22,11 @@ import {
   CODEX_SERVER_NAME,
   addCodexServer,
   addJsonServer,
+  codexServerArgs,
   ensureCodexToolTimeout,
   findCodexServerRange,
   hasJsonServer,
+  jsonServerArgs,
   removeCodexServer,
   removeJsonServer,
   type JsonConfigFormat,
@@ -249,22 +251,32 @@ function t3HomeOf(home: string, env: NodeJS.ProcessEnv, platform: Platform): str
   return nonEmpty(env.T3CODE_HOME) ?? pathsOf({ platform }).join(home, '.t3');
 }
 
+/**
+ * The command one agent's entry runs: the MCP command with `--agent <id>`, so the helper knows which agent's entry
+ * started it. Clients keep one server per name, so an entry with other arguments (T3 Code's, an older one without the
+ * flag) replaces this one rather than adding a second.
+ */
+export function agentServer(agent: Agent, server: McpCommand): McpCommand {
+  return { command: server.command, args: [...server.args, '--agent', agent] };
+}
+
 export async function installAgent(options: InstallAgentOptions): Promise<AgentInstallResult> {
   const spec = AGENT_SPECS[options.agent];
+  const server = agentServer(options.agent, options.server);
   const configPath = agentConfigPath(options.agent, options.home, options.env, options.platform);
   const executable =
     spec.mcpCli === undefined
       ? undefined
       : (options.executable ?? (await executableOnPath(spec.mcpCli, options.env, options.platform)));
   if (executable === undefined || spec.mcpCli === undefined) {
-    await editAgentConfig(options.agent, configPath, options.server, 'install');
+    await editAgentConfig(options.agent, configPath, server, 'install');
     return { agent: options.agent, configPath, method: 'file' };
   }
 
   if (await hasAgentServer(options.agent, configPath)) {
     await removeAgentWithCli(spec.mcpCli, executable, options.env);
   }
-  await addAgentWithCli(spec.mcpCli, executable, options.server, options.env);
+  await addAgentWithCli(spec.mcpCli, executable, server, options.env);
   if (!(await hasAgentServer(options.agent, configPath))) {
     throw new Error(`${spec.name} did not write backseat-browser to ${configPath}`);
   }
@@ -375,11 +387,21 @@ async function editAgentConfig(
 
 /** True when the agent's user config already holds the `backseat-browser` MCP entry. It reads the file; it starts no agent command. */
 export async function hasAgentServer(agent: Agent, configPath: string): Promise<boolean> {
+  return (await agentEntry(agent, configPath)) !== undefined;
+}
+
+/**
+ * The agent's `backseat-browser` entry as far as setup needs it, or `undefined` when there is none. `tagged` is true when
+ * the entry's arguments hold `--agent <this agent's id>`: an entry from an older setup lacks it, and sessions from most
+ * agents then cannot be told from other clients. It reads the file; it starts no agent command.
+ */
+export async function agentEntry(agent: Agent, configPath: string): Promise<{ tagged: boolean } | undefined> {
   const spec = AGENT_SPECS[agent];
   const source = await readOptional(configPath);
-  if (source === undefined) return false;
-  if (spec.format === 'codex') return findCodexServerRange(source) !== undefined;
-  return hasJsonServer(source, spec.format, spec.name);
+  if (source === undefined) return undefined;
+  if (!(spec.format === 'codex' ? findCodexServerRange(source) !== undefined : hasJsonServer(source, spec.format, spec.name))) return undefined;
+  const args = spec.format === 'codex' ? codexServerArgs(source) : jsonServerArgs(source, spec.format, spec.name);
+  return { tagged: args?.some((arg, index) => arg === '--agent' && args[index + 1] === agent) ?? false };
 }
 
 /** `codex mcp add` takes no timeout option, so the key goes into the table it wrote, and nothing else in the file changes. */

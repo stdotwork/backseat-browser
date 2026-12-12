@@ -9,6 +9,7 @@ import {
 } from '@backseat-browser/protocol';
 import { WebSocket, type RawData } from 'ws';
 
+import type { AgentConnections } from './agent-connections.js';
 import { CLAIM_CODE } from './agents/claim-file.js';
 import type { Agents } from './agents/conversations.js';
 import { t3ThreadOfPeer, type ControlPeer } from './agents/t3-thread-identity.js';
@@ -46,6 +47,8 @@ export interface ControlState {
   calls: Map<WebSocket, Map<string, AbortController>>;
   /** Why the extension's last connection was refused (another protocol version), until one is accepted. */
   browserRefused?: { reason: string; at: number };
+  /** Where each registered session's agent is recorded as last connected. */
+  connections?: Pick<AgentConnections, 'record'>;
 }
 
 /** How long a refused extension connection is still named in a tool call's error. */
@@ -117,6 +120,8 @@ export function handleControlMessage(
     const id = randomUUID();
     const session: ToolSession = { id, name: makeSessionName(request.clientName, id) };
     sessions.set(webSocket, session);
+    // An `agent` that is no setup agent id is ignored there, never stored. A failed write loses one time, not the session.
+    void control.connections?.record(request.agent, request.clientName).catch(() => undefined);
     if (claimFileProblem !== undefined) agents.claimFileFailed(claimFileProblem.file, claimFileProblem.problem);
     // Applied with the session's first tool call, once a browser is sure to have registered it.
     if (typeof request.claim === 'string') control.claims.set(webSocket, request.claim);
