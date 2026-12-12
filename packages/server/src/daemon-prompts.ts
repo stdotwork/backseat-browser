@@ -64,11 +64,15 @@ function sendEvent(webSocket: WebSocket, event: ControlEvent): void {
   if (webSocket.readyState === WebSocket.OPEN) webSocket.send(JSON.stringify(event));
 }
 
-/** Tells the session a prompt belongs to, and only that session's connection, that the prompt is waiting. */
+/**
+ * Tells the session a prompt belongs to, and only that session's connection, that the prompt is waiting. Not when the
+ * browser says the owner turned off answers in the agent's chat: the session is told nothing and its answer is refused
+ * here (the browser refuses it too, whatever this does).
+ */
 export function promptOpened(control: ControlState, browser: WebSocket, message: BrowserPromptOpenedMessage): void {
   const session = validSession(message.session);
   const prompt = parsePromptNotice(message.prompt);
-  if (session === undefined || prompt === undefined) return;
+  if (session === undefined || prompt === undefined || message.chatAnswers === false) return;
   for (const [webSocket, registered] of control.sessions) {
     if (registered.id !== session.id) continue;
     control.prompts.set(prompt.id, { sessionId: session.id, browser });

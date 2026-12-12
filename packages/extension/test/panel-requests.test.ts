@@ -456,6 +456,96 @@ describe('a prompt in the agent\'s own thread', () => {
   });
 });
 
+describe('answering in the agent\'s chat can be turned off', () => {
+  const SETTING = 'prompts.answerInChat';
+  const setSetting = async (value: unknown): Promise<void> => {
+    await (globalThis as unknown as { chrome: { storage: { local: { set(items: Record<string, unknown>): Promise<void> } } } }).chrome.storage.local.set({ [SETTING]: value });
+  };
+
+  async function waitingPrompt() {
+    const loaded = await load();
+    await loaded.sessionStore.register(alice);
+    const waiting = loaded.permissionPrompts.authorize('https://shop.test', 'act', alice, { id: 5, title: 'Cart' });
+    await vi.waitFor(() => expect(loaded.permissionPrompts.list()).toHaveLength(1));
+    const promptId = loaded.permissionPrompts.list()[0]?.id ?? '';
+    const fromChat = async (decision: string) =>
+      await loaded.handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'r', method: 'prompt.decide', session: alice, params: { promptId, decision } } as never);
+    return { ...loaded, waiting, promptId, fromChat };
+  }
+
+  it('counts an answer from the chat when the setting is on, as it does when the setting was never written', async () => {
+    await setSetting(true);
+    const { waiting, fromChat } = await waitingPrompt();
+    expect(await fromChat('allow-once')).toEqual({ decided: true });
+    await expect(waiting).resolves.toBe('approved');
+  });
+
+  it('ignores an Allow and a Decline from the chat when it is off, and the panel\'s card still decides', async () => {
+    await setSetting(false);
+    const { waiting, fromChat, promptId, permissionPrompts, handlePanelRequest } = await waitingPrompt();
+    const refusal = "Answering permission requests in the agent's chat is turned off. The owner answers them in the Backseat Browser side panel.";
+    await expect(fromChat('allow-once')).rejects.toThrow(refusal);
+    await expect(fromChat('decline')).rejects.toThrow(refusal);
+    expect(permissionPrompts.list().map((prompt) => prompt.id)).toEqual([promptId]);
+
+    await handlePanelRequest({ type: 'panel.decide', promptId, decision: 'allow-once' });
+    await expect(waiting).resolves.toBe('approved');
+  });
+
+  it('reads the setting at each answer: a prompt asked while it was on is not answered once it is off', async () => {
+    const { waiting, fromChat, permissionPrompts } = await waitingPrompt();
+    await setSetting(false);
+    await expect(fromChat('allow-once')).rejects.toThrow('turned off');
+    expect(permissionPrompts.list()).toHaveLength(1);
+    await setSetting(true);
+    expect(await fromChat('decline')).toEqual({ decided: true });
+    await expect(waiting).rejects.toThrow('declined');
+  });
+
+  it('counts no answer from the chat when the setting cannot be read, and keeps the prompt for the panel', async () => {
+    const { waiting, fromChat, promptId, permissionPrompts } = await waitingPrompt();
+    const chrome = (globalThis as unknown as { chrome: { storage: { local: { get(key: string): Promise<unknown> } } } }).chrome;
+    chrome.storage.local.get = async () => {
+      throw new Error('storage is gone');
+    };
+    await expect(fromChat('allow-once')).rejects.toThrow('turned off');
+    expect(permissionPrompts.list().map((prompt) => prompt.id)).toEqual([promptId]);
+    await permissionPrompts.decide(promptId, 'decline');
+    await expect(waiting).rejects.toThrow('declined');
+  });
+
+  it('tells the background program not to ask in the chat when the setting is off, and says nothing of it when it is on', async () => {
+    const tab = { id: 5, title: 'Cart' };
+    await setSetting(false);
+    const { permissionPrompts } = await load();
+    const off = permissionPrompts.authorize('https://shop.test', 'act', alice, tab);
+    await vi.waitFor(() => expect(permissionPrompts.list()).toHaveLength(1));
+    const offId = permissionPrompts.list()[0]?.id ?? '';
+    expect(daemon.sendPromptNotice).toHaveBeenLastCalledWith({
+      type: 'browser.promptOpened',
+      protocolVersion: PROTOCOL_VERSION,
+      session: alice,
+      prompt: { id: offId, origin: 'https://shop.test', tool: 'act', tab },
+      chatAnswers: false,
+    });
+    await permissionPrompts.decide(offId, 'allow-once');
+    await off;
+
+    await setSetting(true);
+    const on = permissionPrompts.authorize('https://shop.test', 'read', alice, tab);
+    await vi.waitFor(() => expect(permissionPrompts.list()).toHaveLength(1));
+    const onId = permissionPrompts.list()[0]?.id ?? '';
+    expect(daemon.sendPromptNotice).toHaveBeenLastCalledWith({
+      type: 'browser.promptOpened',
+      protocolVersion: PROTOCOL_VERSION,
+      session: alice,
+      prompt: { id: onId, origin: 'https://shop.test', tool: 'read', tab },
+    });
+    await permissionPrompts.decide(onId, 'allow-once');
+    await on;
+  });
+});
+
 describe('a group created collapsed for a session that turns out to be panel-started', () => {
   /** A session taken for self-started: its group 40 was created collapsed with its first tab. */
   async function collapsedSession(t3ThreadId?: string) {

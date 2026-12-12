@@ -67,9 +67,14 @@ export interface PromptRequester {
 export interface PermissionPromptsOptions {
   timeoutMs?: number | (() => number | Promise<number>);
   onChange?: (pending: PermissionPrompt[]) => void;
-  /** Called once when a prompt starts waiting, and once when it ends, however it ends. */
-  onOpen?: (prompt: PermissionPrompt, requestId?: string) => void;
+  /**
+   * Called once when a prompt starts waiting, and once when it ends, however it ends. `chatAnswers` is whether an answer
+   * given in the agent's own chat counts for this prompt, as `chatAnswers` said when it opened.
+   */
+  onOpen?: (prompt: PermissionPrompt, requestId?: string, chatAnswers?: boolean) => void;
   onClose?: (promptId: string) => void;
+  /** Whether an answer given in the agent's own chat counts. Read when each prompt opens; left out, it counts. */
+  chatAnswers?: () => Promise<boolean>;
   /**
    * Whether a session's thread has full access in T3 Code, which counts as yes for a request the site's setting does
    * not cover. It never changes a site's setting and every other check still runs.
@@ -169,6 +174,7 @@ export class PermissionPrompts {
     const id = this.makeId();
     const timeoutMs = typeof this.timeoutMs === 'function' ? await this.timeoutMs() : this.timeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('The permission timeout is invalid');
+    const chatAnswers = this.options.chatAnswers === undefined ? true : await this.options.chatAnswers().catch(() => false);
     const signal = requester?.signal;
     // Nobody waits for the answer any more: no prompt is shown.
     if (signal?.aborted === true) throw new Error(WITHDRAWN);
@@ -201,7 +207,7 @@ export class PermissionPrompts {
       });
       signal?.addEventListener('abort', withdraw, { once: true });
       this.emit();
-      this.notify(() => this.options.onOpen?.({ id, origin, tool, session, ...target }, requester?.requestId));
+      this.notify(() => this.options.onOpen?.({ id, origin, tool, session, ...target }, requester?.requestId, chatAnswers));
     });
     return 'approved';
   }

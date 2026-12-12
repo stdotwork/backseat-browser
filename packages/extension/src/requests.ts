@@ -12,6 +12,7 @@ import { summaryForSteps } from '@backseat-browser/protocol';
 
 import { actOnPage } from './actions';
 import { assertStillWanted, RequestCancelledError } from './cancel';
+import { CHAT_ANSWERS_OFF, chatAnswersAllowed } from './chat-answers';
 import { claimTabs } from './claims';
 import { ensureAttached, setRecoveryOrigin } from './cdp';
 import { evaluatePage } from './evaluate';
@@ -94,6 +95,8 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
       return { shared } satisfies BrowserMethods['session.claim']['result'];
     }
     case 'prompt.decide': {
+      // The owner may have turned off answers in the agent's chat: then neither Allow nor Decline from there counts.
+      if (!(await chatAnswersAllowed())) throw new Error(CHAT_ANSWERS_OFF);
       // An agent can answer only a prompt of its own session, and only once or by declining: never a lasting setting.
       const { promptId, decision } = request.params;
       if (decision !== 'allow-once' && decision !== 'decline') throw new Error('Invalid answer');
