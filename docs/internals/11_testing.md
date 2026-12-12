@@ -52,13 +52,15 @@ new tab it opens, of a tab a link opened earlier that the form names as its targ
 change sends the form into (the reply header, a read and `tabs list` leave it out), and a page of 3,000 masked fields
 with 200 buttons named from them read in bounded time. It also clicks a button three times, in the top
 document and inside a same-origin frame, while another debugger client takes screenshots of the tab back to back with
-a device scale factor of 2: each click must land on the button and not on the button at half its point. A click from
-that client, standing in for the owner's mouse, in the middle of the agent's click and after a dialog the agent's
-click opened must reach the page, and the agent's press must reach its button once. Beside a frame of another site
-(`localhost` against the test pages' `127.0.0.1`) that takes the focus back whenever it loses it, a `fill` and a
-`fill` the owner answers in the panel must reach their fields and nothing of either the frame; on a page that hands the
-focus to that frame as a field gets it, both must fail with nothing typed in the field or the frame
-([typing text](./05_actions.md#typing-text)).
+a device scale factor of 2: each click must land on the button once or fail in one line, as a click does when a
+capture begins or ends between its press and its release, and none may press the button at half its point. With that
+client's emulation holding a `scale` of 2, which halves injected input as a capture does while it lasts, a click in
+the top document and one in the frame must land. A click from that client, standing in for the owner's mouse, in the
+middle of the agent's click and after a dialog the agent's click opened must reach the page, and the agent's press
+must reach its button once. Beside a frame of another site (`localhost` against the test pages' `127.0.0.1`) that
+takes the focus back whenever it loses it, a `fill` and a `fill` the owner answers in the panel must reach their
+fields and nothing of either the frame; on a page that hands the focus to that frame as a field gets it, both must fail
+with nothing typed in the field or the frame ([typing text](./05_actions.md#typing-text)).
 
 It also fills a password from the panel's card for a `fill` with `secret` (answered over the worker as the panel
 does), a GET form then sending it in the address, a short value into a plain text field, and a declined card, and
