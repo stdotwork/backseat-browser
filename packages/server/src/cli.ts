@@ -2,7 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { isSetupAgent, type SetupAgent } from '@backseat-browser/protocol';
+import { AGENTS_MD_TIP, isSetupAgent, type SetupAgent } from '@backseat-browser/protocol';
 
 import { helpFor } from './help.js';
 import { homeDirectoryOf } from './helper-layout.js';
@@ -270,6 +270,9 @@ async function runSetup(args: string[]): Promise<void> {
   if (!parsed.print && result.registrations.length > 0) {
     say('Done. Open the Backseat Browser side panel in your browser: it finds the helper by itself, with no reload.');
     if (!parsed.agents) say('Add your agents from the panel, or run this again without --no-agents.');
+    say('');
+    say("Optional: to have agents use your browser without being asked each time, add this line to their instructions (your global AGENTS.md or CLAUDE.md):");
+    say(`  ${AGENTS_MD_TIP}`);
   }
 }
 

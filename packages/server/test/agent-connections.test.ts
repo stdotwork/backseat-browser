@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -46,6 +46,16 @@ describe('recording connections', () => {
     await again.record('codex', 'anything');
     expect((await saved()).agents.codex).toBe('2026-12-02T10:00:00.000Z');
     if (process.platform !== 'win32') expect((await stat(join(stateDir, CONNECTIONS_FILE))).mode & 0o777).toBe(0o600);
+  });
+
+  it('settles only after every record started before it has written the file', async () => {
+    const connections = new AgentConnections(stateDir, fixed('2026-12-01T10:00:00.000Z'));
+    // Not awaited, as the daemon does on session.register.
+    void connections.record('claude', 'claude-code');
+    void connections.record('codex', 'codex');
+    await connections.settled();
+    expect((await saved()).agents).toEqual({ claude: '2026-12-01T10:00:00.000Z', codex: '2026-12-01T10:00:00.000Z' });
+    expect((await readdir(stateDir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
   it('ignores an --agent that is no setup agent id and keeps other clients by their cleaned name, at most 20', async () => {

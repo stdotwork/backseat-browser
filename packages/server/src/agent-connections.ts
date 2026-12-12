@@ -44,6 +44,8 @@ export class AgentConnections {
   private loaded: Promise<ConnectionsFile> | undefined;
   /** Writes run one after another, so an older one never lands last. */
   private writing: Promise<void> = Promise.resolve();
+  /** Every `record` still running, from reading the file to writing it. */
+  private readonly recording = new Set<Promise<void>>();
 
   constructor(
     private readonly stateDir: string,
@@ -52,6 +54,16 @@ export class AgentConnections {
 
   /** Records a session that just registered. `agent` is what the MCP server's `--agent` said; anything but a setup agent id is ignored. */
   async record(agent: unknown, clientName: string): Promise<void> {
+    const run = this.recordNow(agent, clientName);
+    this.recording.add(run);
+    try {
+      await run;
+    } finally {
+      this.recording.delete(run);
+    }
+  }
+
+  private async recordNow(agent: unknown, clientName: string): Promise<void> {
     const file = await this.load();
     const at = this.now().toISOString();
     const known = connectedAgent(agent, clientName);
@@ -69,6 +81,11 @@ export class AgentConnections {
     const write = this.writing.then(() => writePrivateJson(this.stateDir, join(this.stateDir, CONNECTIONS_FILE), process.pid, snapshot));
     this.writing = write.catch(() => undefined);
     await write;
+  }
+
+  /** Resolves once every `record` called so far has finished (or failed), so the folder can be removed after it. */
+  async settled(): Promise<void> {
+    while (this.recording.size > 0) await Promise.allSettled(this.recording);
   }
 
   /** The last connection of each setup agent that has connected, as ISO times. */

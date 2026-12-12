@@ -170,6 +170,7 @@ export async function checkProductInstall() {
     const installed = await run(join(nodeDir, 'npx'), ['--yes', `--package=${tarball}`, 'backseat-browser', 'setup']);
     const setupExited = Date.now();
     assert(installed.includes('Registered the browser link'), `setup registered no browser:\n${installed}`);
+    assert(installed.includes("Use Backseat Browser when a task needs the user's own browser"), `setup did not end with the suggested AGENTS.md line:\n${installed}`);
     for (const file of ['cli.js', 'backseat-browser', 'native-host', 'install.json']) assert(await exists(join(root, file)), `setup did not write ${file}`);
     const launcher = await readFile(join(root, 'backseat-browser'), 'utf8');
     assert(launcher.includes(process.execPath) && launcher.includes(join(root, 'cli.js')), `The launcher does not name the Node and the installed program:\n${launcher}`);

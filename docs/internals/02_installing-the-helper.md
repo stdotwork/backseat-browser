@@ -77,7 +77,9 @@ bundler):
   instead of adding a second server (checked with Claude Code 2.1.339 through `--mcp-config` and the SDK's
   `mcp_set_servers`, which T3 Code uses, and Codex 0.174.0 through a `-c mcp_servers.backseat-browser=...` override, each
   with a stand-in server in a temporary `HOME`; Codex's per-thread config, which T3 Code uses, was not run). If one client's entry cannot be written, `setup` prints `<Name>: could not add Backseat Browser (<error>)`, still
-  tries the others and finishes the helper and the browser link, then exits 1. `--print` describes without writing. T3 Code's entry goes in `mcpServers` of
+  tries the others and finishes the helper and the browser link, then exits 1. A run that wrote a browser link ends with the suggested line for the owner's agent instructions
+  (`AGENTS_MD_TIP` in the protocol package, the same text Connections copies); it writes no instruction file. `--print`
+  describes without writing. T3 Code's entry goes in `mcpServers` of
   `<T3 home>/userdata/settings.json`, the list T3 Code gives every agent it runs (Settings → Tools in T3 Code 0.1.14 and
   later; earlier versions ignore it). That is the only way an agent T3 Code starts with a config folder of its own, such
   as Antigravity, gets the tools; Claude Code and Codex threads also read their user configs.
