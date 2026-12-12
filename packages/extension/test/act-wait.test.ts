@@ -29,6 +29,7 @@ vi.mock('../src/page', () => ({
     return { tab, title: current.title ?? '', url: current.url ?? '', epoch: 0, nodes: [] };
   },
   rememberPageSecrets: async (): Promise<void> => undefined,
+  ownerFilledIds: (): number[] => [],
 }));
 
 const A = 'http://a.test';

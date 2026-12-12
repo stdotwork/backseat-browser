@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { initCdp } from '../src/cdp';
 import { evaluatePage } from '../src/evaluate';
+import { rememberOwnerSecret, rememberSecrets } from '../src/secret-text';
 import type { StoredSession } from '../src/sessions';
 import { FakeBrowser } from './fake-browser';
 
@@ -76,5 +77,45 @@ describe('run_js in a verified context', () => {
       chrome.tabs.get = original;
     }
     expect(browser.evaluated).toEqual([]);
+  });
+});
+
+describe('run_js and the values the owner entered', () => {
+  it('takes a value the owner entered out of what the script returns, in any tab', async () => {
+    rememberOwnerSecret('Owner-Code-58K2Q9');
+    const tab = browser.addTab({ id: tabCounter, groupId: 5, url: `${A}/page`, text: 'hello', title: 'Got owner-code-58k2q9 here' });
+    expect(await evaluatePage(session, tab.id, 'document.title', A, reload)).toEqual({ value: 'Got <redacted> here' });
+    expect(await evaluatePage(session, tab.id, '({ [document.title]: [document.title] })', A, reload)).toEqual({ value: { 'Got <redacted> here': ['Got <redacted> here'] } });
+  });
+
+  it('takes it out of the description of a result that cannot be returned as JSON', async () => {
+    rememberOwnerSecret('Owner-Code-58K2Q9');
+    const tab = browser.addTab({ id: tabCounter, groupId: 5, url: `${A}/page`, text: 'hello' });
+    browser.commandHook = (_tabId, method) =>
+      method === 'Runtime.evaluate' ? { result: { type: 'function', description: 'function () { return "Owner-Code-58K2Q9"; }' } } : undefined;
+    const failed = await evaluatePage(session, tab.id, '() => 1', A, reload).catch((error: Error) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).message).toBe('run_js result cannot be returned as JSON (function () { return "<redacted>"; })');
+  });
+
+  it('takes it out of that description in an address form too', async () => {
+    rememberOwnerSecret('my secret phrase');
+    const tab = browser.addTab({ id: tabCounter, groupId: 5, url: `${A}/page`, text: 'hello' });
+    browser.commandHook = (_tabId, method) =>
+      method === 'Runtime.evaluate' ? { result: { type: 'function', description: 'function () { return "/a?q=my%20secret%20phrase"; }' } } : undefined;
+    const failed = await evaluatePage(session, tab.id, '() => 1', A, reload).catch((error: Error) => error);
+    expect((failed as Error).message).toBe('run_js result cannot be returned as JSON (function () { return "/a?q=<redacted>"; })');
+  });
+
+  it('takes the tab\'s own values and the owner\'s out of the error the script threw', async () => {
+    rememberOwnerSecret('Owner-Throw-58K2Q9');
+    const tab = browser.addTab({ id: tabCounter, groupId: 5, url: `${A}/page`, text: 'hello' });
+    rememberSecrets(tab.id, ['Tab-Only-Pass-91']);
+    browser.commandHook = (_tabId, method) =>
+      method === 'Runtime.evaluate'
+        ? { exceptionDetails: { text: 'Uncaught', exception: { description: 'Error: rejected Tab-Only-Pass-91 and Owner-Throw-58K2Q9' } } }
+        : undefined;
+    const failed = await evaluatePage(session, tab.id, 'throw 1', A, reload).catch((error: Error) => error);
+    expect((failed as Error).message).toBe('run_js failed: Error: rejected <redacted> and <redacted>');
   });
 });

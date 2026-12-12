@@ -363,6 +363,12 @@ export function noteOwnerFilled(tabId: number, backendId: number): void {
   else entry.ids.add(backendId);
 }
 
+/** The fields of the tab's current document the owner filled, by DOM node id. */
+export function ownerFilledIds(tabId: number): number[] {
+  const entry = ownerFilled.get(tabId);
+  return entry === undefined || entry.epoch !== documentEpoch(tabId) ? [] : [...entry.ids];
+}
+
 export function forgetOwnerFilled(tabId: number): void {
   ownerFilled.delete(tabId);
 }

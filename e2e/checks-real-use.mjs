@@ -46,6 +46,9 @@ const pages = (otherSite) => ({
     '<form action="/secure" method="get" target="_blank"><label>PIN <input name="pin" type="password"></label><label>Plan <select name="plan" onchange="this.form.submit()"><option>Free</option><option>Pro</option></select></label></form>',
   ),
   '/secure': page('Secure', '<p>Signed in</p>'),
+  // A code the owner enters into a plain text field, and a page of another tab a copy of it could be pasted into.
+  '/owner-code': page('Code', '<label>One-time code <input name="code" type="text"></label><label>Name <input name="name" type="text" value="Ada Lovelace"></label>'),
+  '/paste-here': page('Paste here', '<label>Notes <textarea name="notes"></textarea></label>'),
   // Every way a field hides what it holds: a password input under another ARIA role, and text fields a style masks.
   '/secrets': page(
     'Secrets',
@@ -817,6 +820,55 @@ export async function checkRealUse() {
       // Their frames take the focus whenever they can: close them before the next checks.
       await call('tabs', { action: 'close', tab });
       await call('tabs', { action: 'close', tab: handoff });
+    });
+
+    await check('a value the owner enters in a plain text field cannot be copied out, and another tab does not show it', async () => {
+      const CODE = 'Owner-Code-58K2Q9';
+      const tab = await open('/owner-code');
+      const first = await read(tab);
+      const code = refFor(first.text, 'textbox "One-time code"');
+      const name = refFor(first.text, 'textbox "Name"');
+      const asked = call('act', { tab, steps: [{ action: 'fill', ref: code, secret: true }] });
+      let request;
+      for (let attempt = 0; attempt < 100 && request === undefined; attempt += 1) {
+        request = (await browser.panel({ type: 'panel.state' })).secrets?.[0];
+        if (request === undefined) await sleep(100);
+      }
+      assert(request !== undefined, 'no card asked the owner for the value');
+      await browser.panel({ type: 'panel.secretFill', requestId: request.id, value: CODE });
+      const filled = await asked;
+      assert(!filled.error && filled.text.includes(`${code} filled by the owner.`), `act reply:\n${filled.text}`);
+      const replies = [filled.text];
+      for (const key of ['Control+A', 'Control+C', 'Control+X', 'Meta+C', 'Control+Insert', 'Shift+Delete']) {
+        const refused = await act(tab, { action: 'click', ref: code }, { action: 'press', key });
+        replies.push(refused.text);
+        assert(
+          refused.error && refused.text.includes('Step 2 (press) failed: Copy, cut and select-all keys are refused while the focus or the selection is on a value the owner entered'),
+          `${key} on the field the owner filled:\n${refused.text}`,
+        );
+      }
+      assert((await js(tab, `document.querySelector('input[name=code]').value === ${JSON.stringify(CODE)}`)) === 'true', 'the field lost the value the owner entered');
+      // On a field the owner did not fill, select-all works: what is typed then replaces the whole name.
+      const replaced = await act(tab, { action: 'click', ref: name }, { action: 'press', key: 'Control+A' }, { action: 'type', text: 'Grace Hopper' });
+      replies.push(replaced.text);
+      assert(!replaced.error, `Control+A on another field:\n${replaced.text}`);
+      assert((await js(tab, `document.querySelector('input[name=name]').value`)) === '"Grace Hopper"', 'select-all on another field did not select its text');
+
+      // A tab outside the first one's tree of openers, where a copy of the value got in some other way: its read, title and
+      // a run_js result that returns it whole leave it out.
+      const other = await open('/paste-here');
+      const put = await js(
+        other,
+        `document.querySelector('textarea').value = 'pasted ' + ${JSON.stringify(CODE)}; document.title = 'Got ' + ${JSON.stringify(CODE)}; document.body.append(Object.assign(document.createElement('p'), { textContent: 'Echo ' + ${JSON.stringify(CODE)}.toUpperCase() })); return 1;`,
+      );
+      assert(put === '1', `run_js put the value in: ${put}`);
+      const views = [(await read(other, { all: true })).text, (await call('tabs', { action: 'list' })).text, await js(other, `document.querySelector('textarea').value`)];
+      replies.push(...views);
+      assert(views[0].includes('Got <redacted>') && views[0].includes('value="pasted <redacted>"') && views[0].includes('"Echo <redacted>"'), `the second tab's read:\n${views[0]}`);
+      assert(views[2].includes('<redacted>'), `run_js returned the value whole: ${views[2]}`);
+      for (const reply of replies) assert(!reply.toLowerCase().includes(CODE.toLowerCase()), `a reply holds the owner's value:\n${reply}`);
+      await call('tabs', { action: 'close', tab });
+      await call('tabs', { action: 'close', tab: other });
     });
 
     await check('a password the page sends in its address stays out of the title and address a reply shows', async () => {

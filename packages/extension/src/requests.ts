@@ -23,6 +23,7 @@ import { originOf, promptAddress, restrictedPageError, type AuthorizeResult, typ
 import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
 import { captureViewport } from './screenshot';
 import { pageTextLength, settleSnapshot, sleep, type SettleSnapshot } from './settle';
+import { ownerSecretsLoaded, scrubKnown } from './secret-text';
 import { canSessionUseTab, type StoredSession } from './sessions';
 import {
   closeSessionTab,
@@ -73,6 +74,8 @@ async function recordApproval(pass: AuthorizeResult, sessionId: string, tabId: n
  * aborts when the background program stops waiting for the request: a prompt still waiting for it is withdrawn.
  */
 export async function handleRequest(request: BrowserRequestMessage, signal?: AbortSignal): Promise<unknown> {
+  // What a worker that restarted kept of the owner's values is back before anything is reported.
+  await ownerSecretsLoaded();
   const requester: PromptRequester | undefined = signal === undefined ? undefined : { requestId: request.requestId, signal };
   if (request.method === 'session.register') {
     await sessionStore.register(request.session, request.params.t3ThreadId);
@@ -372,7 +375,7 @@ async function describeOpened(
     if (error instanceof RequestCancelledError) throw error;
     // The reply still shows the tab's title and address, which Full access may be what let through.
     await noteFullAccess().catch(() => undefined);
-    return { tab, unread: error instanceof Error ? error.message : String(error) };
+    return { tab, unread: scrubKnown(tabId, error instanceof Error ? error.message : String(error)) };
   }
 }
 
@@ -577,7 +580,7 @@ async function describeLanding(
   try {
     page = await readLanded(current, session, tabId, origin, landing);
   } catch (error) {
-    return { ...result, unread: error instanceof Error ? error.message : String(error) };
+    return { ...result, unread: scrubKnown(tabId, error instanceof Error ? error.message : String(error)) };
   }
   if (!(await readable())) return await fullAccessEnded();
   return { ...result, page };

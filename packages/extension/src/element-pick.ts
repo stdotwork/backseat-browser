@@ -6,7 +6,7 @@ import { documentEpoch, ensureAttached, onOverlayEvent, privateWorld, sendComman
 import { readTab } from './page';
 import { originOf, restrictedPageReason } from './permissions';
 import { base64ToBlob, blobToBase64 } from './screenshot';
-import { scrubKnown } from './secret-text';
+import { ownerSecretsLoaded, scrubKnown } from './secret-text';
 
 /**
  * "Pick element": the owner points at an element of their own tab and the next message carries it. The browser draws the
@@ -158,6 +158,8 @@ async function picked(tabId: number, params: unknown): Promise<void> {
 }
 
 async function captureElement(tabId: number, backendNodeId: number, pick: PickRun): Promise<PickedElement> {
+  // The values the owner entered before a worker restart are back before the HTML is cleaned of them.
+  await ownerSecretsLoaded();
   const currentTab = async (): Promise<chrome.tabs.Tab> => await chrome.tabs.get(tabId);
   if (documentEpoch(tabId) !== pick.epoch) throw new Error('The page changed while you were picking. Pick the element again.');
   // The read redacts every secret field and remembers the page's secret values for the tab, which the HTML is cleaned of.

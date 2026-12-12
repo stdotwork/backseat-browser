@@ -28,7 +28,7 @@ import { originOf } from '../src/permissions';
 import { clearStaleNotifications, clearWaitingNotifications, notificationClicked, NOTIFY_SETTING_KEY } from '../src/prompt-notify';
 import { handleRequest } from '../src/requests';
 import { claimStore, resetPermissionBadge, sessionStore } from '../src/runtime';
-import { forgetSecrets, noteCommitted, replaceSecretsTab } from '../src/secret-text';
+import { forgetSecrets, loadOwnerSecrets, noteCommitted, replaceSecretsTab, scrubReported } from '../src/secret-text';
 import { adoptPopupTab } from '../src/tabs';
 
 const browserName = detectBrowserName();
@@ -77,7 +77,8 @@ export default defineBackground(() => {
         protocolVersion: PROTOCOL_VERSION,
         requestId: request.requestId,
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        // The error can quote what the page wrote (a dialog's message, an exception): never a value the owner entered.
+        error: scrubReported(undefined, error instanceof Error ? error.message : String(error), false),
       };
     } finally {
       running.delete(request.requestId);
@@ -233,6 +234,7 @@ export default defineBackground(() => {
   chrome.tabs.onRemoved.addListener((tabId) => void forgetOwnerUse(tabId).catch(() => undefined));
   // After the listener above, so a tab that closes while the stored trees load is not added.
   void loadOpenerTrees();
+  void loadOwnerSecrets();
   chrome.tabs.onRemoved.addListener((tabId) => void forgetPanelTab(tabId).catch(() => undefined));
   chrome.tabs.onReplaced.addListener(reportTabCount);
   chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {

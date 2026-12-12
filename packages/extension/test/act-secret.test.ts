@@ -8,7 +8,7 @@ import { SET_VALUE_IN } from '../src/field-values';
 import { ownerUsingMessage } from '@backseat-browser/protocol';
 
 import { setOwnerUsing } from '../src/owner-use';
-import { knownSecrets } from '../src/secret-text';
+import { knownSecrets, scrubKnown, scrubOwnerValues, scrubReported } from '../src/secret-text';
 import type { StoredSession } from '../src/sessions';
 import { FakeBrowser } from './fake-browser';
 
@@ -120,6 +120,23 @@ describe('a fill whose value the owner enters', () => {
     expect(ownerFilled).toEqual([[tabId, 41]]);
   });
 
+  it('takes the value out of what any other tab reports, one outside the tree of openers too', async () => {
+    const result = await run([{ fill: { ref: 'e2', secret: true } }], async () => 'Owner-OTP 482913');
+    expect(result.failure).toBeUndefined();
+    // A tab the extension never saw a secret in, and that no page opened.
+    const other = tabId + 5;
+    expect(knownSecrets(other)).toContain('Owner-OTP 482913');
+    expect(scrubReported(other, 'Pasted owner-otp 482913 here', false)).toBe('Pasted <redacted> here');
+    expect(scrubReported(other, 'http://b.test/?q=Owner-OTP%20482913&x=1', true)).toBe('http://b.test/?q=<redacted>&x=1');
+    expect(scrubReported(undefined, 'http://b.test/?q=Owner-OTP+482913', true)).toBe('http://b.test/?q=<redacted>');
+    expect(scrubKnown(other, 'Saved Owner-OTP 482913')).toBe('Saved <redacted>');
+    expect(scrubOwnerValues({ value: 'Owner-OTP 482913', list: ['x Owner-OTP 482913'], 'Owner-OTP 482913': 1 })).toEqual({
+      value: '<redacted>',
+      list: ['x <redacted>'],
+      '<redacted>': 1,
+    });
+  });
+
   it('fails the step in one line and types nothing when the owner declines', async () => {
     const result = await run([{ fill: { ref: 'e2', secret: true } }, { click: { ref: 'e3' } }], async () => {
       throw new Error('The owner declined to enter the value on http://a.test.');
@@ -159,6 +176,61 @@ describe('a fill whose value the owner enters', () => {
     expect(result.failure?.error).toContain('e2 is a date input');
     expect(result.failure?.error).not.toContain('quoted');
     expect(result.failure?.error).not.toContain('99');
+  });
+
+  it('never quotes the value in the error of a later step when the page alerted it', async () => {
+    browser.commandHook = (_id, method, params) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        const answer = answerFor(params);
+        // The page shows what was typed in an alert, as soon as the value is in the field.
+        if (typed().length > 0) browser.openDialog(tabId, 'You entered Owner-Alert-77 here');
+        return { result: { value: answer } };
+      }
+      return undefined;
+    };
+    const result = await run([{ fill: { ref: 'e2', secret: true } }, { press: { key: 'Tab' } }], async () => 'Owner-Alert-77');
+    expect(result.failure).toMatchObject({ step: 2, action: 'press' });
+    expect(result.failure?.error).toContain('waiting on a JavaScript alert');
+    expect(result.failure?.error).not.toContain('Owner-Alert-77');
+    expect(result.dialog).not.toContain('Owner-Alert-77');
+  });
+
+  it('never quotes a value with a quote and a backslash in the error of a later step when the page alerted it', async () => {
+    const value = 'p@ss"w0rd\\x';
+    browser.commandHook = (_id, method, params) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        const answer = answerFor(params);
+        if (typed().length > 0) browser.openDialog(tabId, `You entered ${value} here`);
+        return { result: { value: answer } };
+      }
+      return undefined;
+    };
+    const result = await run([{ fill: { ref: 'e2', secret: true } }, { press: { key: 'Tab' } }], async () => value);
+    expect(result.failure).toMatchObject({ step: 2, action: 'press' });
+    expect(result.failure?.error).toContain('waiting on a JavaScript alert: "You entered <redacted> here"');
+    expect(result.dialog).toContain('waiting on a JavaScript alert: "You entered <redacted> here"');
+    expect(result.failure?.error).not.toContain('w0rd');
+    expect(result.dialog).not.toContain('w0rd');
+  });
+
+  it('never quotes the value in the error of a later step when the page threw it', async () => {
+    let filled = false;
+    browser.commandHook = (_id, method, params) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        if (filled) return { exceptionDetails: { text: 'Uncaught', exception: { description: 'Error: rejected Owner-Throw-88 as a code' } } };
+        const answer = answerFor(params);
+        if (typed().length > 0) filled = true;
+        return { result: { value: answer } };
+      }
+      return undefined;
+    };
+    const result = await run([{ fill: { ref: 'e2', secret: true } }, { type: { ref: 'e3', text: 'hello' } }], async () => 'Owner-Throw-88');
+    expect(result.failure).toMatchObject({ step: 2, action: 'type' });
+    expect(result.failure?.error).toContain('rejected');
+    expect(result.failure?.error).not.toContain('Owner-Throw-88');
   });
 
   it('asks nobody when an earlier step of the batch already replaced the page', async () => {

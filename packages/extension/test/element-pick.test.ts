@@ -15,7 +15,7 @@ vi.mock('../src/page', () => ({
 
 const { initCdp } = await import('../src/cdp');
 const pick = await import('../src/element-pick');
-const { rememberSecrets } = await import('../src/secret-text');
+const { loadOwnerSecrets, rememberSecrets } = await import('../src/secret-text');
 
 const browser = new FakeBrowser();
 let changes = 0;
@@ -91,6 +91,28 @@ describe('picking an element', () => {
     // The panel takes it once.
     expect(pick.takePick(tab.id).state).toBe('picked');
     expect(pick.pickState(tab.id).state).toBe('idle');
+  });
+
+  it('waits for the owner\'s values kept before a worker restart, so the HTML is cleaned of them too', async () => {
+    const tab = browser.addTab({ id: tabCounter, url: 'https://shop.test/cart', title: 'Cart' });
+    browser.commandHook = (_tabId, method) => {
+      if (method === 'DOM.getOuterHTML') return { outerHTML: '<button title="Owner-Restart-Value-6">Add to cart</button>' };
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'object-1' } };
+      if (method === 'Runtime.callFunctionOn') return { result: { value: { tag: 'button', selector: 'button' } } };
+      return undefined;
+    };
+    let loaded: (values: string[]) => void = () => undefined;
+    void loadOwnerSecrets(async () => await new Promise<string[]>((resolve) => void (loaded = resolve)));
+    await pick.startPick(tab.id, tab.url);
+    browser.event(tab.id, 'Overlay.inspectNodeRequested', { backendNodeId: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pick.pickState(tab.id).state).toBe('capturing');
+    loaded(['Owner-Restart-Value-6']);
+    const state = await settled(tab.id);
+    expect(state.state).toBe('picked');
+    if (state.state !== 'picked') return;
+    expect(state.element.html).not.toContain('Owner-Restart-Value-6');
+    expect(state.element.html).toContain('<redacted>');
   });
 
   it('prints a field as a read does, its secret value redacted', async () => {

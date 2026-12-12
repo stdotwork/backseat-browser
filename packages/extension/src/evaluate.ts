@@ -3,6 +3,7 @@ import type { BrowserMethods } from '@backseat-browser/protocol';
 import { assertStillWanted } from './cancel';
 import { ensureAttached, mainWorldContext, sendCommand, setRecoveryOrigin } from './cdp';
 import { originOf, restrictedPageError } from './permissions';
+import { scrubKnown, scrubOwnerValues } from './secret-text';
 import type { StoredSession } from './sessions';
 import { resolveSessionTab } from './tabs';
 
@@ -76,14 +77,17 @@ export async function evaluatePage(
     }
     throw error;
   }
+  // The tab's own values and the owner's are taken out of what the script returns or throws, where written out whole.
   if (evaluated.exceptionDetails !== undefined) {
     const message = evaluated.exceptionDetails.exception?.description ?? evaluated.exceptionDetails.text ?? 'JavaScript failed';
-    throw new Error(`run_js failed: ${message}`);
+    throw new Error(`run_js failed: ${String(scrubOwnerValues(scrubKnown(tabId, message)))}`);
   }
   if (evaluated.result === undefined) return { value: null };
-  if (evaluated.result.value !== undefined) return { value: evaluated.result.value };
+  if (evaluated.result.value !== undefined) return { value: scrubOwnerValues(evaluated.result.value) };
   if (evaluated.result.type === 'undefined') return { value: null };
-  throw new Error(`run_js result cannot be returned as JSON (${evaluated.result.description ?? evaluated.result.type ?? 'unknown'})`);
+  // The description can quote the value (a function's source, an error's text), so it is cleaned as the error is.
+  const description = String(scrubOwnerValues(scrubKnown(tabId, evaluated.result.description ?? evaluated.result.type ?? 'unknown')));
+  throw new Error(`run_js result cannot be returned as JSON (${description})`);
 }
 
 /** Parses without running, in the page's context; the page's content security policy does not apply. */

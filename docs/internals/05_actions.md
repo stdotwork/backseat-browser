@@ -143,7 +143,10 @@ take the text for e8, so nothing was typed.` The step is not tried again.
 
 A `fill` with empty text selects what the field holds in that call, then sends Backspace as a key press. A `type`
 without a ref and a `press` go to whatever holds the focus, by design, as `Input.insertText` and key events. A value
-only the owner enters never goes that way: `convertStep` takes `secret` only on a `fill`, which always has a ref.
+only the owner enters never goes that way: `convertStep` takes `secret` only on a `fill`, which always has a ref. A
+`press` that copies, cuts or selects all (Control or Meta with A, C, X or Insert, Shift with Delete) is refused while
+the focus or the selection is on a value the owner entered
+([copying the value](./06_secrets-and-redaction.md#copying-the-value)).
 
 ### Not covered
 
@@ -217,7 +220,9 @@ only the owner enters never goes that way: `convertStep` takes `secret` only on 
 
 `run_js` evaluates an expression or async function body in the page for cases the structured tools do not cover.
 
-Where it may run is in [checks during a call](./07_sessions-and-permissions.md#checks-during-a-call).
+Where it may run is in [checks during a call](./07_sessions-and-permissions.md#checks-during-a-call). A value the owner
+entered is taken out of its result and error where it is written out whole
+([the owner's values](./06_secrets-and-redaction.md#the-owners-values)).
 
 ## What an `act` reply shows
 
