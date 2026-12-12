@@ -11,6 +11,10 @@ browser it registered with (falling back to the latest connected browser only if
 requests on another socket, or with another id, are refused. Tabs a session opens go into its own Chromium tab group.
 It can list and use only tabs in that group or tabs the owner shares from the side panel.
 
+A control connection needs no session for the `status` method, which lists the connected browsers and, while recent, why
+the extension's last connection was refused (`browserRefused`, the same text a tool call's error names). `backseat-browser
+status` asks that way, so it gets no session and records no agent connection.
+
 ## Where a session's tab group shows
 
 Where that group shows depends on who started the session (`startedFromPanel` in `claims.ts`, `attachToSessionGroup`

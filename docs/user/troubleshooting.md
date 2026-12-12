@@ -3,6 +3,23 @@
 The side panel's setup card, and **Settings → General → Connections → Helper**, show what the connection to the
 helper last ran into and what to do about it. The common cases:
 
+## See what is installed and connected
+
+`backseat-browser status` says in a few lines which helper is installed, whether its background program is running and is
+the same version, which browsers are connected, and for each agent whether Backseat Browser is added and when a session
+from it last connected. Run the installed helper's launcher with `status` (the same launcher as in
+[uninstall](./install.md#uninstall)), for example on Linux:
+
+```sh
+~/.local/share/backseat-browser/backseat-browser status
+```
+
+On macOS and Windows the launcher is in the helper folder, as [uninstall](./install.md#uninstall) says. From a clone,
+`node packages/helper/dist/cli.js status` does the same, and once the package is on npm so does
+`npx backseat-browser@latest status`. It only reads: it changes nothing, starts nothing and runs no agent. It exits 1
+when the helper is not installed. `status --json` prints the same as one JSON object; paste either into an issue (they
+hold the helper folder's path, browser names and tab counts, and no tokens).
+
 ## The panel says the helper is missing
 
 Install the helper as [install](./install.md#2-install-the-helper) describes (the panel shows the test build's
@@ -28,23 +45,26 @@ still says it is an old build, reload the extension on the extensions page.
 
 ## An agent says no browser is connected
 
-Make sure the browser is open with the extension turned on; the browser starts the helper by itself. If the agent
-still says so, open the side panel to see the helper's state. If the message
-says the extension was refused, the helper and the extension are out of step: see above.
+Run `status` ([above](#see-what-is-installed-and-connected)). "No browser connected" with the background program not
+running means the browser is closed or the extension is off: open the browser with the extension turned on, since the
+browser starts the helper by itself. If the agent still says so, open the side panel to see the helper's state. If
+`status` or the message says the extension was refused, the helper and the extension are out of step: see above.
 
 ## An agent does not have the browser tools
 
-Open **Settings → General → Connections** and find the agent under "Your own agents":
+Run `status` ([above](#see-what-is-installed-and-connected)): it prints one line for each agent it found, with the same
+states as **Settings → General → Connections** (below). Or open **Settings → General → Connections** and find the agent
+under "Your own agents":
 
-- **Add**: Backseat Browser is not in that agent's config yet. Press Add, or run `setup` again.
-- **Added. Restart … to use this browser**: the entry is there, but no session from that agent has connected since.
+- **Add** (`status`: "found, not added"): Backseat Browser is not in that agent's config yet. Press Add, or run `setup` again.
+- **Added. Restart … to use this browser** (`status`: "added, no session since; restart …"): the entry is there, but no session from that agent has connected since.
   Agents read their MCP servers when a session starts, so quit the agent and start a new session; a session that was
   already running keeps the tools it started with. In T3 Code, start a new thread.
-- **Sessions you start in … can use this browser**, with Ready: the entry is there, but an older `setup` wrote it
+- **Sessions you start in … can use this browser**, with Ready (`status`: "added by an older setup"): the entry is there, but an older `setup` wrote it
   without the agent's name, so Backseat Browser cannot tell whether a session from that agent has connected. It
   may work already. To see when a session connects, run `setup` again: it rewrites the entry with the agent's name, and
   the row then shows one of the other lines.
-- **Connected … ago**: a session from that agent started Backseat Browser at that time. If the agent you are talking
+- **Connected … ago** (`status`: "added, connected … ago"): a session from that agent started Backseat Browser at that time. If the agent you are talking
   to has no browser tools, it is an older session, or it was started some other way (another config folder, another profile); start a
   new one.
 
@@ -90,8 +110,8 @@ screenshots, then let the agent try again. When part of the click had already re
 
 ## Which version do I have?
 
-Run the helper's launcher with `--version` (on Linux, `~/.local/share/backseat-browser/backseat-browser --version`; on Windows, `backseat-browser.cmd --version` in `%LOCALAPPDATA%\Backseat Browser`),
+`status` prints it. Or run the helper's launcher with `--version` (on Linux, `~/.local/share/backseat-browser/backseat-browser --version`; on Windows, `backseat-browser.cmd --version` in `%LOCALAPPDATA%\Backseat Browser`),
 or look at `install.json` in the [helper folder](./install.md#2-install-the-helper).
 
 Still stuck? [Open an issue](https://github.com/stdotwork/backseat-browser/issues/new/choose) with the browser, system,
-helper version and the panel's message. Do not post passwords or private page content.
+the output of `status` and the panel's message. Do not post passwords or private page content.

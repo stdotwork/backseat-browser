@@ -24,6 +24,9 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     case 'setup':
       await runSetup(rest);
       return;
+    case 'status':
+      await runStatus(rest);
+      return;
     case 'install':
       await runAgentInstall(rest);
       return;
@@ -52,7 +55,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       process.stdout.write(`${HELPER_VERSION ?? 'development build'}\n`);
       return;
     default:
-      throw new UsageError('Usage: backseat-browser <setup|uninstall|daemon|native-host|mcp|version>   (developers also: install)\nRun `backseat-browser --help` for what each does.');
+      throw new UsageError('Usage: backseat-browser <setup|status|uninstall|daemon|native-host|mcp|version>   (developers also: install)\nRun `backseat-browser --help` for what each does.');
   }
 }
 
@@ -102,6 +105,21 @@ interface AgentInstallArguments {
   agents: Agent[] | undefined;
   browser: SupportedBrowser | undefined;
   print: boolean;
+}
+
+/** `backseat-browser status`: says what is installed and what is connected, and changes nothing. Exits 1 when the helper is not installed. */
+async function runStatus(args: string[]): Promise<void> {
+  const json = args.length === 1 && args[0] === '--json';
+  if (args.length > 0 && !json) throw new UsageError('Usage: backseat-browser status [--json]');
+  const [{ currentHost }, { collectStatus, statusLines }, { stateDirectory }] = await Promise.all([
+    import('./helper-layout.js'),
+    import('./status.js'),
+    import('./state.js'),
+  ]);
+  const report = await collectStatus({ host: currentHost(), stateDir: stateDirectory(), version: HELPER_VERSION });
+  if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  else for (const line of statusLines(report)) process.stdout.write(`${line}\n`);
+  if (!report.helper.installed) process.exitCode = 1;
 }
 
 async function runAgentInstall(args: string[]): Promise<void> {
