@@ -26,8 +26,8 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEve
 
 import { ApprovalStack } from './Approval';
 import { menuPlace } from './approval-model';
-import { askerName, Bar, BarActions, directProviderName, directRuns, useWakeClock, type Screen } from './Frame';
-import { promptCardId, PromptCards, secretCardId } from './PromptCards';
+import { askerName, threadTitleOf, Bar, BarActions, directProviderName, directRuns, useWakeClock, type Screen } from './Frame';
+import { ownerCardIds, promptCardId, PromptCards } from './PromptCards';
 import { ActiveSessions } from './Sessions';
 import type { SettingsTab } from './Settings';
 import { errorText } from './lib/api';
@@ -334,7 +334,7 @@ export function ThreadList({
   const settledHidden = sections.settled.length - settledRows.length;
   return (
     <ApprovalStack
-      order={[...live.prompts.map((prompt) => promptCardId(prompt.id)), ...live.secrets.map((request) => secretCardId(request.id))]}
+      order={ownerCardIds(live)}
       keys={live.prompts.map((prompt) => promptCardId(prompt.id))}
     >
       <div className="screen thread-list-screen" data-slot="sidebar">
@@ -402,11 +402,13 @@ export function ThreadList({
             </>
           )}
         </div>
-        {live.prompts.length > 0 || live.secrets.length > 0 ? (
+        {live.prompts.length > 0 || live.secrets.length > 0 || live.confirms.length > 0 ? (
           <div className="dock">
             <PromptCards
               prompts={live.prompts}
               secrets={live.secrets}
+              confirms={live.confirms}
+              threadTitle={threadTitleOf(state)}
               currentTabId={live.currentTab?.id}
               askerName={askerName(live, state)}
               onManageSites={() => onSettings('sites')}

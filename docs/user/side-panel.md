@@ -35,9 +35,10 @@ ends the turn. A T3 Code thread queues the messages you send meanwhile; a direct
 
 ## Questions and approvals
 
-Browser prompts, password cards and T3 Code's own approvals show as cards above the message box. See
-[permissions](./permissions.md#prompts) for what each answer allows, and [privacy](./privacy.md) for the password
-card.
+Browser prompts, password cards, T3 Code's own approvals and, on Windows, the question whether an agent is a T3
+thread show as cards above the message box. See [permissions](./permissions.md#prompts) for what each answer allows,
+[T3 Code's Full access](./permissions.md#t3-codes-full-access) for the question, and [privacy](./privacy.md) for the
+password card.
 
 ## Attachments
 

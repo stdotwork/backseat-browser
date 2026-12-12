@@ -27,9 +27,10 @@ import {
 } from './permissions';
 import { ownerUsingTabs, setOwnerUsing } from './owner-use';
 import { clearWaitingNotifications } from './prompt-notify';
-import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
+import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore, threadConfirms } from './runtime';
 import type { SecretRequest } from './secret-fill';
-import { canSessionUseTab, type StoredSession } from './sessions';
+import { canSessionUseTab, sessionThread, type StoredSession } from './sessions';
+import type { ThreadConfirm, ThreadConfirmDecision } from './thread-confirm';
 import { expandStartedCollapsedGroup } from './tabs';
 
 export interface PanelTab {
@@ -52,6 +53,8 @@ export interface PanelState {
   pending: PermissionPrompt[];
   /** Values an agent asked the owner to enter (`fill` with `secret`), without any value. */
   secrets: SecretRequest[];
+  /** Sessions waiting for the owner to say whether each is the T3 thread whose code it presented (Windows). */
+  confirms: ThreadConfirm[];
   sites: StoredSitePermission[];
   /** The last requests let through without a prompt because the thread has full access in T3 Code. */
   autoAllowed: AutoAllowed[];
@@ -114,6 +117,8 @@ export type PanelRequest =
   /** The owner's value for a `fill` with `secret`: it goes into the page from here and to nothing else. */
   | { type: 'panel.secretFill'; requestId: string; value: string }
   | { type: 'panel.secretDecline'; requestId: string }
+  /** The owner's answer to whether a session is the T3 thread whose code it presented. Only the panel answers it. */
+  | { type: 'panel.confirmThread'; id: string; decision: ThreadConfirmDecision }
   | { type: 'panel.setSite'; origin: string; setting: SitePermission }
   /** "Pick element" on the panel's tab: the browser's own picker, then the element as `panel.pickTake` hands it over. */
   | { type: 'panel.pickStart'; tabId?: number }
@@ -170,7 +175,7 @@ export async function handlePanelRequest(
     if (!(await claimStore.bindByCode(request.code, t3ConversationKey(request.threadId)))) throw new Error('Unknown claim code');
     // A session the daemon proved runs for this thread is panel-started from now on, even before it redeems the code.
     for (const session of await sessionStore.list()) {
-      if (session.t3ThreadId === request.threadId) await expandStartedCollapsedGroup(session.id, sessionStore).catch(() => undefined);
+      if (sessionThread(session) === request.threadId) await expandStartedCollapsedGroup(session.id, sessionStore).catch(() => undefined);
     }
     return { ok: true };
   }
@@ -220,6 +225,10 @@ export async function handlePanelRequest(
     secretRequests.decline(request.requestId);
     return { ok: true };
   }
+  if (request.type === 'panel.confirmThread') {
+    threadConfirms.decide(request.id, request.decision);
+    return { ok: true };
+  }
   await siteStore.set(request.origin, request.setting);
   return { ok: true };
 }
@@ -247,6 +256,7 @@ async function panelState(tabId: number | undefined): Promise<PanelState> {
     sessions,
     pending,
     secrets: secretRequests.list(),
+    confirms: threadConfirms.list(),
     sites: visibleSites,
     currentTab,
     autoAllowed: permissionPrompts.autoAllowed(),
@@ -266,7 +276,7 @@ async function heldBySession(tabId: number, sessions: StoredSession[]): Promise<
 /** The thread whose session can use this tab, or whose conversation the owner shared it with. */
 async function threadOnTab(tabId: number, sessions: StoredSession[]): Promise<TabThread | undefined> {
   const tab = await chrome.tabs.get(tabId);
-  const proven = sessions.find((session) => session.t3ThreadId !== undefined && canSessionUseTab(session, tab))?.t3ThreadId;
+  const proven = sessionThread(sessions.find((session) => sessionThread(session) !== undefined && canSessionUseTab(session, tab)));
   if (proven !== undefined) return { id: proven, source: 't3' };
   const held = Object.entries(await claimStore.conversationTabs()).find(([, tabs]) => tabs.some((entry) => entry.tabId === tabId))?.[0];
   if (held === undefined) return undefined;
@@ -505,6 +515,9 @@ function parsePanelRequest(value: unknown): PanelRequest {
   }
   if (candidate.type === 'panel.secretDecline' && typeof candidate.requestId === 'string') {
     return { type: 'panel.secretDecline', requestId: candidate.requestId };
+  }
+  if (candidate.type === 'panel.confirmThread' && typeof candidate.id === 'string' && (candidate.decision === 'yes' || candidate.decision === 'no')) {
+    return { type: 'panel.confirmThread', id: candidate.id, decision: candidate.decision };
   }
   if (
     candidate.type === 'panel.setSite' &&

@@ -6,14 +6,18 @@
  *
  * A request for a value only the owner enters (`fill` with `secret`) is drawn in the same list, after the prompts, with a
  * masked input. Its value goes to the service worker, which types it into the page, and to nothing else.
+ *
+ * A question whether a session is the T3 thread whose claim code it presented (where no thread can be proven) comes last.
+ * Only this panel answers it (`panel.confirmThread`); it takes no keys, so it is answered by click only.
  */
 import type { ToolSession } from '@backseat-browser/protocol';
 import { useState, type ReactNode } from 'react';
 
 import type { PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
+import type { ThreadConfirm } from '../../src/thread-confirm';
 import { ApprovalCard } from './Approval';
-import { askerOf, promptApproval, secretApproval, type Asker } from './approval-model';
+import { askerOf, promptApproval, secretApproval, threadConfirmApproval, type Asker } from './approval-model';
 import { panel } from './lib/api';
 
 const showTab = (tabId: number): void => {
@@ -31,9 +35,21 @@ export const promptCardId = (promptId: string): string => `prompt:${promptId}`;
 /** A request for an owner-entered value's id in its screen's `ApprovalStack`. It takes no keys from the stack. */
 export const secretCardId = (requestId: string): string => `secret:${requestId}`;
 
+/** A question whether a session is a T3 thread's id in its screen's `ApprovalStack`. It takes no keys from the stack. */
+export const confirmCardId = (confirmId: string): string => `confirm:${confirmId}`;
+
+/** Every card of the list in its order, for a screen's `ApprovalStack`. */
+export const ownerCardIds = (live: { prompts: PermissionPrompt[]; secrets: SecretRequest[]; confirms: ThreadConfirm[] }): string[] => [
+  ...live.prompts.map((prompt) => promptCardId(prompt.id)),
+  ...live.secrets.map((request) => secretCardId(request.id)),
+  ...live.confirms.map((confirm) => confirmCardId(confirm.id)),
+];
+
 export function PromptCards({
   prompts,
   secrets = [],
+  confirms = [],
+  threadTitle,
   currentTabId,
   askerName,
   onManageSites,
@@ -41,13 +57,16 @@ export function PromptCards({
 }: {
   prompts: PermissionPrompt[];
   secrets?: SecretRequest[] | undefined;
+  confirms?: ThreadConfirm[] | undefined;
+  /** A T3 thread's title, as the panel knows it. */
+  threadTitle?: ((threadId: string) => string | undefined) | undefined;
   currentTabId?: number | undefined;
   askerName?: ((session: ToolSession) => Asker) | undefined;
   onManageSites?: (() => void) | undefined;
   /** Floats over the screen above the composer instead of taking room from it (the new-thread screen). */
   overlay?: boolean;
 }): ReactNode {
-  if (prompts.length === 0 && secrets.length === 0) return null;
+  if (prompts.length === 0 && secrets.length === 0 && confirms.length === 0) return null;
   return (
     <ul className={overlay ? 'prompt-list overlay' : 'prompt-list'} aria-label="Pending permission prompts">
       {prompts.map((prompt) => {
@@ -77,6 +96,19 @@ export function PromptCards({
           </li>
         );
       })}
+      {confirms.map((confirm) => (
+        <li key={confirm.id} className="prompt-card" data-confirm-id={confirm.id}>
+          <ApprovalCard
+            id={confirmCardId(confirm.id)}
+            // The session's own client name: the question is whether it is the thread, so no thread's title names it.
+            model={threadConfirmApproval(confirm, askerOf(confirm.session.name), threadTitle?.(confirm.threadId))}
+            presentation="dock"
+            onDecide={async (decision) => {
+              await panel({ type: 'panel.confirmThread', id: confirm.id, decision });
+            }}
+          />
+        </li>
+      ))}
     </ul>
   );
 }

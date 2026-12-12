@@ -20,7 +20,7 @@ import { openedMark, openedSince, type OpenedTab } from './opened-tabs';
 import { readPage } from './page';
 import { assertNotOwnerUsing } from './owner-use';
 import { originOf, promptAddress, restrictedPageError, type AuthorizeResult, type PromptRequester, type PromptTab } from './permissions';
-import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
+import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore, threadConfirms } from './runtime';
 import { captureViewport } from './screenshot';
 import { pageTextLength, settleSnapshot, sleep, type SettleSnapshot } from './settle';
 import { ownerSecretsLoaded, scrubKnown } from './secret-text';
@@ -84,6 +84,7 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
   if (request.method === 'session.unregister') {
     permissionPrompts.cancelSession(request.session.id);
     secretRequests.cancelSession(request.session.id);
+    threadConfirms.cancelSession(request.session.id);
     await sessionStore.unregister(request.session.id);
     return { unregistered: true } satisfies BrowserMethods['session.unregister']['result'];
   }
@@ -92,7 +93,9 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
   assertStillWanted(signal);
   switch (request.method) {
     case 'session.claim': {
-      const shared = await claimTabs(claimStore, sessionStore, session.id, request.params.code, request.params.route);
+      // Where no thread can be proven, the owner says in the side panel whether this session is the code's thread.
+      const confirm = async (threadId: string) => await threadConfirms.ask(session, threadId, requester);
+      const shared = await claimTabs(claimStore, sessionStore, session.id, request.params.code, request.params.route, confirm);
       // A session whose claim arrives after its first tab was taken for self-started: its group opens now.
       await expandStartedCollapsedGroup(session.id, sessionStore).catch(() => undefined);
       return { shared } satisfies BrowserMethods['session.claim']['result'];

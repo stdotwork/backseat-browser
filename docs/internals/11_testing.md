@@ -142,7 +142,12 @@ thread and lists the session under "Using the browser"), which opens when the cl
 
 A thread's code goes only to the session proven to run in it: a session with no proven thread is refused, one proven
 to run in another thread waits for the panel to tie the code and is then refused, and neither is let through by the
-thread's Full access. Full access is confirmed with a fake T3 per request with no live panel, and a lowered mode or a
+thread's Full access. Where no thread can be proven (Windows, faked by answering `chrome.runtime.getPlatformInfo` with
+`win` in the extension's worker; the sessions carry no `T3CODE_THREAD_ID`, so the daemon proves none), a session that
+presents the thread's code gets the side panel's question and no permission prompt: No refuses its claim and is
+remembered (its next try is refused with no question), and Yes, given after 32 seconds, longer than the daemon's own 30
+for a request, shares the tab with its origin approved, binds the session to the thread, and lets the thread's Full
+access open a page with no prompt. Full access is confirmed with a fake T3 per request with no live panel, and a lowered mode or a
 stopped T3 prompts; a tab the owner unshares during a direct turn is not shared with the next turn, and neither is one
 removed between turns with the conversation's Remove button, and before that removal the thread's "I'm using this tab"
 marks the tab, its chip says "You're using this" (measured as the layout check measures the control, at 320, 360 and
@@ -180,7 +185,10 @@ The layout check (`e2e/checks-layout.mjs`, measuring with `e2e/ink.mjs`) walks t
 mic, and T3, with the mic, with and without a project), the model and project pickers, the thread list, a thread, a T3
 thread waiting on an approval (at its work-log row and above the composer), a running thread (its composer's Stop at
 the size of the icons beside it), three browser prompts on the new-thread screen (one a `goto` on another tab), two
-cards asking the owner for a value (`fill` with `secret`; one with a long field name, one on another tab), the
+cards asking the owner for a value (`fill` with `secret`; one with a long field name, one on another tab), two
+cards asking whether a session is a T3 thread (one from a well-known client, one whose name holds a right-to-left
+override; each must read exactly "Is Claude Code the T3 thread thread-layout?" and "Is “elpmaxe.knab” the T3 thread
+thread-other?", with the client's name in a `<bdi>`), the
 new-thread screen's setup card (helper missing) and Connect row (T3 Code running, not connected) drawn on the headless
 panel, the new-thread screen with a picked element's chip (one 24 px line, its crop and words on one centre line,
 inside the row), the new-thread screen on a tab an agent holds with "I'm using this tab" and then "Hand back" beside a

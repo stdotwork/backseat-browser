@@ -38,7 +38,7 @@ export function ActiveSessions({ live, state, onOpen }: { live: LiveState; state
         {live.sessions.map((session) => {
           const shared = tab !== undefined && session.sharedTabIds.includes(tab.id);
           const count = session.sharedTabIds.length;
-          const thread = state.threads.find((entry) => entry.id === session.t3ThreadId);
+          const thread = state.threads.find((entry) => entry.id === (session.t3ThreadId ?? session.confirmedT3Thread));
           const name = nameOf(session).name;
           const tabs = count === 0 ? 'no tabs' : count === 1 ? '1 tab' : `${count} tabs`;
           const who = clientName(session.name);

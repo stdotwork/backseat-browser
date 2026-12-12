@@ -27,8 +27,8 @@ import { currentPalette, freeThemeName, importCustomTheme, previewTheme, removeC
 import { SITE_CHOICES, siteStatus } from './prompt-choices';
 import { AgentRow, HelperStep, T3Row } from './Setup';
 import { ApprovalStack } from './Approval';
-import { askerName, Bar, CloseButton } from './Frame';
-import { promptCardId, PromptCards, secretCardId } from './PromptCards';
+import { askerName, threadTitleOf, Bar, CloseButton } from './Frame';
+import { ownerCardIds, promptCardId, PromptCards } from './PromptCards';
 import { CopyButton, ICON, IconButton, timeAgo, useDismiss } from './ui';
 
 export type SettingsTab = 'general' | 'sites';
@@ -689,7 +689,7 @@ export function Settings({
 }): ReactNode {
   return (
     <ApprovalStack
-      order={[...live.prompts.map((prompt) => promptCardId(prompt.id)), ...live.secrets.map((request) => secretCardId(request.id))]}
+      order={ownerCardIds(live)}
       keys={live.prompts.map((prompt) => promptCardId(prompt.id))}
     >
       <div className="screen">
@@ -716,11 +716,13 @@ export function Settings({
           ) : null}
           {tab === 'sites' ? <Sites live={live} state={state} /> : null}
         </div>
-        {live.prompts.length > 0 || live.secrets.length > 0 ? (
+        {live.prompts.length > 0 || live.secrets.length > 0 || live.confirms.length > 0 ? (
           <div className="dock">
             <PromptCards
               prompts={live.prompts}
               secrets={live.secrets}
+              confirms={live.confirms}
+              threadTitle={threadTitleOf(state)}
               currentTabId={live.currentTab?.id}
               askerName={askerName(live, state)}
               onManageSites={tab === 'sites' ? undefined : () => onTab('sites')}

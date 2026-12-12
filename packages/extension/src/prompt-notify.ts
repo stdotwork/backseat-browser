@@ -1,7 +1,8 @@
-import { askerOf, askerText, promptApproval, secretApproval, type Asker, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
+import { askerOf, askerText, promptApproval, secretApproval, threadConfirmApproval, type Asker, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { openPanelOn } from './panel-tab';
 import type { PermissionPrompt } from './permissions';
 import type { SecretRequest } from './secret-fill';
+import type { ThreadConfirm } from './thread-confirm';
 
 /**
  * System notifications for prompts that wait while the owner is not looking: one per prompt or request for a value, made
@@ -29,6 +30,7 @@ let queue: Promise<void> = Promise.resolve();
 
 const promptKey = (id: string): string => `${PREFIX}prompt.${id}`;
 const secretKey = (id: string): string => `${PREFIX}secret.${id}`;
+const confirmKey = (id: string): string => `${PREFIX}confirm.${id}`;
 
 export async function notificationsWanted(): Promise<boolean> {
   const stored = await chrome.storage.local.get(NOTIFY_SETTING_KEY);
@@ -58,6 +60,15 @@ export function notificationText(model: ApprovalModel): { title: string; message
   // An IPv6 address ([…], at most 47 characters with a port) is shown whole: its start is the network, not a label.
   const site = host.length <= HOST_MAX || model.ask.subject.startsWith('[') ? model.ask.subject : `…${host.slice(-(HOST_MAX - 1)).join('')}`;
   return { title: `${site} — ${TITLE}`, message: [who, verb].filter((part) => part !== '').join(' ') };
+}
+
+/**
+ * The text of a question whether a session is the T3 thread whose claim code it presented: who presented it, named as the
+ * card names it (`askerText`, in an isolate inside the quotes). The service worker does not know the thread's title, and
+ * the card in the panel names the thread.
+ */
+export function threadConfirmText(model: ApprovalModel): { title: string; message: string } {
+  return { title: `Which T3 thread? — ${TITLE}`, message: `${askerText(model.ask, true)} presented a T3 thread's claim code` };
 }
 
 /**
@@ -111,16 +122,25 @@ async function frontTab(): Promise<number | undefined> {
  * Brings the notifications in line with what waits now: a new prompt or request for a value gets one when the setting
  * is on and the owner is not looking at a panel; one that no longer waits loses its own.
  */
-export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], secrets: readonly SecretRequest[], asker: (session: PermissionPrompt['session']) => Asker = (session) => askerOf(session.name)): Promise<void> {
-  const waiting = new Map<string, () => { model: ApprovalModel; tabId: number | undefined }>();
+export function syncWaitingNotifications(
+  prompts: readonly PermissionPrompt[],
+  secrets: readonly SecretRequest[],
+  asker: (session: PermissionPrompt['session']) => Asker = (session) => askerOf(session.name),
+  confirms: readonly ThreadConfirm[] = [],
+): Promise<void> {
+  const waiting = new Map<string, () => { text: { title: string; message: string }; tabId: number | undefined }>();
   // Bare only when the mapping made the name (`Asker`): a client that sent the text of a well-known name itself is not that client.
   for (const prompt of prompts) {
     const who = asker(prompt.session);
-    waiting.set(promptKey(prompt.id), () => ({ model: promptApproval(prompt, who), tabId: prompt.tab?.id }));
+    waiting.set(promptKey(prompt.id), () => ({ text: notificationText(promptApproval(prompt, who)), tabId: prompt.tab?.id }));
   }
   for (const request of secrets) {
     const who = asker(request.session);
-    waiting.set(secretKey(request.id), () => ({ model: secretApproval(request, who), tabId: request.tab.id }));
+    waiting.set(secretKey(request.id), () => ({ text: notificationText(secretApproval(request, who)), tabId: request.tab.id }));
+  }
+  // Named by the session's own client name, as its card is: the question is which thread it is. No tab of its own.
+  for (const confirm of confirms) {
+    waiting.set(confirmKey(confirm.id), () => ({ text: threadConfirmText(threadConfirmApproval(confirm, askerOf(confirm.session.name), undefined)), tabId: undefined }));
   }
   // Marked at once, before any clear is awaited: a click while a clear is still running is on a prompt that is over.
   for (const [id, shown] of known) {
@@ -138,13 +158,13 @@ export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], s
     for (const [id] of fresh) known.set(id, undefined);
     if (!(await notificationsWanted().catch(() => true)) || (await ownerSeesPanel())) return;
     for (const [id, describe] of fresh) {
-      const { model, tabId } = describe();
+      const { text, tabId } = describe();
       const target = tabId ?? (await frontTab());
       try {
         await chrome.notifications.create(id, {
           type: 'basic',
           iconUrl: chrome.runtime.getURL('/icons/icon-128.png'),
-          ...notificationText(model),
+          ...text,
           requireInteraction: true,
         });
         known.set(id, target === undefined ? {} : { tabId: target });

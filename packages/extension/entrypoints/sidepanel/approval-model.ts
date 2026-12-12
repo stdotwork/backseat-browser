@@ -8,6 +8,7 @@ import { actStepsText, AGENT_NAME_MAX, fieldWords, isolate, plainName, type ActS
 
 import type { PermissionDecision, PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
+import type { ThreadConfirm, ThreadConfirmDecision } from '../../src/thread-confirm';
 import type { PendingApproval } from './lib/thread-model';
 import { promptChoices, rowsShifted } from './prompt-choices';
 
@@ -29,7 +30,19 @@ export interface ApprovalModel<D extends string = string> {
    * The one line saying what is asked. `subject` is the part set in mono: a site, a command or a path. `who` is the
    * asker's name, already cleaned and short (see `Asker`); the card and the notification show it in “ ” unless `known`.
    */
-  ask: { who?: string; known?: true; verb: string; subject: string; mono: boolean };
+  ask: {
+    /** Words before `who`, for an ask that is a question (`Is`). */
+    lead?: string;
+    who?: string;
+    known?: true;
+    verb: string;
+    subject: string;
+    mono: boolean;
+    /** The subject is a name somebody else chose, already cleaned: shown in “ ” and in a `<bdi>`. */
+    quoted?: true;
+    /** What ends the line (`?`). */
+    end?: string;
+  };
   /** A line under it: the address a prompt would load, or T3's reason. */
   detail?: { text: string; mono: boolean };
   /** The tab the ask is about, by its title: `“Title”`, or `in “Title”` under an address (the quotes the action's names use). */
@@ -204,6 +217,24 @@ export function secretApproval(request: SecretRequest, asker: Asker): ApprovalMo
     tab: `“${plainTitle(request.tab.title) || '(untitled)'}”`,
     decline: { decision: 'decline', label: 'Decline' },
     primary: { decision: 'fill', label: 'Fill' },
+    more: [],
+  };
+}
+
+/**
+ * Whether a session is the T3 thread whose claim code it presented, asked where no thread can be proven (Windows): "Is
+ * “<client>” the T3 thread “<title>”?". The client's name is the session's own (`askerOf` of its name, never a thread's
+ * title), and the title is the thread's as the panel knows it, cleaned and cut as a chosen name is; when the panel does
+ * not know the thread, its id stands in, in mono. No and Yes, nothing under More; it is answered by click only.
+ */
+export function threadConfirmApproval(confirm: ThreadConfirm, asker: Asker, threadTitle: string | undefined): ApprovalModel<ThreadConfirmDecision> {
+  const title = threadTitle === undefined ? '' : plainName(threadTitle, AGENT_NAME_MAX);
+  const subject = title === '' ? { subject: plainName(confirm.threadId, AGENT_NAME_MAX) || 'unknown', mono: true } : { subject: title, mono: false, quoted: true as const };
+  return {
+    ask: { lead: 'Is', ...whoOf(asker), verb: 'the T3 thread', ...subject, end: '?' },
+    detail: { text: "It presented that thread's claim code. Yes gives it the thread's shared tabs and Full access.", mono: false },
+    decline: { decision: 'no', label: 'No' },
+    primary: { decision: 'yes', label: 'Yes' },
     more: [],
   };
 }

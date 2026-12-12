@@ -104,6 +104,7 @@ export async function checkPanelSessions({ browserContext, serviceWorker, panelP
   const readLine = `tab ${tabId}: Backseat Browser E2E — ${siteUrl}/?agent=1`;
   await setT3Mode(fakes, 'running');
   await checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId });
+  await checkOwnerConfirmsThread({ serviceWorker, fakes, home, tabId });
 
   // T3 found and running; Claude Code and Codex found; the start would share the current tab.
   let state = await panelRequest(serviceWorker, { type: 'panel.agents', refresh: true, tabId });
@@ -642,6 +643,86 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
       server.closeAllConnections();
       await closeServer(server);
     }
+  }
+}
+
+/**
+ * Where the daemon can prove no T3 thread (Windows; faked here by answering `chrome.runtime.getPlatformInfo` with `win`
+ * in the extension's worker), the owner says in the side panel, once, whether a session that presents a thread's code is
+ * that thread. The sessions here carry no `T3CODE_THREAD_ID`, so the daemon proves no thread for them, as on Windows.
+ */
+async function checkOwnerConfirmsThread({ serviceWorker, fakes, home, tabId }) {
+  const threadId = 'thread-confirm';
+  await writeFile(
+    join(fakes.fakeDir, `${threadId}.json`),
+    JSON.stringify({ threadId, title: 'Confirm', status: 'idle', latestRunId: 'run-1', providerInstanceId: 'default', model: 'default', pendingRequestCount: 0, runtimeMode: 'full-access', messages: [] }),
+  );
+  const os = await serviceWorker.evaluate(async () => {
+    globalThis.__backseatBrowserRealPlatformInfo = chrome.runtime.getPlatformInfo;
+    chrome.runtime.getPlatformInfo = async () => ({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' });
+    return (await chrome.runtime.getPlatformInfo()).os;
+  });
+  assert(os === 'win', `The worker's platform could not be faked: ${os}`);
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<!doctype html><title>Confirmed thread site</title><h1>Confirmed thread site</h1>');
+  });
+  await listen(server);
+  const siteUrl = `http://127.0.0.1:${server.address().port}/`;
+  const refused = await connectMcp(home, 'confirm-no');
+  const confirmed = await connectMcp(home, 'confirm-yes');
+  const state = async () => await panelRequest(serviceWorker, { type: 'panel.state', tabId });
+  /** The one question waiting in the panel, once it shows. */
+  const question = async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const { confirms } = await state();
+      if (confirms.length === 1) return confirms[0];
+      await sleep(100);
+    }
+    throw new Error('No question whether the session is the T3 thread appeared in the panel');
+  };
+  try {
+    const claim = await panelRequest(serviceWorker, { type: 'panel.t3Claim', tabId });
+    await panelRequest(serviceWorker, { type: 'panel.t3ClaimBind', code: claim.code, threadId });
+    const claimWith = (client) => client.callTool({ name: 'tabs', arguments: { claim: claim.code } });
+
+    // No: the claim fails with the owner's answer, the code stays valid, and that session is not asked again.
+    const refusedCall = claimWith(refused.client);
+    const asked = await question();
+    assert(asked.threadId === threadId && asked.session.name.startsWith('confirm-no'), `The question is about the wrong session or thread: ${JSON.stringify(asked)}`);
+    assert(!(await state()).pending.some((prompt) => prompt.id === asked.id), 'The question is also a permission prompt');
+    await panelRequest(serviceWorker, { type: 'panel.confirmThread', id: asked.id, decision: 'no' });
+    const no = await refusedCall;
+    assert(no.isError === true && text(no).includes('The owner said this session is not the T3 thread'), `A No did not refuse the claim: ${text(no)}`);
+    const again = await claimWith(refused.client);
+    assert(again.isError === true && text(again).includes('The owner said') && (await state()).confirms.length === 0, `A session the owner said No to was asked again: ${text(again)}`);
+
+    // Yes, after longer than the daemon's own 30 seconds for a request: the claim waits for the answer, gets the tab with
+    // its origin approved, and the thread's Full access applies to the session.
+    const confirmedCall = claimWith(confirmed.client);
+    const second = await question();
+    assert(second.session.name.startsWith('confirm-yes'), `The second question is about the wrong session: ${JSON.stringify(second)}`);
+    await sleep(32_000);
+    assert((await state()).confirms.some((entry) => entry.id === second.id), 'The question stopped waiting before the owner answered');
+    await panelRequest(serviceWorker, { type: 'panel.confirmThread', id: second.id, decision: 'yes' });
+    const yes = await confirmedCall;
+    assert(yes.isError !== true && text(yes).includes(`${tabId}`), `A Yes did not share the tab: ${text(yes)}`);
+    const holder = (await state()).sessions.find((session) => session.name.startsWith('confirm-yes'));
+    assert(holder?.confirmedT3Thread === threadId && holder.approvedOrigins[String(tabId)]?.length === 1, `The confirmed session is not bound with the tab approved: ${JSON.stringify(holder)}`);
+    const before = (await state()).autoAllowed.length;
+    const opened = await Promise.race([confirmed.client.callTool({ name: 'tabs', arguments: { action: 'open', url: siteUrl } }), sleep(8_000).then(() => ({ timedOut: true }))]);
+    assert(opened.timedOut !== true && opened.isError !== true && (await state()).autoAllowed.length > before, `The confirmed session did not get the thread's Full access: ${JSON.stringify(opened).slice(0, 200)}`);
+    console.log(`Owner confirms a thread (Windows faked): No refused "${text(no)}" and was remembered; Yes after 32 s shared tab ${tabId} approved and the thread's Full access let an open through`);
+  } finally {
+    await refused.client.close().catch(() => undefined);
+    await confirmed.client.close().catch(() => undefined);
+    await serviceWorker.evaluate(async (url) => {
+      if (globalThis.__backseatBrowserRealPlatformInfo !== undefined) chrome.runtime.getPlatformInfo = globalThis.__backseatBrowserRealPlatformInfo;
+      const tabs = await chrome.tabs.query({});
+      await chrome.tabs.remove(tabs.filter((entry) => entry.url?.startsWith(url) || entry.pendingUrl?.startsWith(url)).map((entry) => entry.id));
+    }, siteUrl);
+    server.closeAllConnections();
+    await closeServer(server);
   }
 }
 

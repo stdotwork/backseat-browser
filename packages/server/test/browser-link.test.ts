@@ -111,6 +111,20 @@ describe('a browser request that waits on a permission prompt', () => {
   });
 });
 
+describe('a claim, which can wait on a question only the side panel asks', () => {
+  it('waits up to 300 seconds with no prompt notice, as an act does, and then gives up', async () => {
+    const { socket, browser } = connect();
+    const claim = track(browser.request(session, 'session.claim', { code: 'code', route: 'message' }));
+    const requestId = sentRequest(socket, 'session.claim');
+    // The owner's card times out after 60 seconds by default; the daemon does not cut it short at 30.
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(claim.state()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(claim.error()).toBe('The browser did not answer session.claim within 300 seconds');
+    expect(cancels(socket)).toEqual([{ type: 'browser.cancel', protocolVersion: PROTOCOL_VERSION, requestId }]);
+  });
+});
+
 describe('a browser request nobody waits for', () => {
   it('tells the browser when it times out without a prompt', async () => {
     const { socket, browser } = connect();

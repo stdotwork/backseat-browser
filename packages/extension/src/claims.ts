@@ -1,7 +1,8 @@
 import type { ClaimRoute } from '@backseat-browser/protocol';
 
 import { originOf } from './permissions';
-import type { SessionStore, ShareUndo } from './sessions';
+import { sessionThread, type SessionStore, type ShareUndo } from './sessions';
+import type { ThreadConfirmDecision } from './thread-confirm';
 
 /** One tab the owner shares with an agent started from the side panel, and the origin it showed then. */
 export interface ClaimTab {
@@ -60,10 +61,15 @@ interface ClaimState {
 export const T3_CONVERSATION_PREFIX = 't3:';
 
 /**
- * Who presents a T3 thread's code (the `message` route): a session the daemon proved runs for `thread`, or, on a
- * platform where the daemon can prove no thread, a session with none, which gets the tabs without their origins approved.
+ * Who presents a T3 thread's code (the `message` route): a session that runs for `thread`, as the daemon proved it or,
+ * where no thread can be proven, as the owner confirmed it in the side panel.
  */
-export type ClaimRedeemer = { thread: string } | { unproven: true };
+export interface ClaimRedeemer {
+  thread: string;
+}
+
+/** Asks the owner whether the session presenting a code is `threadId`, the thread the code was sent to. */
+export type ConfirmThread = (threadId: string) => Promise<ThreadConfirmDecision>;
 
 const CLAIMS_KEY = 'claims';
 const GRANTS_KEY = 'claimGrants';
@@ -82,6 +88,8 @@ const UNPROVEN_CLAIM =
   'This claim code was sent to a T3 thread, and Backseat Browser could not confirm that this session runs in that thread. Ask the owner to share the tab from the side panel.';
 const OTHER_THREAD_CLAIM =
   'This claim code was sent to another T3 thread, or the side panel has not tied it to a thread yet. Ask the owner to share the tab from the side panel.';
+const NOT_THIS_THREAD =
+  'The owner said this session is not the T3 thread this claim code was sent to. Ask the owner to share the tab from the side panel.';
 const ROUTES: readonly string[] = ['launch', 'message'] satisfies ClaimRoute[];
 let mutation: Promise<unknown> = Promise.resolve();
 
@@ -179,9 +187,10 @@ export class ClaimStore {
   }
 
   /**
-   * The T3 threads whose Full access this session needs: `proven`, the thread the daemon showed its process runs for,
-   * and every thread its grants are bound to. Undefined without a proven thread, whatever grants the session holds: a
-   * code names the thread it was sent to, not the session that presented it. Undefined too for any grant of a direct
+   * The T3 threads whose Full access this session needs: `proven`, the thread the daemon showed its process runs for
+   * (or, where none can be proven, the owner confirmed it is: `sessionThread`), and every thread its grants are bound
+   * to. Undefined without a proven thread, whatever grants the session holds: a code names the thread it was sent to,
+   * not the session that presented it. Undefined too for any grant of a direct
    * run. A code the panel has not bound yet names no thread and adds nothing.
    */
   async t3ThreadsOf(sessionId: string, proven?: string): Promise<string[] | undefined> {
@@ -210,6 +219,21 @@ export class ClaimStore {
       if (claim === undefined || claim.route !== 'message' || threadOf(grants[claim.grant]) !== undefined || waited >= BIND_WAIT_MS) return;
       await new Promise((resolve) => setTimeout(resolve, BIND_POLL_MS));
     }
+  }
+
+  /**
+   * Whether `code` is a T3 thread's code that a session could redeem now (known, not expired, of the `message` route,
+   * and not being redeemed by another session), and the thread the panel tied it to, if it has.
+   */
+  async threadOfCode(code: string, sessionId: string): Promise<{ valid: false } | { valid: true; thread?: string }> {
+    await mutation;
+    const { claims, grants } = await this.read();
+    const claim = Object.hasOwn(claims, code) ? claims[code] : undefined;
+    const now = Date.now();
+    if (claim === undefined || claim.expiresAt <= now || claim.route !== 'message') return { valid: false };
+    if (claim.reservation !== undefined && claim.reservation.until > now && claim.reservation.sessionId !== sessionId) return { valid: false };
+    const thread = threadOf(grants[claim.grant]);
+    return thread === undefined ? { valid: true } : { valid: true, thread };
   }
 
   /**
@@ -252,16 +276,10 @@ export class ClaimStore {
   /**
    * Holds a code for one session while it shares the tabs: the expiry check and the hold are one serialized step,
    * so only one redemption can proceed. A code offered on the wrong route is refused and stays valid for its own.
-   * A T3 thread's code (`message`) needs `redeemer`: a proven thread must be the one the panel tied the code to, else
-   * it is refused and the code stays valid; an unproven redeemer gets the tabs with `approve` false. Finish it with
-   * `finish`, or give it back with `release`.
+   * A T3 thread's code (`message`) needs `redeemer`, whose thread must be the one the panel tied the code to, else it is
+   * refused and the code stays valid. Finish it with `finish`, or give it back with `release`.
    */
-  async reserve(
-    code: string,
-    route: ClaimRoute,
-    sessionId: string,
-    redeemer?: ClaimRedeemer,
-  ): Promise<{ token: string; tabs: ClaimTab[]; approve: boolean } | undefined> {
+  async reserve(code: string, route: ClaimRoute, sessionId: string, redeemer?: ClaimRedeemer): Promise<{ token: string; tabs: ClaimTab[] } | undefined> {
     return await this.mutate((state) => {
       if (!Object.hasOwn(state.claims, code)) return undefined;
       const claim = state.claims[code] as StoredClaim;
@@ -274,7 +292,7 @@ export class ClaimStore {
       const grant = state.grants[claim.grant];
       if (route === 'message') {
         if (redeemer === undefined) return undefined;
-        if ('thread' in redeemer && threadOf(grant) !== redeemer.thread) throw new Error(OTHER_THREAD_CLAIM);
+        if (threadOf(grant) !== redeemer.thread) throw new Error(OTHER_THREAD_CLAIM);
       }
       if (claim.reservation !== undefined && claim.reservation.until > now) {
         // Not "unknown": the daemon keeps a code it can retry, and this one may yet be released.
@@ -285,7 +303,7 @@ export class ClaimStore {
       if (addedSession) grant.sessionIds.push(sessionId);
       const token = crypto.randomUUID();
       claim.reservation = { token, sessionId, until: now + RESERVATION_MS, addedSession };
-      return { token, tabs: claim.tabs, approve: redeemer === undefined || 'thread' in redeemer };
+      return { token, tabs: claim.tabs };
     });
   }
 
@@ -429,7 +447,8 @@ function parseReservation(value: unknown): ClaimReservation | undefined {
 
 /**
  * Whether the daemon can prove which T3 thread a session runs for here: it does on Linux and macOS (`t3ThreadOfPeer`)
- * and nowhere else. When the browser cannot say, the answer is yes, so a T3 thread's code still needs a proven thread.
+ * and nowhere else, where the owner confirms it instead. When the browser cannot say, the answer is yes, so a T3
+ * thread's code still needs a proven thread.
  */
 async function canProveT3Threads(): Promise<boolean> {
   try {
@@ -440,20 +459,48 @@ async function canProveT3Threads(): Promise<boolean> {
   }
 }
 
-/** Who presents a T3 thread's code: the session's proven thread, or none where no thread can be proven. */
-async function messageRedeemer(sessions: SessionStore, sessionId: string): Promise<ClaimRedeemer> {
-  const thread = (await sessions.get(sessionId))?.t3ThreadId;
-  if (thread !== undefined && thread !== '') return { thread };
+/**
+ * Who presents a T3 thread's code: the thread the session runs for, as the daemon proved it or the owner confirmed it.
+ * Where no thread can be proven, a session with none makes the owner say, once, whether it is the thread the code was
+ * sent to (`confirm`): only for a code it could redeem now that the panel tied to a thread. Yes binds the session to
+ * that thread; No is remembered for the session, and the code stays valid for the thread. Waits, as a proven session
+ * does, up to ten seconds for the panel to tie the code.
+ */
+async function messageRedeemer(
+  claims: ClaimStore,
+  sessions: SessionStore,
+  sessionId: string,
+  code: string,
+  confirm: ConfirmThread | undefined,
+): Promise<ClaimRedeemer> {
+  const session = await sessions.get(sessionId);
+  const known = sessionThread(session);
+  if (known !== undefined) {
+    await claims.waitForThread(code);
+    return { thread: known };
+  }
   if (await canProveT3Threads()) throw new Error(UNPROVEN_CLAIM);
-  return { unproven: true };
+  await claims.waitForThread(code);
+  const target = await claims.threadOfCode(code, sessionId);
+  if (!target.valid) throw new Error(UNKNOWN_CLAIM);
+  if (target.thread === undefined) throw new Error(OTHER_THREAD_CLAIM);
+  if (session?.notT3Threads?.includes(target.thread) === true) throw new Error(NOT_THIS_THREAD);
+  if (confirm === undefined) throw new Error(UNPROVEN_CLAIM);
+  if ((await confirm(target.thread)) !== 'yes') {
+    await sessions.refuseThread(sessionId, target.thread);
+    throw new Error(NOT_THIS_THREAD);
+  }
+  await sessions.confirmThread(sessionId, target.thread);
+  return { thread: target.thread };
 }
 
 /**
  * Shares a claim's tabs with a session, then uses the code up. A tab still on the origin it showed when the owner
  * started the agent is shared with that origin approved, as a panel share is; a tab that moved since is shared
- * unapproved, so the session is asked again before it reads the new site. A T3 thread's code goes only to a session the
- * daemon proved runs in the thread it was sent to; where no thread can be proven, to any session, with no origin
- * approved. If anything fails, the shares are taken back and the code stays valid for another try until it expires.
+ * unapproved, so the session is asked again before it reads the new site. A T3 thread's code goes only to a session that
+ * runs in the thread it was sent to: one the daemon proved, or, where no thread can be proven, one the owner confirmed
+ * through `confirm` (`messageRedeemer`). If anything fails, the shares are taken back and the code stays valid for
+ * another try until it expires.
  */
 export async function claimTabs(
   claims: ClaimStore,
@@ -461,9 +508,9 @@ export async function claimTabs(
   sessionId: string,
   code: string,
   route: ClaimRoute = 'message',
+  confirm?: ConfirmThread,
 ): Promise<number[]> {
-  const redeemer = route === 'message' ? await messageRedeemer(sessions, sessionId) : undefined;
-  if (redeemer !== undefined && 'thread' in redeemer) await claims.waitForThread(code);
+  const redeemer = route === 'message' ? await messageRedeemer(claims, sessions, sessionId, code, confirm) : undefined;
   const reservation = await claims.reserve(code, route, sessionId, redeemer);
   if (reservation === undefined) throw new Error(UNKNOWN_CLAIM);
   let undos: ShareUndo[] = [];
@@ -473,7 +520,7 @@ export async function claimTabs(
       const tab = await chrome.tabs.get(claimed.tabId).catch(() => undefined);
       if (tab?.id === undefined) continue;
       const origin = originOf(tab.url ?? tab.pendingUrl ?? '');
-      targets.push(reservation.approve && origin !== undefined && origin === claimed.origin ? { tabId: tab.id, origin } : { tabId: tab.id });
+      targets.push(origin !== undefined && origin === claimed.origin ? { tabId: tab.id, origin } : { tabId: tab.id });
     }
     undos = await sessions.shareAll(sessionId, targets);
     const current = await claims.finish(code, reservation.token);

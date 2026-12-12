@@ -250,16 +250,16 @@ describe('Full access, as T3 confirms it for each request', () => {
     }
   });
 
-  it('gives no allowance to a session with no proven thread, even holding a code the panel bound (Windows)', async () => {
+  it('gives no allowance to a session with no proven thread that the owner said is not the thread (Windows)', async () => {
     threadModes.th1 = 'full-access';
     browser.platformOs = 'win';
     const { permissionPrompts, handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    await sessionStore.register(alice);
-    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
     await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
+    await sessionStore.register(alice);
+    await expect(claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message', async () => 'no')).rejects.toThrow('not the T3 thread');
     await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', alice, tab), permissionPrompts, alice.id);
-    // T3 was not even asked: nothing proves the session runs for a thread.
+    // T3 was not even asked: nothing ties the session to a thread.
     expect(modeAsks()).toEqual([]);
   });
 
@@ -430,20 +430,141 @@ describe("a T3 thread's code presented by another session (A2)", () => {
       browser.platformOs = 'win';
     });
 
-    it('shares the tab unapproved, with no Full access before or after the bind, and the owner is asked', async () => {
-      const { claimStore, sessionStore, claimTabs, permissionPrompts, handlePanelRequest, claim } = await codeForY(false);
-      await sessionStore.register(bob);
-      expect(await claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message')).toEqual([5]);
-      const shared = await sessionStore.get(bob.id);
-      expect(shared?.sharedTabIds).toEqual([5]);
-      expect(shared?.approvedOrigins).toEqual({});
-      await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'thY' });
-      expect(await claimStore.t3ThreadsOf(bob.id)).toBeUndefined();
-      await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', bob, tab), permissionPrompts, bob.id);
+    type Loaded = Awaited<ReturnType<typeof codeForY>>;
+
+    /** `who` presents `code` through the `tabs` tool, as the daemon passes it on; `signal` aborts when the daemon stops waiting. */
+    const present = (loaded: Loaded, who: ToolSession, code: string, signal?: AbortSignal) =>
+      loaded.handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: `claim-${who.id}`, method: 'session.claim', session: who, params: { code, route: 'message' } } as never, signal);
+
+    /** The question waiting in the panel, once it shows. */
+    async function waitingQuestion(loaded: Loaded) {
+      let confirms: Array<{ id: string; session: ToolSession; threadId: string }> = [];
+      await vi.waitFor(async () => {
+        confirms = ((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: typeof confirms }).confirms;
+        expect(confirms).toHaveLength(1);
+      });
+      return confirms[0] as (typeof confirms)[number];
+    }
+
+    const answer = async (loaded: Loaded, id: string, decision: 'yes' | 'no') => await loaded.handlePanelRequest({ type: 'panel.confirmThread', id, decision });
+
+    it('asks the owner in the panel, and on Yes binds the session to the thread: the tab approved and the thread\'s Full access', async () => {
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(bob);
+      const claimed = present(loaded, bob, loaded.claim.code);
+      const question = await waitingQuestion(loaded);
+      expect(question).toEqual({ id: expect.any(String), session: bob, threadId: 'thY' });
+      // Nothing waits as a permission prompt, and nothing went to the daemon, so no agent's chat was asked.
+      expect(loaded.permissionPrompts.list()).toEqual([]);
+      expect(daemon.sendPromptNotice).not.toHaveBeenCalled();
+      expect(await answer(loaded, question.id, 'yes')).toEqual({ ok: true });
+      await expect(claimed).resolves.toEqual({ shared: [5] });
+      expect(await loaded.sessionStore.hasApprovedOrigin(bob.id, 5, 'https://shop.test')).toBe(true);
+      expect((await loaded.sessionStore.get(bob.id))?.confirmedT3Thread).toBe('thY');
+      await expect(loaded.permissionPrompts.authorize('https://shop.test', 'act', bob, tab)).resolves.toBe('full-access');
+      expect(modeAsks()).toEqual(['thY']);
+      expect(((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: unknown[] }).confirms).toEqual([]);
+      // Remembered for the session: the thread's next code is redeemed without a question.
+      const next = (await loaded.handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
+      await loaded.handlePanelRequest({ type: 'panel.t3ClaimBind', code: next.code, threadId: 'thY' });
+      await expect(present(loaded, bob, next.code)).resolves.toEqual({ shared: [5] });
+    });
+
+    it('on No, refuses with a clear message, keeps the code for the thread, and does not ask about that session again', async () => {
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(bob);
+      await loaded.sessionStore.register(alice);
+      const claimed = present(loaded, bob, loaded.claim.code);
+      await answer(loaded, (await waitingQuestion(loaded)).id, 'no');
+      await expect(claimed).rejects.toThrow('The owner said this session is not the T3 thread this claim code was sent to');
+      const after = await loaded.sessionStore.get(bob.id);
+      expect(after?.sharedTabIds).toEqual([]);
+      expect(after?.approvedOrigins).toEqual({});
+      await expectPrompt(loaded.permissionPrompts.authorize('https://shop.test', 'act', bob, tab), loaded.permissionPrompts, bob.id);
       expect(modeAsks()).toEqual([]);
-      // The owner can still take the tab back from the thread's view.
-      await handlePanelRequest({ type: 'panel.agentRemoveTab', id: 't3:thY', tabId: 5 });
-      expect((await sessionStore.get(bob.id))?.sharedTabIds).toEqual([]);
+      await expect(present(loaded, bob, loaded.claim.code)).rejects.toThrow('The owner said this session is not');
+      expect(((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: unknown[] }).confirms).toEqual([]);
+      // The real thread still redeems the code.
+      const own = present(loaded, alice, loaded.claim.code);
+      await answer(loaded, (await waitingQuestion(loaded)).id, 'yes');
+      await expect(own).resolves.toEqual({ shared: [5] });
+    });
+
+    it('refuses when the question times out, keeps the code, and asks again on the next try', async () => {
+      await chrome.storage.local.set({ permissionTimeoutMs: 50 });
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(bob);
+      await expect(present(loaded, bob, loaded.claim.code)).rejects.toThrow('The owner did not confirm in time that this session is the T3 thread');
+      expect((await loaded.sessionStore.get(bob.id))?.sharedTabIds).toEqual([]);
+      expect(((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: unknown[] }).confirms).toEqual([]);
+      await chrome.storage.local.set({ permissionTimeoutMs: 60_000 });
+      const again = present(loaded, bob, loaded.claim.code);
+      await answer(loaded, (await waitingQuestion(loaded)).id, 'yes');
+      await expect(again).resolves.toEqual({ shared: [5] });
+    });
+
+    it('withdraws the question when the daemon stops waiting, or the session ends', async () => {
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(bob);
+      const stop = new AbortController();
+      const claimed = present(loaded, bob, loaded.claim.code, stop.signal);
+      await waitingQuestion(loaded);
+      stop.abort();
+      await expect(claimed).rejects.toThrow('the question to the owner was withdrawn');
+      const ended = present(loaded, bob, loaded.claim.code);
+      await waitingQuestion(loaded);
+      await loaded.handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'end', method: 'session.unregister', session: bob, params: {} } as never);
+      await expect(ended).rejects.toThrow('The session ended before the owner answered');
+      expect(((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: unknown[] }).confirms).toEqual([]);
+    });
+
+    it('asks again for a second session of the same thread, and confirms one session per thread', async () => {
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(alice);
+      await loaded.sessionStore.register(bob);
+      const first = present(loaded, alice, loaded.claim.code);
+      await answer(loaded, (await waitingQuestion(loaded)).id, 'yes');
+      await expect(first).resolves.toEqual({ shared: [5] });
+      const next = (await loaded.handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
+      await loaded.handlePanelRequest({ type: 'panel.t3ClaimBind', code: next.code, threadId: 'thY' });
+      const second = present(loaded, bob, next.code);
+      const question = await waitingQuestion(loaded);
+      expect(question.session).toEqual(bob);
+      await answer(loaded, question.id, 'yes');
+      await expect(second).resolves.toEqual({ shared: [5] });
+      expect((await loaded.sessionStore.get(bob.id))?.confirmedT3Thread).toBe('thY');
+      expect((await loaded.sessionStore.get(alice.id))?.confirmedT3Thread).toBeUndefined();
+      await expect(loaded.permissionPrompts.authorize('https://shop.test', 'act', bob, tab)).resolves.toBe('full-access');
+      await expectPrompt(loaded.permissionPrompts.authorize('https://shop.test', 'act', alice, tab), loaded.permissionPrompts, alice.id);
+    });
+
+    it('cannot be answered from the agent\'s chat, whatever the chat setting says', async () => {
+      // A new session each time: a No is remembered for the session.
+      for (const [setting, who] of [[undefined, bob], [true, alice]] as const) {
+        if (setting !== undefined) await chrome.storage.local.set({ 'prompts.answerInChat': setting });
+        const loaded = await codeForY(true);
+        await loaded.sessionStore.register(who);
+        const claimed = present(loaded, who, loaded.claim.code);
+        const question = await waitingQuestion(loaded);
+        for (const decision of ['allow-once', 'decline']) {
+          await expect(
+            loaded.handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'chat', method: 'prompt.decide', session: who, params: { promptId: question.id, decision } } as never),
+          ).rejects.toThrow('No such permission request for this session');
+        }
+        await expect(loaded.permissionPrompts.decide(question.id, 'allow-once')).rejects.toThrow('no longer waiting');
+        expect(daemon.sendPromptNotice).not.toHaveBeenCalled();
+        expect(await waitingQuestion(loaded)).toEqual(question);
+        await answer(loaded, question.id, 'no');
+        await expect(claimed).rejects.toThrow('not the T3 thread');
+      }
+    });
+
+    it('takes only yes or no from the panel', async () => {
+      const { handlePanelRequest } = await load();
+      for (const request of [{ type: 'panel.confirmThread', id: 'x', decision: 'allow-once' }, { type: 'panel.confirmThread', decision: 'yes' }, { type: 'panel.confirmThread', id: 'x' }]) {
+        await expect(handlePanelRequest(request as never)).rejects.toThrow('Invalid panel request');
+      }
+      await expect(handlePanelRequest({ type: 'panel.confirmThread', id: 'x', decision: 'yes' })).rejects.toThrow('no longer waiting');
     });
 
     it('still refuses a session proven to run for another thread', async () => {
@@ -455,15 +576,15 @@ describe("a T3 thread's code presented by another session (A2)", () => {
 });
 
 describe('withdrawing a claim', () => {
-  // Only a session with no proven thread, where none can be proven, can redeem a code no thread is bound to yet.
+  // Only a direct run's code can be redeemed before a conversation is bound to it: a T3 thread's needs its thread.
   it('deletes a grant no thread was bound to even after an agent redeemed it, and takes its tab back from that session', async () => {
-    browser.platformOs = 'win';
     const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
-    const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
+    const claim = { code: 'direct-code' };
+    await claimStore.issue(claim.code, [{ tabId: 5, origin: 'https://shop.test' }], { route: 'launch' });
     await sessionStore.register(alice);
-    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
+    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'launch');
     expect((await sessionStore.get(alice.id))?.sharedTabIds).toEqual([5]);
-    expect((await sessionStore.get(alice.id))?.approvedOrigins).toEqual({});
+    expect((await sessionStore.get(alice.id))?.approvedOrigins).toEqual({ '5': ['https://shop.test'] });
 
     expect(await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: claim.code })).toEqual({ ok: true });
     const after = await sessionStore.get(alice.id);
@@ -475,16 +596,18 @@ describe('withdrawing a claim', () => {
   });
 
   it('keeps a tab the same session also holds through another grant, and drops the tab only the withdrawn grant gave', async () => {
-    browser.platformOs = 'win';
     browser.addTab({ id: 6, url: 'https://shop.test/pay', title: 'Pay', groupId: -1 });
     const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
-    const first = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    const second = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    const other = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 6 })) as { code: string };
+    const first = { code: 'direct-first' };
+    const second = { code: 'direct-second' };
+    const other = { code: 'direct-other' };
+    await claimStore.issue(first.code, [{ tabId: 5 }], { route: 'launch' });
+    await claimStore.issue(second.code, [{ tabId: 5 }], { route: 'launch' });
+    await claimStore.issue(other.code, [{ tabId: 6 }], { route: 'launch' });
     await sessionStore.register(alice);
-    await claimTabs(claimStore, sessionStore, alice.id, first.code, 'message');
-    await claimTabs(claimStore, sessionStore, alice.id, second.code, 'message');
-    await claimTabs(claimStore, sessionStore, alice.id, other.code, 'message');
+    await claimTabs(claimStore, sessionStore, alice.id, first.code, 'launch');
+    await claimTabs(claimStore, sessionStore, alice.id, second.code, 'launch');
+    await claimTabs(claimStore, sessionStore, alice.id, other.code, 'launch');
     expect((await sessionStore.get(alice.id))?.sharedTabIds.sort()).toEqual([5, 6]);
 
     await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: first.code });
@@ -504,13 +627,12 @@ describe('withdrawing a claim', () => {
     expect(await claimStore.t3ThreadsOf(alice.id, 'th1')).toEqual(['th1']);
   });
 
-  it('takes the tabs back when starting the thread fails after the agent could have redeemed the code', async () => {
-    browser.platformOs = 'win';
+  it('takes the tabs back when starting a run fails after the agent could have redeemed the code', async () => {
     const { claimStore, sessionStore, claimTabs } = await load();
-    const grant = await claimStore.issue('code-x', [{ tabId: 5, origin: 'https://shop.test' }], { route: 'message' });
+    const grant = await claimStore.issue('code-x', [{ tabId: 5, origin: 'https://shop.test' }], { route: 'launch' });
     expect(grant).toBeTruthy();
     await sessionStore.register(alice);
-    await claimTabs(claimStore, sessionStore, alice.id, 'code-x', 'message');
+    await claimTabs(claimStore, sessionStore, alice.id, 'code-x', 'launch');
     expect(await claimStore.revoke('code-x')).toEqual([{ sessionId: alice.id, tabId: 5 }]);
     expect(await claimStore.revoke('code-x')).toEqual([]);
   });
@@ -688,11 +810,16 @@ describe('a group created collapsed for a session that turns out to be panel-sta
     return loaded;
   }
 
-  it('expands when a session with no proven thread redeems its claim (Windows)', async () => {
+  it('expands when a session with no proven thread redeems its claim once the owner confirms it (Windows)', async () => {
     browser.platformOs = 'win';
-    const { handlePanelRequest, handleRequest } = await collapsedSession();
+    const { handlePanelRequest, handleRequest, threadConfirms } = await collapsedSession();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    await handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'r', method: 'session.claim', session: alice, params: { code: claim.code, route: 'message' } } as never);
+    await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
+    expect(browser.groupUpdates).toEqual([]);
+    const claimed = handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'r', method: 'session.claim', session: alice, params: { code: claim.code, route: 'message' } } as never);
+    await vi.waitFor(() => expect(threadConfirms.list()).toHaveLength(1));
+    threadConfirms.decide(threadConfirms.list()[0]?.id ?? '', 'yes');
+    await claimed;
     expect(browser.groupUpdates).toEqual([{ groupId: 40, details: { collapsed: false } }]);
   });
 

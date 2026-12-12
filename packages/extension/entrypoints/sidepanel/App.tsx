@@ -7,9 +7,9 @@ import { ApprovalStack } from './Approval';
 import { approvalInline, QuestionCard, QueuedMessages, T3ApprovalCard, t3CardId, Timeline } from './Thread';
 import { Composer, dictateInto, OwnerUseChip, TabChip, ThreadModelPicker, useComposerAttachments, useElementPicks } from './Composer';
 import { useDictation } from './Dictation';
-import { askerName, Banner, bindClaim, directProviderName, TopBar, useCatalog, useNeedsOwner, useT3, withdrawClaim, type Screen } from './Frame';
+import { askerName, threadTitleOf, Banner, bindClaim, directProviderName, TopBar, useCatalog, useNeedsOwner, useT3, withdrawClaim, type Screen } from './Frame';
 import { NewThread } from './NewThread';
-import { promptCardId, PromptCards, secretCardId } from './PromptCards';
+import { ownerCardIds, promptCardId, PromptCards } from './PromptCards';
 import { ThreadList } from './ThreadList';
 import { errorText, panel } from './lib/api';
 import { projectName } from './lib/new-thread';
@@ -187,7 +187,7 @@ function ThreadScreen({ screen, live, state, onNav }: { screen: Extract<Screen, 
   const needsYou = useNeedsOwner(live, state);
   return (
     <ApprovalStack
-      order={[...live.prompts.map((prompt) => promptCardId(prompt.id)), ...live.secrets.map((request) => secretCardId(request.id)), ...(approval === undefined ? [] : [t3CardId(approval.requestId)])]}
+      order={[...ownerCardIds(live), ...(approval === undefined ? [] : [t3CardId(approval.requestId)])]}
       keys={live.prompts.map((prompt) => promptCardId(prompt.id))}
     >
     <div className="screen" data-thread-id={screen.id}>
@@ -220,7 +220,7 @@ function ThreadScreen({ screen, live, state, onNav }: { screen: Extract<Screen, 
         <Timeline view={view} approval={inline && approval?.entryId !== undefined && approvalCard !== undefined ? { entryId: approval.entryId, card: approvalCard } : undefined} />
       )}
       <div className="dock">
-        <PromptCards prompts={live.prompts} secrets={live.secrets} currentTabId={tab?.id} askerName={askerName(live, state)} onManageSites={() => onNav({ name: 'settings', tab: 'sites' })} />
+        <PromptCards prompts={live.prompts} secrets={live.secrets} confirms={live.confirms} threadTitle={threadTitleOf(state)} currentTabId={tab?.id} askerName={askerName(live, state)} onManageSites={() => onNav({ name: 'settings', tab: 'sites' })} />
         {inline ? null : approvalCard}
         {view?.question === undefined ? null : (
           <QuestionCard
