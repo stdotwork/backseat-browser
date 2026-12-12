@@ -38,6 +38,8 @@ Build before running the CLI:
 pnpm exec backseat-browser install
 pnpm exec backseat-browser install --claude --codex --browser chromium
 pnpm exec backseat-browser install --print
+pnpm exec backseat-browser status
+pnpm exec backseat-browser status --json
 pnpm exec backseat-browser uninstall
 pnpm exec backseat-browser uninstall --claude --codex
 pnpm exec backseat-browser daemon
@@ -46,6 +48,9 @@ pnpm exec backseat-browser native-host install --browser chrome
 pnpm exec backseat-browser native-host install --browser brave
 pnpm exec backseat-browser mcp
 ```
+
+`status` only reads: it prints `development build` as the version from a checkout, and what it checks is in
+[installing the helper](../internals/02_installing-the-helper.md#what-status-does).
 
 `setup` is what users run ([installing the helper](../internals/02_installing-the-helper.md)); from a checkout it
 refuses, because only the bundle can be copied. `install` registers `backseat-browser mcp` as a user-level stdio MCP

@@ -2,7 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { isSetupAgent, type SetupAgent } from '@backseat-browser/protocol';
+import { AGENTS_MD_TIP, isSetupAgent, type SetupAgent } from '@backseat-browser/protocol';
 
 import { helpFor } from './help.js';
 import { homeDirectoryOf } from './helper-layout.js';
@@ -23,6 +23,9 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       return;
     case 'setup':
       await runSetup(rest);
+      return;
+    case 'status':
+      await runStatus(rest);
       return;
     case 'install':
       await runAgentInstall(rest);
@@ -52,7 +55,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       process.stdout.write(`${HELPER_VERSION ?? 'development build'}\n`);
       return;
     default:
-      throw new UsageError('Usage: backseat-browser <setup|uninstall|daemon|native-host|mcp|version>   (developers also: install)\nRun `backseat-browser --help` for what each does.');
+      throw new UsageError('Usage: backseat-browser <setup|status|uninstall|daemon|native-host|mcp|version>   (developers also: install)\nRun `backseat-browser --help` for what each does.');
   }
 }
 
@@ -102,6 +105,21 @@ interface AgentInstallArguments {
   agents: Agent[] | undefined;
   browser: SupportedBrowser | undefined;
   print: boolean;
+}
+
+/** `backseat-browser status`: says what is installed and what is connected, and changes nothing. Exits 1 when the helper is not installed. */
+async function runStatus(args: string[]): Promise<void> {
+  const json = args.length === 1 && args[0] === '--json';
+  if (args.length > 0 && !json) throw new UsageError('Usage: backseat-browser status [--json]');
+  const [{ currentHost }, { collectStatus, statusLines }, { stateDirectory }] = await Promise.all([
+    import('./helper-layout.js'),
+    import('./status.js'),
+    import('./state.js'),
+  ]);
+  const report = await collectStatus({ host: currentHost(), stateDir: stateDirectory(), version: HELPER_VERSION });
+  if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  else for (const line of statusLines(report)) process.stdout.write(`${line}\n`);
+  if (!report.helper.installed) process.exitCode = 1;
 }
 
 async function runAgentInstall(args: string[]): Promise<void> {
@@ -252,6 +270,9 @@ async function runSetup(args: string[]): Promise<void> {
   if (!parsed.print && result.registrations.length > 0) {
     say('Done. Open the Backseat Browser side panel in your browser: it finds the helper by itself, with no reload.');
     if (!parsed.agents) say('Add your agents from the panel, or run this again without --no-agents.');
+    say('');
+    say("Optional: to have agents use your browser without being asked each time, add this line to their instructions (your global AGENTS.md or CLAUDE.md):");
+    say(`  ${AGENTS_MD_TIP}`);
   }
 }
 

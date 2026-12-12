@@ -1,5 +1,12 @@
 export const PROTOCOL_VERSION = 7 as const;
 /** Shown when the extension and the background program speak different protocol versions. It is also a WebSocket close reason, so at most 123 bytes. */
+/**
+ * A line the owner may add to their agents' own instructions (AGENTS.md, CLAUDE.md) so agents reach for these tools when
+ * a task needs the owner's browser without being told each time. `setup` prints it; the side panel offers to copy it.
+ */
+export const AGENTS_MD_TIP =
+  "Use Backseat Browser when a task needs the user's own browser: a site they are signed in to, a tab they have open, or when they ask for their browser.";
+
 export const PROTOCOL_MISMATCH = 'The Backseat Browser extension and helper are different versions.';
 /** The close reason and error text that say which side is behind. Each fits a WebSocket close reason. */
 export const HELPER_OUTDATED = 'The Backseat Browser helper is older than the extension.';
@@ -684,6 +691,8 @@ export interface ControlStatusResponse {
   ok: true;
   result: {
     browsers: BrowserStatus[];
+    /** Why the extension's last connection was refused (another protocol version), while that is still recent. Absent when none was. */
+    browserRefused?: string;
   };
 }
 

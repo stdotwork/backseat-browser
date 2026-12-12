@@ -9,6 +9,7 @@ Usage: backseat-browser <command> [options]
 
 Commands:
   setup         Install the helper for this user and link it to your browser (what \`npx backseat-browser@latest setup\` runs)
+  status        Say what is installed and what is connected: the helper, the background program, browsers and agents
   uninstall     Remove the helper, its browser link and its state
   daemon        Run the background program in the foreground (the browser starts it by itself)
   native-host   The browser link; the browser starts it
@@ -37,6 +38,19 @@ Options:
   -h, --help          Show this help.
 
 Exits 1 when no browser link was written.
+`,
+  status: `Usage: backseat-browser status [--json]
+
+Says what is installed and what is connected, one fact per line: the helper and its version, whether the background
+program is running and is the helper's version, how many browsers are connected, and for each agent found or added
+whether Backseat Browser is added and when a session from it last connected. Use it when an agent has no browser tools.
+It reads files and asks the running background program; it changes nothing, starts nothing and runs no agent.
+
+Options:
+  --json        Print the same as one JSON object, for bug reports and scripts.
+  -h, --help    Show this help.
+
+Exits 1 when the helper is not installed.
 `,
   uninstall: `Usage: backseat-browser uninstall [--<agent>]...
 
