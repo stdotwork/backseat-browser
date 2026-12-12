@@ -12,6 +12,12 @@ Nothing here publishes anything; publishing to a web store or npm needs the owne
 `packages/server/src/mcp.ts`. `scripts/check-versions.mjs [tag]` fails when they differ, or, given a tag, when any is
 not that version.
 
+The side panel compares the helper's version with the extension's (numeric parts, so a prerelease counts as its release) and
+tells the owner when the helper is older or newer ([the helper row](../internals/08_side-panel.md#the-helper-row)). Because
+the extension updates itself from the store and the helper does not update from npm, publish the extension first or
+together with the helper: while the store's review lags behind an npm release, an owner who ran the new `setup` sees "This
+extension is older than the helper" until the browser updates the extension.
+
 The protocol version is separate: see [protocol versions](../internals/01_architecture.md#protocol-versions).
 
 ## The release workflow

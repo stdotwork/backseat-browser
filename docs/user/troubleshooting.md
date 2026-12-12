@@ -38,6 +38,11 @@ If `setup` says it found no browser, name it with `--browser`.
 The two must speak the same protocol version, and the panel says which one is older. If it is the helper, run
 `setup` again; no reload is needed. If it is the extension, update or reload it on the browser's extensions page.
 
+A helper that is only one release behind still works, so the panel does not refuse it. Open **Settings → General →
+Connections** and look at the Helper row: it says "Running, version …", and when that version is older than the
+extension, it shows the command to run. When the helper is newer than the extension, it says to reload or update the
+extension. A development build or a helper from before this check shows no version and no note.
+
 ## After a rebuild, the panel closes or says it is still an old build
 
 The panel reloads the extension by itself once when its build differs from the extension's background worker. If it
@@ -110,7 +115,8 @@ screenshots, then let the agent try again. When part of the click had already re
 
 ## Which version do I have?
 
-`status` prints it. Or run the helper's launcher with `--version` (on Linux, `~/.local/share/backseat-browser/backseat-browser --version`; on Windows, `backseat-browser.cmd --version` in `%LOCALAPPDATA%\Backseat Browser`),
+The helper: the Helper row in **Settings → General → Connections** says "Running, version …", or `status` prints it. The extension:
+its version is on the browser's extensions page. You can also run the helper's launcher with `--version` (on Linux, `~/.local/share/backseat-browser/backseat-browser --version`; on Windows, `backseat-browser.cmd --version` in `%LOCALAPPDATA%\Backseat Browser`),
 or look at `install.json` in the [helper folder](./install.md#2-install-the-helper).
 
 Still stuck? [Open an issue](https://github.com/stdotwork/backseat-browser/issues/new/choose) with the browser, system,
