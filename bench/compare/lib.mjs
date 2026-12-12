@@ -53,6 +53,8 @@ export function imageSize(bytes) {
  * a tool would list and a model would trip over.
  */
 export async function launchChromium({ profileDir, env }) {
+  // Kept off the desktop session's bus and display, like the end-to-end browser (`browserEnv` in e2e/harness.mjs).
+  const { DBUS_SESSION_BUS_ADDRESS: _bus, DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...browserEnv } = env;
   const browser = spawn(
     chromium.executablePath(),
     [
@@ -68,7 +70,7 @@ export async function launchChromium({ profileDir, env }) {
       '--window-size=1600,1000',
       'about:blank',
     ],
-    { env, stdio: 'ignore' },
+    { env: browserEnv, stdio: 'ignore' },
   );
   const close = async () => {
     if (browser.exitCode !== null) return;

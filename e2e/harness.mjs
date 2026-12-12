@@ -68,8 +68,14 @@ function browserTemp() {
 }
 
 /** The environment of a browser the harness starts: the run's own, with the short temporary folder. */
+/**
+ * The test browser's environment: also without the desktop session's bus and display. Headless Chromium still sends
+ * `chrome.notifications` to the desktop's notification service over D-Bus, so without this every run showed the
+ * extension's notifications on the owner's screen (and that service could dismiss them before a check saw them).
+ */
 async function browserEnv(home) {
-  return { ...home.childEnv, TMPDIR: await browserTemp() };
+  const { DBUS_SESSION_BUS_ADDRESS: _bus, DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = home.childEnv;
+  return { ...env, TMPDIR: await browserTemp() };
 }
 
 /** Fails early when the extension has not been built. */
