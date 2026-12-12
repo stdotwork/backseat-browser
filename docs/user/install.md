@@ -155,7 +155,9 @@ On macOS the launcher is `backseat-browser` in the helper folder in the table ab
 are the installed `cli.js` (`%LOCALAPPDATA%\Backseat Browser\cli.js`, written out in full), `mcp`, `--agent` and the agent's id.
 
 Settings → General → Connections also has a "Use with any MCP client" row that copies this configuration for you,
-and an optional `AGENTS.md` tip you can paste into your agent's instructions.
+and an optional `AGENTS.md` tip you can paste into your agent's instructions; `setup` prints the same line when it
+finishes. Agents with it in their global instructions (`AGENTS.md`, `CLAUDE.md`) reach for your browser when a task needs
+it, without being told each time. Backseat Browser never writes it there itself.
 
 If your client has a tool timeout, set it above 310 seconds: that is how long Backseat Browser itself waits, including
 for your answer to a prompt. [Tools](./tools.md) lists what the agent gets.
