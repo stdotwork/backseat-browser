@@ -38,9 +38,11 @@ describe('findExecutable', () => {
   it.skipIf(process.platform === 'win32')('skips a file that is not executable', async () => {
     const bin = join(root, 'bin');
     await mkdir(bin);
-    await writeFile(join(bin, 'claude'), 'x');
-    await chmod(join(bin, 'claude'), 0o644);
-    expect(await findExecutable('claude', { PATH: bin, HOME: home })).toBeUndefined();
+    // A name no host has: after PATH the search also looks in system folders such as /usr/bin.
+    const name = 'backseat-browser-test-agent';
+    await writeFile(join(bin, name), 'x');
+    await chmod(join(bin, name), 0o644);
+    expect(await findExecutable(name, { PATH: bin, HOME: home })).toBeUndefined();
   });
 
   it('falls back to the usual folders under HOME', async () => {

@@ -27,9 +27,13 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** A `codex` that does what `codex mcp add|remove` does: it edits `$CODEX_HOME/config.toml`, else `~/.codex/config.toml`. */
+/**
+ * A `codex` that does what `codex mcp add|remove` does: it edits `$CODEX_HOME/config.toml`, else `~/.codex/config.toml`.
+ * It sets its own PATH for `mkdir`, `sed` and `mv`, so the tests' PATH can stay without the system folders.
+ */
 async function fakeCodex(): Promise<void> {
   const script = `#!/bin/sh
+PATH=/usr/bin:/bin
 dir="\${CODEX_HOME:-$HOME/.codex}"
 file="$dir/config.toml"
 [ "$1" = mcp ] || exit 2
@@ -50,7 +54,8 @@ esac
   await chmod(join(bin, 'codex'), 0o755);
 }
 
-const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...extra });
+// PATH is only the test's own folder: the system folders would find the host's real `codex` or `claude`.
+const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ HOME: home, PATH: bin, ...extra });
 const tables = (source: string): Record<string, Record<string, unknown>> => (parseToml(source).mcp_servers ?? {}) as Record<string, Record<string, unknown>>;
 
 describe('where the Codex config is', () => {
