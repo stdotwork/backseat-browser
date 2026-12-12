@@ -304,7 +304,8 @@ async function startAgent(request: AgentStartRequest): Promise<{ conversation: A
   const params = { via: request.via, message: request.message, claim, ...optionalFields(request), ...(request.images === undefined ? {} : { images: request.images }) };
   try {
     const started = await askDaemon('agents.start', params);
-    await claimStore.bindConversation(grant, started.conversation.id);
+    // A T3 thread's code goes only to a session proven to run in that thread, so the grant names it.
+    await claimStore.bindConversation(grant, started.conversation.id, request.via === 't3' ? started.conversation.threadId : undefined);
     return started;
   } catch (error) {
     await revokeClaim(claim);

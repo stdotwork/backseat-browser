@@ -154,7 +154,8 @@ describe('a claim for a T3 thread the panel launches itself', () => {
     expect(claim.note).toContain(`{"claim": "${claim.code}"}`);
     expect(claim.note.startsWith('\n\n[Backseat Browser] ')).toBe(true);
 
-    await sessionStore.register(alice);
+    await sessionStore.register(alice, 'th1');
+    await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
     expect(await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message')).toEqual([5]);
     expect((await sessionStore.get(alice.id))?.sharedTabIds).toEqual([5]);
     await expect(claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message')).rejects.toThrow('Unknown claim code');
@@ -171,7 +172,7 @@ describe('a claim for a T3 thread the panel launches itself', () => {
     const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim' })) as { code: string };
     expect(await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: claim.code })).toEqual({ ok: true });
-    await sessionStore.register(alice);
+    await sessionStore.register(alice, 'th1');
     await expect(claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message')).rejects.toThrow('Unknown claim code');
     await expect(handlePanelRequest({ type: 'panel.t3ClaimBind', code: 'never-issued', threadId: 't1' })).rejects.toThrow('Unknown claim code');
   });
@@ -200,13 +201,13 @@ describe('Full access, as T3 confirms it for each request', () => {
     await expect(authorize).rejects.toThrow('declined');
   }
 
-  /** A session that redeemed a code of a fresh claim, bound to `threadId` unless that is undefined. */
-  async function session(threadId: string | undefined, who: ToolSession = alice) {
+  /** A session the daemon proved runs for `threadId`, which redeemed the code of a fresh claim the panel bound to it. */
+  async function session(threadId: string, who: ToolSession = alice) {
     const loaded = await load();
     const claim = (await loaded.handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    await loaded.sessionStore.register(who);
+    await loaded.sessionStore.register(who, threadId);
+    await loaded.handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId });
     await loaded.claimTabs(loaded.claimStore, loaded.sessionStore, who.id, claim.code, 'message');
-    if (threadId !== undefined) await loaded.handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId });
     return { ...loaded, claim };
   }
 
@@ -249,26 +250,17 @@ describe('Full access, as T3 confirms it for each request', () => {
     }
   });
 
-  it('gives no allowance to a code redeemed before a thread was bound to it, and starts once it is bound', async () => {
+  it('gives no allowance to a session with no proven thread, even holding a code the panel bound (Windows)', async () => {
     threadModes.th1 = 'full-access';
-    const { permissionPrompts, handlePanelRequest, claim } = await session(undefined);
-    await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', alice, tab), permissionPrompts, alice.id);
-    // T3 was not even asked: nothing ties the session to a thread.
-    expect(modeAsks()).toEqual([]);
+    browser.platformOs = 'win';
+    const { permissionPrompts, handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
+    const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
+    await sessionStore.register(alice);
+    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
     await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
-    await expect(permissionPrompts.authorize('https://shop.test', 'open', alice, tab)).resolves.toBe('full-access');
-    expect(modeAsks()).toEqual(['th1']);
-  });
-
-  it('is not full access for a session holding one bound grant and one unbound grant', async () => {
-    threadModes.th1 = 'full-access';
-    const { permissionPrompts, handlePanelRequest, claimStore, sessionStore, claimTabs } = await session('th1');
-    await permissionPrompts.authorize('https://shop.test', 'act', alice, tab);
-    clock += 60_000;
-    const second = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    await claimTabs(claimStore, sessionStore, alice.id, second.code, 'message');
     await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', alice, tab), permissionPrompts, alice.id);
-    expect(await claimStore.t3ThreadsOf(alice.id)).toBeUndefined();
+    // T3 was not even asked: nothing proves the session runs for a thread.
+    expect(modeAsks()).toEqual([]);
   });
 
   it('is not full access for a session that also holds a direct run\'s grant', async () => {
@@ -277,7 +269,7 @@ describe('Full access, as T3 confirms it for each request', () => {
     const grant = await claimStore.issue('direct-code', [{ tabId: 5 }], { route: 'launch' });
     await claimStore.bindConversation(grant, 'conversation-1');
     await claimTabs(claimStore, sessionStore, alice.id, 'direct-code', 'launch');
-    expect(await claimStore.t3ThreadsOf(alice.id)).toBeUndefined();
+    expect(await claimStore.t3ThreadsOf(alice.id, 'th1')).toBeUndefined();
     await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', alice, tab), permissionPrompts, alice.id);
   });
 
@@ -286,9 +278,11 @@ describe('Full access, as T3 confirms it for each request', () => {
     threadModes.th2 = 'full-access';
     const { permissionPrompts, handlePanelRequest, claimStore, sessionStore, claimTabs } = await session('th1');
     const second = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
+    await handlePanelRequest({ type: 'panel.t3ClaimBind', code: second.code, threadId: 'th1' });
     await claimTabs(claimStore, sessionStore, alice.id, second.code, 'message');
+    // The panel ties the redeemed code to another thread: the session now needs that thread's Full access too.
     await handlePanelRequest({ type: 'panel.t3ClaimBind', code: second.code, threadId: 'th2' });
-    expect((await claimStore.t3ThreadsOf(alice.id))?.sort()).toEqual(['th1', 'th2']);
+    expect((await claimStore.t3ThreadsOf(alice.id, 'th1'))?.sort()).toEqual(['th1', 'th2']);
     await expect(permissionPrompts.authorize('https://shop.test', 'act', alice, tab)).resolves.toBe('full-access');
     clock += 60_000;
     threadModes.th2 = 'approval-required';
@@ -324,14 +318,152 @@ describe('Full access, as T3 confirms it for each request', () => {
   });
 });
 
+describe("a T3 thread's code presented by another session (A2)", () => {
+  const tab = { id: 5, title: 'Cart' };
+  let clock: number;
+
+  beforeEach(() => {
+    clock = 10_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    for (const key of Object.keys(threadModes)) delete threadModes[key];
+    threadModes.thY = 'full-access';
+    answerThreadModes();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function expectPrompt(authorize: Promise<unknown>, permissionPrompts: { list: () => unknown[]; cancelSession: (id: string) => void }, sessionId: string): Promise<void> {
+    await vi.waitFor(() => expect(permissionPrompts.list()).toHaveLength(1));
+    permissionPrompts.cancelSession(sessionId);
+    await expect(authorize).rejects.toThrow('declined');
+  }
+
+  /** The panel sends thread Y a message that shares tab 5; `bind` says whether it has tied the code to Y yet. */
+  async function codeForY(bind: boolean) {
+    const loaded = await load();
+    const claim = (await loaded.handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
+    if (bind) await loaded.handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'thY' });
+    return { ...loaded, claim };
+  }
+
+  it('as reported: a session with no proven thread tries Y\'s code, the panel binds it to Y, and the session gets no Full access and no approved tab', async () => {
+    const { claimStore, sessionStore, claimTabs, permissionPrompts, handlePanelRequest, claim } = await codeForY(false);
+    await sessionStore.register(bob);
+    await claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message').catch(() => undefined);
+    await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'thY' });
+    expect(await permissionPrompts.hasFullAccess(bob.id)).toBe(false);
+    expect((await sessionStore.get(bob.id))?.approvedOrigins).toEqual({});
+    await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', bob, tab), permissionPrompts, bob.id);
+  });
+
+  it('refuses a session with no proven thread, before and after the bind, and it inherits no Full access', async () => {
+    const loaded = await codeForY(false);
+    const { claimStore, sessionStore, claimTabs, permissionPrompts, handlePanelRequest, claim } = loaded;
+    await sessionStore.register(bob);
+    await expect(claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message')).rejects.toThrow('could not confirm');
+    await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'thY' });
+    await expect(claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message')).rejects.toThrow('could not confirm');
+    const after = await sessionStore.get(bob.id);
+    expect(after?.sharedTabIds).toEqual([]);
+    expect(after?.approvedOrigins).toEqual({});
+    expect(await claimStore.t3ThreadsOf(bob.id)).toBeUndefined();
+    await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', bob, tab), permissionPrompts, bob.id);
+    expect(modeAsks()).toEqual([]);
+  });
+
+  it('refuses a session proven to run for another thread, and leaves the code for Y', async () => {
+    const { claimStore, sessionStore, claimTabs, permissionPrompts, claim } = await codeForY(true);
+    await sessionStore.register(bob, 'thX');
+    await expect(claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message')).rejects.toThrow('another T3 thread');
+    expect((await sessionStore.get(bob.id))?.sharedTabIds).toEqual([]);
+    expect(await claimStore.t3ThreadsOf(bob.id, 'thX')).toEqual(['thX']);
+    await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', bob, tab), permissionPrompts, bob.id);
+    expect(modeAsks()).toEqual(['thX']);
+    // Y still redeems its own code.
+    await sessionStore.register(alice, 'thY');
+    expect(await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message')).toEqual([5]);
+  });
+
+  it('lets Y redeem its own code with the tab approved, and Y keeps Full access', async () => {
+    const { claimStore, sessionStore, claimTabs, permissionPrompts, claim } = await codeForY(true);
+    await sessionStore.register(alice, 'thY');
+    expect(await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message')).toEqual([5]);
+    expect(await sessionStore.hasApprovedOrigin(alice.id, 5, 'https://shop.test')).toBe(true);
+    expect(await claimStore.t3ThreadsOf(alice.id, 'thY')).toEqual(['thY']);
+    await expect(permissionPrompts.authorize('https://shop.test', 'act', alice, tab)).resolves.toBe('full-access');
+    await expect(claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message')).rejects.toThrow('Unknown claim code');
+  });
+
+  it('lets Y present its code before the panel has bound it, and waits for the bind', async () => {
+    vi.mocked(Date.now).mockRestore();
+    vi.mocked(performance.now).mockRestore();
+    const { claimStore, sessionStore, claimTabs, handlePanelRequest, claim } = await codeForY(false);
+    await sessionStore.register(alice, 'thY');
+    const redeemed = claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'thY' });
+    await expect(redeemed).resolves.toEqual([5]);
+    expect(await sessionStore.hasApprovedOrigin(alice.id, 5, 'https://shop.test')).toBe(true);
+  });
+
+  it('binds a code of a T3 thread started through the daemon to that thread', async () => {
+    const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
+    let code = '';
+    daemon.askDaemon.mockImplementation(async (method: string, params: { claim?: string }) => {
+      if (method !== 'agents.start') throw new Error(`unexpected ${method}`);
+      code = params.claim ?? '';
+      return { conversation: { id: 'conversation-1', via: 't3', threadId: 'thY', title: 'T', status: 'running', messages: [], updatedAt: 1 } };
+    });
+    await handlePanelRequest({ type: 'panel.agentStart', via: 't3', message: 'Read it', tabId: 5, project: '/work' });
+    expect(code).not.toBe('');
+    await sessionStore.register(bob, 'thX');
+    await expect(claimTabs(claimStore, sessionStore, bob.id, code, 'message')).rejects.toThrow('another T3 thread');
+    await sessionStore.register(alice, 'thY');
+    expect(await claimTabs(claimStore, sessionStore, alice.id, code, 'message')).toEqual([5]);
+  });
+
+  describe('where no thread can be proven (Windows)', () => {
+    beforeEach(() => {
+      browser.platformOs = 'win';
+    });
+
+    it('shares the tab unapproved, with no Full access before or after the bind, and the owner is asked', async () => {
+      const { claimStore, sessionStore, claimTabs, permissionPrompts, handlePanelRequest, claim } = await codeForY(false);
+      await sessionStore.register(bob);
+      expect(await claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message')).toEqual([5]);
+      const shared = await sessionStore.get(bob.id);
+      expect(shared?.sharedTabIds).toEqual([5]);
+      expect(shared?.approvedOrigins).toEqual({});
+      await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'thY' });
+      expect(await claimStore.t3ThreadsOf(bob.id)).toBeUndefined();
+      await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', bob, tab), permissionPrompts, bob.id);
+      expect(modeAsks()).toEqual([]);
+      // The owner can still take the tab back from the thread's view.
+      await handlePanelRequest({ type: 'panel.agentRemoveTab', id: 't3:thY', tabId: 5 });
+      expect((await sessionStore.get(bob.id))?.sharedTabIds).toEqual([]);
+    });
+
+    it('still refuses a session proven to run for another thread', async () => {
+      const { claimStore, sessionStore, claimTabs, claim } = await codeForY(true);
+      await sessionStore.register(bob, 'thX');
+      await expect(claimTabs(claimStore, sessionStore, bob.id, claim.code, 'message')).rejects.toThrow('another T3 thread');
+    });
+  });
+});
+
 describe('withdrawing a claim', () => {
+  // Only a session with no proven thread, where none can be proven, can redeem a code no thread is bound to yet.
   it('deletes a grant no thread was bound to even after an agent redeemed it, and takes its tab back from that session', async () => {
+    browser.platformOs = 'win';
     const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
     await sessionStore.register(alice);
     await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
     expect((await sessionStore.get(alice.id))?.sharedTabIds).toEqual([5]);
-    expect((await sessionStore.get(alice.id))?.approvedOrigins).toEqual({ '5': ['https://shop.test'] });
+    expect((await sessionStore.get(alice.id))?.approvedOrigins).toEqual({});
 
     expect(await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: claim.code })).toEqual({ ok: true });
     const after = await sessionStore.get(alice.id);
@@ -343,6 +475,7 @@ describe('withdrawing a claim', () => {
   });
 
   it('keeps a tab the same session also holds through another grant, and drops the tab only the withdrawn grant gave', async () => {
+    browser.platformOs = 'win';
     browser.addTab({ id: 6, url: 'https://shop.test/pay', title: 'Pay', groupId: -1 });
     const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
     const first = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
@@ -357,23 +490,22 @@ describe('withdrawing a claim', () => {
     await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: first.code });
     expect((await sessionStore.get(alice.id))?.sharedTabIds.sort()).toEqual([5, 6]);
     await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: other.code });
-    const after = await sessionStore.get(alice.id);
-    expect(after?.sharedTabIds).toEqual([5]);
-    expect(Object.keys(after?.approvedOrigins ?? {})).toEqual(['5']);
+    expect((await sessionStore.get(alice.id))?.sharedTabIds).toEqual([5]);
   });
 
   it('does nothing to a grant a thread is bound to', async () => {
     const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
-    await sessionStore.register(alice);
-    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
+    await sessionStore.register(alice, 'th1');
     await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
+    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
     await handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: claim.code });
     expect((await sessionStore.get(alice.id))?.sharedTabIds).toEqual([5]);
-    expect(await claimStore.t3ThreadsOf(alice.id)).toEqual(['th1']);
+    expect(await claimStore.t3ThreadsOf(alice.id, 'th1')).toEqual(['th1']);
   });
 
   it('takes the tabs back when starting the thread fails after the agent could have redeemed the code', async () => {
+    browser.platformOs = 'win';
     const { claimStore, sessionStore, claimTabs } = await load();
     const grant = await claimStore.issue('code-x', [{ tabId: 5, origin: 'https://shop.test' }], { route: 'message' });
     expect(grant).toBeTruthy();
@@ -388,9 +520,9 @@ describe('what full access let through', () => {
   it('lists the last twenty requests in panel.state and writes no site setting', async () => {
     const { handlePanelRequest, claimStore, sessionStore, claimTabs, siteStore } = await load();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim' })) as { code: string };
-    await sessionStore.register(alice);
-    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
+    await sessionStore.register(alice, 'th1');
     await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
+    await claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message');
     daemon.askDaemon.mockImplementation(async () => ({ runtimeMode: 'full-access' }));
     const { permissionPrompts } = await load();
     for (let index = 0; index < 25; index += 1) {
@@ -556,7 +688,8 @@ describe('a group created collapsed for a session that turns out to be panel-sta
     return loaded;
   }
 
-  it('expands when the session redeems its claim', async () => {
+  it('expands when a session with no proven thread redeems its claim (Windows)', async () => {
+    browser.platformOs = 'win';
     const { handlePanelRequest, handleRequest } = await collapsedSession();
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
     await handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'r', method: 'session.claim', session: alice, params: { code: claim.code, route: 'message' } } as never);
@@ -575,7 +708,7 @@ describe('a group created collapsed for a session that turns out to be panel-sta
   });
 
   it('is not expanded by a claim that fails', async () => {
-    const { handleRequest } = await collapsedSession();
+    const { handleRequest } = await collapsedSession('th1');
     await expect(
       handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'r', method: 'session.claim', session: alice, params: { code: 'never-issued-code-0001', route: 'message' } } as never),
     ).rejects.toThrow('Unknown claim code');

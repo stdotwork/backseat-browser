@@ -72,8 +72,8 @@ panel): its group is created collapsed with its first tab, one chip in the owner
 never collapses it again, so a group the owner expanded stays open.
 
 A session taken for self-started whose claim arrives after its first tab (a panel-launched T3 agent that opened a tab
-before claiming, or a thread that could not be proven, off Linux) has its group expanded once, when it redeems the
-code or when the panel binds the code to its proven thread (`expandStartedCollapsedGroup`). Only a group Backseat
+before claiming, or, where no thread can be proven, as on Windows, a panel-launched thread's agent) has its group
+expanded once, when it redeems the code or when the panel binds the code to its proven thread (`expandStartedCollapsedGroup`). Only a group Backseat
 Browser created collapsed is expanded that way; the owner's own groups are never collapsed or expanded.
 
 The tabs open in the background either way, and act, screenshots and scrolling work in a collapsed group's tab as in

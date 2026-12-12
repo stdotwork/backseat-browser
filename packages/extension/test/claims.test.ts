@@ -8,10 +8,16 @@ const browser = new FakeBrowser();
 /** Set by a test to make one storage write fail; it sees the keys being written. */
 let failWrite: ((keys: string[]) => boolean) | undefined;
 
-/** Redeems a code without sharing anything, for tests of the store alone. */
-async function redeem(claims: ClaimStore, code: string, route: 'launch' | 'message' = 'message'): Promise<unknown> {
-  const reservation = await claims.reserve(code, route, 's');
+/** Redeems a code without sharing anything, for tests of the store alone; a T3 thread's code as a session with no proven thread. */
+async function redeem(claims: ClaimStore, code: string, route: 'launch' | 'message' = 'message', sessionId = 's'): Promise<unknown> {
+  const reservation = await claims.reserve(code, route, sessionId, route === 'message' ? { unproven: true } : undefined);
   return reservation === undefined ? undefined : await claims.finish(code, reservation.token);
+}
+
+/** Issues a T3 thread's code that the panel has tied to thread `th`, as the sessions below are proven to run in. */
+async function issueForThread(claims: ClaimStore, code: string, tabs: Array<{ tabId: number; origin?: string }>): Promise<void> {
+  const grant = await claims.issue(code, tabs);
+  await claims.bindConversation(grant, 't3:th');
 }
 
 beforeEach(() => {
@@ -64,14 +70,12 @@ describe('ClaimStore', () => {
 });
 
 describe('the T3 threads a session needs Full access from', () => {
+  /** A session `sess` holding one grant, bound to `conversationId` if given, as the store records it. */
   const held = async (conversationId?: string): Promise<ClaimStore> => {
-    browser.addTab({ id: 1, url: 'https://a.test/page' });
-    const sessions = new SessionStore();
-    await sessions.register({ id: 'sess', name: 'Sess' });
     const claims = new ClaimStore();
     const grant = await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
     if (conversationId !== undefined) await claims.bindConversation(grant, conversationId);
-    await claimTabs(claims, sessions, 'sess', 'code');
+    expect(await redeem(claims, 'code', 'message', 'sess')).toBeDefined();
     return claims;
   };
 
@@ -84,6 +88,12 @@ describe('the T3 threads a session needs Full access from', () => {
   it('needs the proven thread and every thread a grant is bound to', async () => {
     const claims = await held('t3:th-b');
     expect((await claims.t3ThreadsOf('sess', 'th-a'))?.sort()).toEqual(['th-a', 'th-b']);
+  });
+
+  it('is nothing without a proven thread, whatever thread a grant the session holds is bound to', async () => {
+    const claims = await held('t3:th-b');
+    expect(await claims.t3ThreadsOf('sess')).toBeUndefined();
+    expect(await claims.t3ThreadsOf('sess', '')).toBeUndefined();
   });
 
   it('lets a proven thread hold a code not bound yet, which alone never counts', async () => {
@@ -101,14 +111,14 @@ describe('the T3 threads a session needs Full access from', () => {
 describe('claimTabs', () => {
   async function setup(): Promise<{ claims: ClaimStore; sessions: SessionStore }> {
     const sessions = new SessionStore();
-    await sessions.register({ id: 'sess', name: 'Sess' });
+    await sessions.register({ id: 'sess', name: 'Sess' }, 'th');
     return { claims: new ClaimStore(), sessions };
   }
 
   it('shares a tab still on its recorded origin with that origin approved', async () => {
     browser.addTab({ id: 1, url: 'https://a.test/page' });
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
     expect(await claimTabs(claims, sessions, 'sess', 'code')).toEqual([1]);
     const session = await sessions.get('sess');
     expect(session?.sharedTabIds).toEqual([1]);
@@ -118,7 +128,7 @@ describe('claimTabs', () => {
   it('shares a tab that moved to another origin without approving it', async () => {
     browser.addTab({ id: 1, url: 'https://elsewhere.test/' });
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
     expect(await claimTabs(claims, sessions, 'sess', 'code')).toEqual([1]);
     expect((await sessions.get('sess'))?.sharedTabIds).toEqual([1]);
     expect(await sessions.hasApprovedOrigin('sess', 1, 'https://elsewhere.test')).toBe(false);
@@ -128,7 +138,7 @@ describe('claimTabs', () => {
   it('shares a tab recorded without an origin unapproved', async () => {
     browser.addTab({ id: 1, url: 'https://a.test/' });
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1 }]);
+    await issueForThread(claims, 'code', [{ tabId: 1 }]);
     await claimTabs(claims, sessions, 'sess', 'code');
     expect(await sessions.hasApprovedOrigin('sess', 1, 'https://a.test')).toBe(false);
   });
@@ -136,9 +146,67 @@ describe('claimTabs', () => {
   it('skips a closed tab and still shares the others', async () => {
     browser.addTab({ id: 2, url: 'https://a.test/' });
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }, { tabId: 2, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }, { tabId: 2, origin: 'https://a.test' }]);
     expect(await claimTabs(claims, sessions, 'sess', 'code')).toEqual([2]);
     expect((await sessions.get('sess'))?.sharedTabIds).toEqual([2]);
+  });
+
+  it('waits up to ten seconds for the panel to tie a T3 thread\'s code to a thread, then refuses it and keeps the code', async () => {
+    browser.addTab({ id: 1, url: 'https://a.test/page' });
+    const { claims, sessions } = await setup();
+    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      let settled = false;
+      const refused = claimTabs(claims, sessions, 'sess', 'code').catch((error: Error) => error).finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(9_800);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(((await refused) as Error).message).toMatch('another T3 thread');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await sessions.get('sess'))?.sharedTabIds).toEqual([]);
+    expect(await claims.bindByCode('code', 't3:th')).toBe(true);
+    expect(await claimTabs(claims, sessions, 'sess', 'code')).toEqual([1]);
+  });
+
+  it('refuses a T3 thread\'s code to a session with no proven thread where threads can be proven, and keeps the code', async () => {
+    browser.addTab({ id: 1, url: 'https://a.test/page' });
+    const { claims, sessions } = await setup();
+    await sessions.register({ id: 'unproven', name: 'Unproven' });
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
+    for (const os of ['linux', 'mac']) {
+      browser.platformOs = os;
+      await expect(claimTabs(claims, sessions, 'unproven', 'code')).rejects.toThrow('could not confirm');
+    }
+    expect((await sessions.get('unproven'))?.sharedTabIds).toEqual([]);
+    expect(await claimTabs(claims, sessions, 'sess', 'code')).toEqual([1]);
+  });
+
+  it('counts a platform the browser cannot name as one where threads can be proven', async () => {
+    browser.addTab({ id: 1, url: 'https://a.test/page' });
+    const { claims, sessions } = await setup();
+    await sessions.register({ id: 'unproven', name: 'Unproven' });
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
+    (chrome.runtime as unknown as { getPlatformInfo: () => Promise<never> }).getPlatformInfo = async () => {
+      throw new Error('no platform');
+    };
+    await expect(claimTabs(claims, sessions, 'unproven', 'code')).rejects.toThrow('could not confirm');
+  });
+
+  it('shares a T3 thread\'s tabs unapproved with a session with no proven thread where none can be proven', async () => {
+    browser.addTab({ id: 1, url: 'https://a.test/page' });
+    browser.platformOs = 'win';
+    const { claims, sessions } = await setup();
+    await sessions.register({ id: 'unproven', name: 'Unproven' });
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
+    expect(await claimTabs(claims, sessions, 'unproven', 'code')).toEqual([1]);
+    expect((await sessions.get('unproven'))?.sharedTabIds).toEqual([1]);
+    expect(await sessions.hasApprovedOrigin('unproven', 1, 'https://a.test')).toBe(false);
+    expect(await claims.t3ThreadsOf('unproven')).toBeUndefined();
   });
 
   it('throws for an unknown code and shares nothing', async () => {
@@ -158,14 +226,14 @@ describe('single-use claim codes', () => {
     browser.addTab({ id: 1, url: 'https://a.test/' });
     browser.addTab({ id: 2, url: 'https://b.test/' });
     const sessions = new SessionStore();
-    await sessions.register({ id: 'sess', name: 'Sess' });
-    await sessions.register({ id: 'other', name: 'Other' });
+    await sessions.register({ id: 'sess', name: 'Sess' }, 'th');
+    await sessions.register({ id: 'other', name: 'Other' }, 'th');
     return { claims: new ClaimStore(), sessions };
   }
 
   it('refuses a second redemption of the same code', async () => {
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
     expect(await claimTabs(claims, sessions, 'sess', 'code')).toEqual([1]);
     await expect(claimTabs(claims, sessions, 'other', 'code')).rejects.toThrow('Unknown claim code');
     expect((await sessions.get('other'))?.sharedTabIds).toEqual([]);
@@ -173,7 +241,7 @@ describe('single-use claim codes', () => {
 
   it('does not share a tab again after the owner unshared it', async () => {
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
     await claimTabs(claims, sessions, 'sess', 'code');
     await sessions.unshare('sess', 1);
     await expect(claimTabs(claims, sessions, 'sess', 'code')).rejects.toThrow('Unknown claim code');
@@ -182,7 +250,7 @@ describe('single-use claim codes', () => {
 
   it('lets exactly one of two simultaneous redemptions through', async () => {
     const { claims, sessions } = await setup();
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
     const results = await Promise.allSettled([
       claimTabs(claims, sessions, 'sess', 'code'),
       claimTabs(claims, sessions, 'other', 'code'),
@@ -193,7 +261,7 @@ describe('single-use claim codes', () => {
   it('refuses a code that has expired', async () => {
     const { claims, sessions } = await setup();
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
-    await claims.issue('code', [{ tabId: 1, origin: 'https://a.test' }]);
+    await issueForThread(claims, 'code', [{ tabId: 1, origin: 'https://a.test' }]);
     vi.setSystemTime(1_000_000 + 10 * 60_000 + 1);
     await expect(claimTabs(claims, sessions, 'sess', 'code')).rejects.toThrow('Unknown claim code');
     expect((await sessions.get('sess'))?.sharedTabIds).toEqual([]);

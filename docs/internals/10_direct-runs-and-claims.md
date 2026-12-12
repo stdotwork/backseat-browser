@@ -61,7 +61,8 @@ extension issues a random claim code for those tabs (`claims.ts`, kept in `chrom
 only passes it on. A code works once: redeeming it reserves it for one session in a serialized step with the expiry
 check, shares all its tabs in one storage write, then deletes it. If that fails, the shares are taken back and the
 code can be tried again until it expires; a reservation whose worker stopped lapses after 30 seconds. A code works
-only by the route it was issued for, so a direct run's code is refused through the `tabs` tool.
+only by the route it was issued for, so a direct run's code is refused through the `tabs` tool, and a T3 thread's
+code goes only to a session that runs in that thread ([a T3 thread's code](#a-t3-threads-code)).
 
 ### A direct run's code
 
@@ -89,9 +90,35 @@ Elsewhere the checks are unchanged.
 ### A T3 thread's code
 
 A T3 thread's agent starts its MCP servers from its own config, so the code has to be in its first message, in a line
-asking it to call `tabs` with `{"claim": "<code>"}`. That message stays in T3's stored transcript. The code there is
-harmless once used, and it expires after 10 minutes if it is not. If the provider restarts, the new session has no
-tabs until the owner shares one from the Threads screen.
+asking it to call `tabs` with `{"claim": "<code>"}`. That message stays in T3's stored transcript, where another agent
+that can read T3's data may find the code before the thread uses it. So a code also names the thread it was sent to
+(`claimTabs` and `ClaimStore.reserve` in `claims.ts`):
+
+- **What ties a code to its thread.** The panel ties it right after T3 takes the message (`panel.t3ClaimBind`, kept as
+  the grant's conversation `t3:<thread>`); if that fails, the panel withdraws the code. A thread started through the
+  daemon's older CLI route is tied to the thread id `t3 thread start` printed. The code still works only once, only
+  through the `tabs` tool, and only for 10 minutes.
+- **Where threads can be proven (Linux and macOS).** Only a session the daemon proved runs in that same thread can
+  redeem the code (how a thread is proven is in [Full access](./09_t3-code.md#full-access)). If the panel has not tied
+  the code yet, the redemption waits up to 10 seconds for it. A session proven to run in another thread is refused
+  ("This claim code was sent to another T3 thread…"), and a session with no proven thread is refused before the code is
+  looked at ("…could not confirm that this session runs in that thread…"). A refused attempt leaves the code valid for
+  the thread.
+- **Where no thread can be proven (Windows, and any platform other than Linux and macOS, as
+  `chrome.runtime.getPlatformInfo` reports it).** A session with no proven thread may redeem the code, and gets its
+  tabs with none of their origins approved, so its first read or action on each asks the owner, and the prompt names
+  the session's MCP client, not the thread. It never gets the thread's Full access, which needs a proven thread. A
+  session proven to run in another thread is still refused. When the browser cannot say which platform it is on, the
+  Linux and macOS rule applies.
+
+Not covered: on Windows, a session that reads the code before the thread redeems it gets the tabs instead, and the
+thread then gets "Unknown claim code". The owner sees that session's own name on its prompts, and can take the tab
+back from the thread's view with Remove. A site the owner set to `read` or `allow` is not asked about for that
+session, as for any session that holds a tab of that site. On Linux and macOS, a program running as the owner that
+starts a process under T3's server with the thread's `T3CODE_THREAD_ID` passes as that thread, which is outside the
+[trust model](./06_secrets-and-redaction.md#trust-model).
+
+If the provider restarts, the new session has no tabs until the owner shares one from the Threads screen.
 
 ### In the panel
 
@@ -104,6 +131,7 @@ and any of its sessions still connected.
 ### What the claiming session gets
 
 The session that claims gets the tabs shared as the panel's "Share current tab" does: a tab still on the origin it
-showed at start is shared with that origin approved, and a tab that moved is shared unapproved. Every prompt, site
+showed at start is shared with that origin approved, and a tab that moved is shared unapproved. A session with no
+proven thread that redeems a T3 thread's code (only possible where no thread can be proven) gets every tab unapproved. Every prompt, site
 setting and check in [sessions and permissions](./07_sessions-and-permissions.md) still applies, and the owner can
 unshare from the Threads screen or the conversation's view. A code the extension did not issue is refused.

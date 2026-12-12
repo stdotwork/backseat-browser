@@ -130,14 +130,19 @@ is refused.
 
 It then checks side-panel sessions (`e2e/panel-sessions.mjs`) with fake `t3`, `claude` and `codex` commands
 (`e2e/fakes/`) first on the daemon's PATH, which record their arguments and drive the real `backseat-browser mcp`
-server: a T3 thread started with project, provider and model claims the owner's tab and reads it, is continued with
-`t3 thread send` and polled with `t3 thread show`; a made-up claim code and a used one are refused; T3 stopped and T3
+server. As T3's server does, the test process (recorded as the fake T3 server) starts each thread's agent with the
+thread's `T3CODE_THREAD_ID`, so the daemon proves the agent's session runs in that thread. A T3 thread started with
+project, provider and model claims the owner's tab and reads it, is continued with `t3 thread send` and polled with
+`t3 thread show`; a session with no proven thread is refused the thread's code, and a made-up code and a used one are
+refused to a session of the thread; T3 stopped and T3
 missing are reported; direct Claude Code and Codex runs start with their isolating flags, read the tab, and are
 resumed with the session id they printed and a new claim code; a direct run that opens a tab gets an expanded group,
-and a T3 thread's agent that opens a tab before it claims gets a collapsed one (the panel opened on that tab names it
-on the chip and lists the session under "Using the browser"), which opens when the claim arrives.
+and a T3 thread's agent that opens a tab before it claims gets a collapsed one (the panel opened on that tab opens that
+thread and lists the session under "Using the browser"), which opens when the claim arrives.
 
-Full access is confirmed with a fake T3 per request with no live panel, and an unbound claim, a lowered mode or a
+A thread's code goes only to the session proven to run in it: a session with no proven thread is refused, one proven
+to run in another thread waits for the panel to tie the code and is then refused, and neither is let through by the
+thread's Full access. Full access is confirmed with a fake T3 per request with no live panel, and a lowered mode or a
 stopped T3 prompts; a tab the owner unshares during a direct turn is not shared with the next turn, and neither is one
 removed between turns with the conversation's Remove button, and before that removal the thread's "I'm using this tab"
 marks the tab, its chip says "You're using this" (measured as the layout check measures the control, at 320, 360 and

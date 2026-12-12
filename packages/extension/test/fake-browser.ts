@@ -79,6 +79,8 @@ export class FakeBrowser {
   readonly sidePanelCalls: Array<{ method: 'setOptions' | 'open'; options: Record<string, unknown> }> = [];
   /** Every `chrome.windows.update`, in order. */
   readonly windowUpdates: Array<{ id: number; props: Record<string, unknown> }> = [];
+  /** What `chrome.runtime.getPlatformInfo` reports as the operating system. */
+  platformOs = 'linux';
   /** `chrome.notifications.clear` fails, as when the system's notification service does not answer. */
   failNotificationClear = false;
   /** `chrome.notifications.clear` answers false and leaves the notification, as when the system did not clear it. */
@@ -104,6 +106,7 @@ export class FakeBrowser {
     this.loadErrors.clear();
     this.windowFocused = true;
     this.windowState = 'normal';
+    this.platformOs = 'linux';
     this.noDefaultWindow = false;
     this.extraWindows.clear();
     this.lastFocusedWindowId = 1;
@@ -332,6 +335,7 @@ export class FakeBrowser {
       },
       runtime: {
         id: 'backseat-browser-test',
+        getPlatformInfo: async () => ({ os: this.platformOs, arch: 'x86-64', nacl_arch: 'x86-64' }),
         getURL: (path: string) => `chrome-extension://backseat-browser-test${path.startsWith('/') ? '' : '/'}${path}`,
         getContexts: async (filter: { contextTypes?: string[]; windowIds?: number[] }) =>
           filter.contextTypes !== undefined && !filter.contextTypes.includes('SIDE_PANEL')
