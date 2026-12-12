@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { access, chmod, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, chmod, lstat, mkdir, open, readFile, readdir, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -178,18 +179,73 @@ const runReg: RegistryRunner = async (args) => {
   await execFileAsync(windowsSystemExecutable('reg.exe'), args, { windowsHide: true });
 };
 
-/** Writes the manifests (and registry keys) in `plan`, pointing at `launcherPath`. Returns what it wrote. */
-export async function applyRegistrations(plan: readonly HostRegistration[], launcherPath: string, run: RegistryRunner = runReg): Promise<HostRegistration[]> {
+export interface ApplyOptions {
+  /** The user id that must own each manifest folder (POSIX). Defaults to this process's; tests pass another. */
+  uid?: number | undefined;
+  /** Called for each registration left out, with the reason; `setup` prints it on one line. */
+  skipped?(entry: HostRegistration, reason: string): void;
+}
+
+/** A manifest folder or file that must not be written: the reason is what `setup` prints. */
+class RefusedWrite extends Error {}
+
+/**
+ * Writes the manifest without following a link an attacker could have planted: the folder must be a real folder owned
+ * by the user (POSIX), the file is opened with `O_NOFOLLOW`, and its mode is set on the open handle, not by path.
+ */
+async function writeManifest(manifestPath: string, manifest: string, uid: number | undefined): Promise<void> {
+  const folder = directoryOf(manifestPath);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    const info = await lstat(folder);
+    if (info.isSymbolicLink()) throw new RefusedWrite(`${path.basename(folder)} is a symbolic link`);
+    if (uid !== undefined && info.uid !== uid) throw new RefusedWrite(`${path.basename(folder)} belongs to another user`);
+  }
+  let handle;
+  try {
+    handle = await open(manifestPath, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o644);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // `O_NOFOLLOW` on a link fails with ELOOP (EMLINK on FreeBSD).
+    if (code === 'ELOOP' || code === 'EMLINK') throw new RefusedWrite('the manifest file is a symbolic link');
+    throw error;
+  }
+  try {
+    await handle.writeFile(manifest);
+    await handle.chmod(0o644).catch(() => undefined);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Writes the manifests (and registry keys) in `plan`, pointing at `launcherPath`. Returns what it wrote. A profile that
+ * cannot be written (a link where a folder or file should be, a folder of another user, no permission) is reported
+ * through `options.skipped` and left out; the others are still written.
+ */
+export async function applyRegistrations(
+  plan: readonly HostRegistration[],
+  launcherPath: string,
+  run: RegistryRunner = runReg,
+  options: ApplyOptions = {},
+): Promise<HostRegistration[]> {
+  const { uid = process.getuid?.(), skipped } = options;
   const manifest = `${JSON.stringify(hostManifest(launcherPath), null, 2)}\n`;
   const written: HostRegistration[] = [];
-  const writtenManifests = new Set<string>();
+  const outcomes = new Map<string, string | undefined>();
   for (const entry of plan) {
-    if (!writtenManifests.has(entry.manifestPath)) {
-      await mkdir(directoryOf(entry.manifestPath), { recursive: true, mode: 0o700 });
-      await writeFile(entry.manifestPath, manifest, { mode: 0o644 });
-      await chmod(entry.manifestPath, 0o644).catch(() => undefined);
-      writtenManifests.add(entry.manifestPath);
+    if (!outcomes.has(entry.manifestPath)) {
+      try {
+        await writeManifest(entry.manifestPath, manifest, uid);
+        outcomes.set(entry.manifestPath, undefined);
+      } catch (error) {
+        const reason = error instanceof RefusedWrite ? error.message : `could not write it (${error instanceof Error ? error.message : String(error)})`;
+        outcomes.set(entry.manifestPath, reason);
+        skipped?.(entry, reason);
+        continue;
+      }
     }
+    if (outcomes.get(entry.manifestPath) !== undefined) continue;
     if (entry.kind === 'registry') await run(['add', entry.key, '/ve', '/t', 'REG_SZ', '/d', entry.manifestPath, '/f']);
     written.push(entry);
   }
@@ -345,25 +401,39 @@ export function userDataDirFromArguments(argv: readonly string[]): string | unde
   return undefined;
 }
 
+/** A process as the process list shows it: who owns it and its command line. */
+export interface RunningProcess {
+  uid: number;
+  argv: string[];
+}
+
 export interface ProcessDeps {
-  /** Linux: the command lines in /proc. */
-  readCommandLines(): Promise<string[][]>;
-  /** macOS: the output of `ps -axo args=`. */
+  /** The user id this program runs as; undefined where there is none, which trusts no process. */
+  uid: number | undefined;
+  /** Linux: every process in /proc with its owner. */
+  readCommandLines(): Promise<RunningProcess[]>;
+  /** macOS: the output of `ps -axo uid=,args=`, one process per line with its owner first. */
   psOutput(): Promise<string>;
 }
 
 export function realProcessDeps(): ProcessDeps {
   return {
+    uid: process.getuid?.(),
     readCommandLines: async () => {
-      const lines: string[][] = [];
+      const lines: RunningProcess[] = [];
       for (const entry of await readdir('/proc').catch(() => [] as string[])) {
         if (!/^\d+$/.test(entry)) continue;
+        // The owner of /proc/<pid> is the process's user. It is read before and after the command line, so a process
+        // number reused in between does not lend its command line to another owner.
+        const before = await stat(`/proc/${entry}`).then((info) => info.uid, () => undefined);
+        if (before === undefined) continue;
         const raw = await readFile(`/proc/${entry}/cmdline`, 'utf8').catch(() => '');
-        if (raw !== '') lines.push(raw.split('\0').filter((part, index, all) => part !== '' || index < all.length - 1));
+        const after = await stat(`/proc/${entry}`).then((info) => info.uid, () => undefined);
+        if (raw !== '' && after === before) lines.push({ uid: before, argv: raw.split('\0').filter((part, index, all) => part !== '' || index < all.length - 1) });
       }
       return lines;
     },
-    psOutput: async () => (await execFileAsync('ps', ['-axo', 'args='], { maxBuffer: 16 * 1024 * 1024 })).stdout,
+    psOutput: async () => (await execFileAsync('ps', ['-axo', 'uid=,args='], { maxBuffer: 16 * 1024 * 1024 })).stdout,
   };
 }
 
@@ -384,21 +454,26 @@ function isUnder(folder: string, root: string): boolean {
 
 /**
  * Profile folders of browsers running now with their own `--user-data-dir`. Such a browser reads native host manifests
- * from that folder only, so the usual one would leave the helper "not found" there. Browsers running headless and
- * profiles under a temporary folder are left out: they are test browsers, and nothing is written into them unless the
- * user names the folder. Windows reads its registry instead, so nothing is looked for there.
+ * from that folder only, so the usual one would leave the helper "not found" there. Only processes of the user running
+ * this program count (the program name is whatever the process that started it says, so another user could name a
+ * folder), and only an absolute folder (a relative one would resolve against this program's folder, not the browser's).
+ * Browsers running headless and profiles under a temporary folder are left out: they are test browsers, and nothing is
+ * written into them unless the user names the folder. Windows reads its registry instead, so nothing is looked for there.
  */
 export async function runningProfiles(host: Host, deps: ProcessDeps = realProcessDeps()): Promise<string[]> {
   const found = new Set<string>();
   try {
     if (host.platform === 'linux') {
-      for (const argv of await deps.readCommandLines()) {
+      for (const { uid, argv } of await deps.readCommandLines()) {
+        if (deps.uid === undefined || uid !== deps.uid) continue;
         const profile = userDataDirFromArguments(argv);
         if (profile !== undefined) found.add(profile);
       }
     } else if (host.platform === 'darwin') {
       for (const line of (await deps.psOutput()).split('\n')) {
-        const profile = userDataDirFromArguments(splitMacCommand(line));
+        const owned = /^\s*(\d+)\s+(.*)$/.exec(line);
+        if (owned === null || deps.uid === undefined || Number(owned[1]) !== deps.uid) continue;
+        const profile = userDataDirFromArguments(splitMacCommand(owned[2] ?? ''));
         if (profile !== undefined) found.add(profile);
       }
     }
@@ -406,7 +481,7 @@ export async function runningProfiles(host: Host, deps: ProcessDeps = realProces
     // No process list: the usual profile folders still get the helper.
   }
   const temporary = temporaryFolders(host);
-  return [...found].filter((profile) => !temporary.some((root) => isUnder(profile, root)));
+  return [...found].filter((profile) => path.posix.isAbsolute(profile) && !temporary.some((root) => isUnder(profile, root)));
 }
 
 /**
@@ -469,6 +544,8 @@ export interface InstallNativeHostOptions {
   cliPath: string;
   /** Profile folders of browsers running with their own `--user-data-dir`. */
   profiles?: readonly string[];
+  /** Called for each manifest left out, with the reason. */
+  skipped?: ApplyOptions['skipped'];
 }
 
 /** Installs the native host for these browsers, running `cliPath` with the running Node. For development from a checkout. Returns the manifests written. */
@@ -477,6 +554,6 @@ export async function installNativeHost(options: InstallNativeHostOptions): Prom
   await mkdir(layout.root, { recursive: true, mode: 0o700 });
   await writeFile(layout.hostLauncher, launcherScript(options.host, process.execPath, options.cliPath, 'host'), { mode: 0o755 });
   await chmod(layout.hostLauncher, 0o755).catch(() => undefined);
-  const written = await applyRegistrations(planRegistrations(options.browsers, options.host, options.profiles), layout.hostLauncher);
+  const written = await applyRegistrations(planRegistrations(options.browsers, options.host, options.profiles), layout.hostLauncher, undefined, options.skipped === undefined ? undefined : { skipped: options.skipped });
   return written.map((entry) => entry.manifestPath);
 }

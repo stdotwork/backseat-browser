@@ -165,7 +165,8 @@ async function runAgentInstall(args: string[]): Promise<void> {
     process.stdout.write(`${agentName(agent)}: registered backseat-browser in ${result.configPath} with ${action}\n`);
   }
   if (browsers.length > 0) {
-    const manifests = await installNativeHost({ browsers, host, cliPath, profiles: await installProfiles(browsers, host) });
+    const skipped = (entry: { manifestPath: string }, reason: string): void => void process.stderr.write(`Skipped the browser link: ${entry.manifestPath} (${reason})\n`);
+    const manifests = await installNativeHost({ browsers, host, cliPath, profiles: await installProfiles(browsers, host), skipped });
     for (const manifest of manifests) process.stdout.write(`Native host: installed ${manifest}\n`);
   }
   if (agents.length === 0 && browsers.length === 0) {
@@ -365,7 +366,11 @@ async function runInstall(args: string[]): Promise<void> {
   const { browsers, found } = await nativeHostBrowsers(browser, host);
   if (!found) process.stderr.write('No supported browser installation found; installing for Chromium. Use --browser to choose another.\n');
   const profiles = await runningProfiles(host);
-  for (const manifest of await installNativeHost({ browsers, host, cliPath: runningCliPath(), profiles })) process.stdout.write(`${manifest}\n`);
+  const skipped = (entry: { manifestPath: string }, reason: string): void => void process.stderr.write(`Skipped the browser link: ${entry.manifestPath} (${reason})\n`);
+  const written = await installNativeHost({ browsers, host, cliPath: runningCliPath(), profiles, skipped });
+  for (const manifest of written) process.stdout.write(`${manifest}\n`);
+  // As setup: with no browser link written the browser cannot find the helper.
+  if (written.length === 0) process.exitCode = 1;
 }
 
 /** The port the user asked for with --port or BACKSEAT_BROWSER_PORT, or undefined when neither was given. */

@@ -52,9 +52,18 @@ bundler):
   Vivaldi, Arc and Opera. Linux and macOS write `NativeMessagingHosts/com.backseatbrowser.native.json` in the browser's
   profile folder (Linux honours `XDG_CONFIG_HOME` and checks Snap/Flatpak profile folders when present), and also in the
   profile folder of a browser process running with its own `--user-data-dir`, which a browser reads instead of its usual
-  folder (`runningProfiles`: `/proc` on Linux, `ps` on macOS). Browsers running headless and profiles under a temporary
-  folder are test browsers and are skipped; `--user-data-dir <folder>` names a folder to serve whatever it is, running
-  or not. Windows checks both profile folders and standard install paths, and adds an HKCU key per distinct native-host
+  folder (`runningProfiles`: `/proc` on Linux, `ps` on macOS). Only a process of the user running `setup` counts
+  (the owner of `/proc/<pid>` on Linux, the `uid` column of `ps` on macOS), because a process's program name is
+  whatever the process that started it says, so another user's process could name a folder. A folder that is not an
+  absolute path is dropped, as it would resolve against `setup`'s own working folder. Browsers running headless and
+  profiles under a temporary folder are test browsers and are skipped; `--user-data-dir <folder>` names a folder to serve whatever it is, running
+  or not. A manifest is written only into a real `NativeMessagingHosts` folder (not a symbolic link) that belongs to the
+  user, and the file is opened without following a link, with its mode set on the open file. A profile where that does
+  not hold, or where the write fails (no permission, say), is left out with one line,
+  `Skipped the browser link: <manifest path> (<reason>)`, and the other profiles are still written; `setup` exits 1 only
+  when no browser link was written at all. A `NativeMessagingHosts` folder that is a link to somewhere else (a
+  dotfiles manager's, for instance) is therefore skipped too: replace the link with a folder or copy the manifest
+  yourself. Windows checks both profile folders and standard install paths, and adds an HKCU key per distinct native-host
   location (`Software\Google\Chrome\NativeMessagingHosts\com.backseatbrowser.native` for Chrome, Brave, Vivaldi, Arc and
   Opera — they inherit Chromium's `launch_context_win.cc` lookup and read Chrome's key on Windows —
   `Software\Chromium\...` for Chromium, and `Software\Microsoft\Edge\...` for Edge, through `reg.exe`) pointing at one
@@ -86,7 +95,9 @@ bundler):
 - `uninstall` (also from the installed `backseat-browser`) first removes every registration in `install.json` and the
   usual places and the native host launcher, so the browser can no longer start the helper, then stops the daemon,
   removes agent entries, the helper folder, stops a daemon that started in between, and removes the state folder; a
-  manifest that is not Backseat Browser's is left alone. With one or more client flags (`--claude`, `--codex`,
+  manifest that is not Backseat Browser's is left alone, and a manifest that is itself a link is removed as the link, never
+  its target (a linked `NativeMessagingHosts` folder is followed, but only a file of that name that is Backseat
+  Browser's manifest is removed from it). With one or more client flags (`--claude`, `--codex`,
   `--claude-desktop`, `--cursor`, `--windsurf`, `--vscode`, `--opencode`, `--gemini`, `--antigravity`, `--t3`) it removes only
   those entries and keeps the rest, which other clients and the browser still use.
 - With no browser link written, `setup` says how to name one (`--browser`, `--user-data-dir`) and exits 1. `--help`,
@@ -161,7 +172,8 @@ file read back; the theme editor's Cancel and Escape; an MCP server started from
 local page with the permission prompt docked in Settings and the password redacted; `act` typing with punctuation and
 `Meta+a` followed by Backspace or typing; `screenshot`; and `uninstall --vscode` and `uninstall`, which removed the
 helper folder, daemon, state, manifests and entries. `runningProfiles` and `splitMacCommand` were run on real `ps`
-output of a headed browser with a profile folder whose path has spaces, and `findBrowsers` on the real `/Applications`.
+output of a headed browser with a profile folder whose path has spaces (before `ps` was also asked for the user id: the
+`uid=,args=` form and the filter on it have only been run with injected output, not on macOS), and `findBrowsers` on the real `/Applications`.
 The T3 Code connection check (`confirmedFetch`, `darwinProcessView`, `t3ThreadOfPeer`) was run against real
 `/usr/sbin/lsof` and `/bin/ps` with a stand-in server process: it accepted the real owner and refused a wrong owner
 pid, a record newer than the process, a spoofed listener (nothing was sent to it), a forged or missing thread id and a
