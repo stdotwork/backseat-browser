@@ -157,7 +157,7 @@ label are plain text, so each name there is in a bidirectional isolate instead. 
 `plainName(group, 50)` (`tabChipName` in `lib/tab-chip.ts`): the group's title, which for an agent's group is built by
 `groupTitle` (the name cleaned and cut to 32 characters, in an isolate, then ` · ` and the id; see
 [sessions and permissions](07_sessions-and-permissions.md)), cleaned again, which drops that isolate, and cut to 50
-characters, then isolated again, since the chip's text has no `<bdi>`.
+characters, then each ` · ` part isolated again, since the chip's text has no `<bdi>`, so the id and the count keep their places.
 
 More holds the other answers with what each grants: for a browser prompt the lasting choice and Manage sites, for T3
 its own (such as Always allow this session and Cancel), with T3's warning on an answer shown as T3 shows it.

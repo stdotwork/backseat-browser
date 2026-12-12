@@ -225,8 +225,8 @@ describe('what a tab chip names', () => {
     expect(tabChipName(3, undefined, 'Cart')).toBe('Tab group · 3 tabs');
   });
 
-  it('puts the group title in an isolate, so right-to-left letters in an agent\'s name cannot reorder the count', () => {
-    // The title of an agent's group arrives with the isolate its builder put there; the chip cleans it and isolates it again.
-    expect(tabChipName(2, '\u2068bank.comא\u2069 · 1234abcd', 'Cart')).toBe('\u2068bank.comא · 1234abcd\u2069 · 2 tabs');
+  it('puts each part of the group title in its own isolate, so right-to-left letters in an agent\'s name cannot reorder the id or the count', () => {
+    // The title of an agent's group arrives with the isolate its builder put there; the chip cleans it and isolates each part again.
+    expect(tabChipName(2, '\u2068bank.comא\u2069 · 1234abcd', 'Cart')).toBe('\u2068bank.comא\u2069 · \u20681234abcd\u2069 · 2 tabs');
   });
 });
