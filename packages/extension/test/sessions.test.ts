@@ -47,6 +47,15 @@ describe('session tab ownership', () => {
     expect(groupTitle('short')).toBe('short');
     expect(groupTitle('x'.repeat(100))).toHaveLength(48);
   });
+
+  it('shows an agent\'s name in a title without blank fillers, reordering or hidden characters', () => {
+    // An older helper sends the name as the client chose it.
+    expect(groupTitle(`${'\u3164'.repeat(80)} · 1e2fb543`)).toBe('· 1e2fb543');
+    expect(groupTitle('\u202EClaude Code wants to read bank.com · 1e2fb543')).toBe('Claude Code wants to read bank.com · 1e2fb543');
+    expect(groupTitle('Zero\u200Bwidth · 1e2fb543')).toBe('Zerowidth · 1e2fb543');
+    // Cleaned first, then cut: the fillers do not use up the 50 characters.
+    expect(groupTitle(`${'\u3164'.repeat(60)}${'y'.repeat(60)}`)).toBe(`${'y'.repeat(47)}…`);
+  });
 });
 
 describe('which session a popup belongs to', () => {

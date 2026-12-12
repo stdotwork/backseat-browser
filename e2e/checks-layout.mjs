@@ -14,6 +14,9 @@
 //   differ from each other at one width and scheme: in height, in where their first and last ink sit, in their icons'
 //   size and stroke weight, in where the thread toggle's ink sits, or in where the breadcrumb's text sits,
 // by more than 1 px (0.25 px for stroke weights); and when
+// - a card whose agent chose its own name (`checkNamedCards`: blank fillers, a right-to-left override, an imitation of the
+//   card's own words, wide characters, a long act) does not read as expected, has its site outside the card or its ask
+//   line, under something, or scrolled out of view, shows the name on more than one line or is over `CARD_MAX` tall;
 // - the theme sheet does not open on the colour scheme in force, in the panel's own palette (see `themeSheetProblems`), or
 // - an approval card (a browser prompt or a T3 approval) is more than 160 px tall, its answers are not on one row of
 //   one-line buttons inside the card, or a card on the new-thread screen moves the hero or the composer or covers it; a
@@ -42,8 +45,7 @@ import { installInkSource } from './ink.mjs';
 const WIDTHS = [320, 360, 400];
 const SCHEMES = ['light', 'dark'];
 const TOLERANCE = 1;
-const CARD_MAX = 160;
-const ANSWER_HEIGHT = 28;
+const CARD_MAX = 160;const ANSWER_HEIGHT = 28;
 /**
  * The tallest the new-thread screen's setup card may be, and the Connect row. The card is tallest at 320 px with the test
  * build's install command, which wraps to five lines there (246 px measured); the product's command is one line.
@@ -721,13 +723,105 @@ async function checkPromptOverlay(page, shotsDir) {
 }
 
 /**
+ * Cards whose agent chose its own name, drawn from supplied state the way an older helper sends it (the raw name, up to 80
+ * characters): eighty blank Hangul fillers, a right-to-left override, a name that imitates the card's own words, a long
+ * name of wide characters, and a long name on an act that names a long batch. Each is drawn alone, at every width and
+ * scheme, and must read exactly as expected, with the site (the last words of the line) inside the card, in view,
+ * under nothing and in the ask line's own box, which does not scroll; the name takes one line at most.
+ */
+export const NAMED_CARDS = [
+  { name: `${'\u3164'.repeat(80)} · 1e2fb543`, tool: 'read', says: '“MCP client” wants to read evil.example' },
+  { name: '\u202Eelpmaxe.knab · 1e2fb543', tool: 'read', says: '“elpmaxe.knab” wants to read evil.example' },
+  { name: 'Claude Code wants to read bank.com. (see:\u202e · 1e2fb543', tool: 'open', says: '“Claude Code wants to read bank.…” wants to open evil.example' },
+  { name: `Zero\u200Bwidth\u2060 ${'\u3164'.repeat(60)} name · 1e2fb543`, tool: 'run_js', says: '“Zerowidth name” wants to run JavaScript on evil.example' },
+  { name: `${'漢'.repeat(80)} · 1e2fb543`, tool: 'read', says: `“${'漢'.repeat(31)}…” wants to read evil.example` },
+  { name: `${'W'.repeat(80)} · 1e2fb543`, tool: 'act', says: /^“W{31}…” wants to fill “Shipping address, the l…” and more on evil\.example$/ },
+  { name: 'claude-code · 1e2fb543', tool: 'read', says: 'Claude Code wants to read evil.example' },
+];
+
+export async function checkNamedCards(page, shotsDir) {
+  const failures = [];
+  let measured = 0;
+  let tallest = 0;
+  const tab = { id: 4242, title: 'Cable Shop – USB-C cables' };
+  const steps = [
+    { action: 'fill', target: { role: 'textbox', name: 'Shipping address, the line that holds the street' } },
+    { action: 'fill', target: { role: 'textbox', name: 'Shipping address, the line that holds the suburb' } },
+    { action: 'click', target: { role: 'button', name: 'Continue to payment and review the order' } },
+  ];
+  const render = async (pending) =>
+    await page.evaluate((next) => globalThis.__backseatBrowserRenderPanelState(next), { currentTab: { id: 4242, title: tab.title, url: 'http://127.0.0.1:41889/' }, pending, secrets: [], sites: [] });
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 760 });
+    for (const scheme of SCHEMES) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.mouse.move(width - 1, 759);
+      for (const [index, named] of NAMED_CARDS.entries()) {
+        const where = `named card ${index + 1} (${named.tool}) @${width} ${scheme}`;
+        await render([{ id: `named-${index}`, origin: 'https://evil.example', tool: named.tool, session: { id: `named-session-${index}`, name: named.name }, tab, ...(named.tool === 'act' ? { steps } : {}), ...(named.tool === 'open' ? { url: 'https://evil.example/' } : {}) }]);
+        await page.locator('.prompt-list .approval-card').first().waitFor();
+        await sleep(150);
+        const found = await page.evaluate(() => {
+          const card = document.querySelector('.prompt-list .approval-card');
+          const ask = card?.querySelector('.approval-ask');
+          const subject = ask?.querySelector('.approval-subject');
+          const who = ask?.querySelector('.approval-who');
+          if (card === null || ask === null || subject === null || subject === undefined) return null;
+          const box = card.getBoundingClientRect();
+          const askBox = ask.getBoundingClientRect();
+          const site = subject.getBoundingClientRect();
+          const middle = document.elementFromPoint(site.left + site.width / 2, site.top + site.height / 2);
+          return {
+            text: ask.textContent,
+            site: subject.textContent,
+            // The site's box inside the card's and the ask line's, with no scrolling in the ask line, and nothing over it.
+            inCard: site.left >= box.left - 0.5 && site.right <= box.right + 0.5 && site.top >= box.top - 0.5 && site.bottom <= box.bottom + 0.5,
+            inAsk: site.left >= askBox.left - 0.5 && site.right <= askBox.right + 0.5 && site.top >= askBox.top - 0.5 && site.bottom <= askBox.bottom + 0.5,
+            hidden: ask.scrollHeight - ask.clientHeight,
+            scrolls: getComputedStyle(ask).overflowY !== 'visible',
+            uncovered: middle !== null && subject.contains(middle),
+            // The name in front of the site, one line at most: not taller than the line, and above or left of the site.
+            nameLines: who === null ? 0 : Math.round(who.getBoundingClientRect().height / 20),
+            nameFirst: who === null || who.getBoundingClientRect().top <= site.top + 0.5,
+            height: Math.round(box.height * 10) / 10,
+          };
+        });
+        measured += 1;
+        if (found !== null) tallest = Math.max(tallest, found.height);
+        if (found === null) {
+          failures.push(`${where}: no ask line with a site`);
+          continue;
+        }
+        const says = typeof named.says === 'string' ? found.text === named.says : named.says.test(found.text ?? '');
+        if (!says) failures.push(`${where}: the ask line reads ${JSON.stringify(found.text)}, expected ${String(named.says)}`);
+        if (found.site !== 'evil.example') failures.push(`${where}: the site element reads ${JSON.stringify(found.site)}`);
+        if (!found.text?.endsWith(found.site ?? '?')) failures.push(`${where}: the site is not the last words of the line`);
+        if (!found.inCard) failures.push(`${where}: the site is outside the card`);
+        if (!found.inAsk) failures.push(`${where}: the site is outside the ask line's box`);
+        if (found.scrolls || found.hidden > 1) failures.push(`${where}: the ask line scrolls or hides ${found.hidden} px`);
+        if (!found.uncovered) failures.push(`${where}: something covers the site`);
+        if (found.nameLines > 1 || !found.nameFirst) failures.push(`${where}: the name takes ${found.nameLines} lines or stands after the site`);
+        if (found.height > CARD_MAX) failures.push(`${where}: the card is ${found.height} px tall, over ${CARD_MAX}`);
+        if (shotsDir !== undefined) await page.screenshot({ path: join(shotsDir, `layout-named-card-${index + 1}-${width}-${scheme}.png`), animations: 'disabled' });
+      }
+    }
+  }
+  await render([]);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  return { failures, measured, tallest };
+}
+
+/**
  * One set of cards on the new-thread screen: `prompts`, the three browser prompts below; `secrets`, two requests for a
  * value only the owner enters, one on this tab with a long field name and one on another tab.
  */
 async function checkOverlayScenario(page, shotsDir, scenario) {
   const failures = [];
   let measured = 0;
-  const session = { id: 'layout-session', name: 'Claude Code' };
+  // The name Claude Code reports for itself, which the panel shows bare as Claude Code; any other name is shown in “ ”,
+  // two characters longer (the named cards below).
+  const session = { id: 'layout-session', name: 'claude-code' };
   const tab = { id: 4242, title: 'Cable Shop – USB-C cables, braided and basic, every length in stock' };
   const pending = [
     // An act that names a long batch: the ask line must still show it, the site among it, within the card.
@@ -1102,6 +1196,11 @@ export async function checkLayout({ livePanel, serviceWorker, panelPage, screens
     promptCards = measured;
     assert(measured > 0, 'The layout check measured no prompt cards on the new-thread screen');
     failures.push(...found);
+    const named = await checkNamedCards(panelPage, shotsDir);
+    promptCards += named.measured;
+    assert(named.measured > 0, 'The layout check measured no cards with an agent-chosen name');
+    failures.push(...named.failures);
+    if (named.failures.length === 0) console.log(`Named cards: ${named.measured} cards with an agent-chosen name (blank fillers, a right-to-left override, an imitation of the card's words, wide characters, a long act) read as expected at ${WIDTHS.join('/')} px, light and dark, with the site in view inside the card; the tallest is ${named.tallest} px (limit ${CARD_MAX})`);
     await panelPage.evaluate((next) => globalThis.__backseatBrowserRenderPanelState(next), await panelRequest(serviceWorker, { type: 'panel.state' }));
   }
 

@@ -320,6 +320,9 @@ ul { list-style: none; margin: 0; padding: 0; }
 /* What is asked is never cut: a long command scrolls inside three lines, as T3's own detail scrolls. */
 .approval-ask { flex: 1; min-width: 0; max-height: 60px; overflow-y: auto; line-height: 20px; color: var(--fg); overflow-wrap: anywhere; white-space: pre-wrap; }
 .approval-ask strong { font-weight: 500; }
+/* A browser prompt's ask line starts with the agent's own name, so it never scrolls and the name takes one line at most (cut with …): the site, last in the line, is always in view. */
+.approval-ask.named { max-height: none; overflow: visible; }
+.approval-who { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
 /* Its own line height stays under the ask's 20 px, so a line that mixes it with the sans words is still 20 px tall. */
 code.approval-subject { font: 400 var(--text-xs)/1 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 .approval-goto { display: inline-flex; align-items: center; gap: 2px; flex: none; height: 18px; padding: 0 4px; border-radius: var(--radius-sm); color: var(--muted-fg); font-size: var(--text-xs); }

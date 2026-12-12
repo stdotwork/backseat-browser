@@ -11,6 +11,29 @@ browser it registered with (falling back to the latest connected browser only if
 requests on another socket, or with another id, are refused. Tabs a session opens go into its own Chromium tab group.
 It can list and use only tabs in that group or tabs the owner shares from the side panel.
 
+### A session's name
+
+A session is named by its MCP client, which picks the name itself (`clientInfo.name`), so the name is the client's own
+words and can say anything. The daemon cleans it once, when the session registers (`makeSessionName` and
+`visibleClientName` in `daemon-messages.ts`), as an element's name is cleaned (`cleanName` and `plainName` in
+`packages/protocol/src/act-words.ts`): it is one line, with the quote marks of every kind turned into `'`, and with
+every format character (the bidirectional marks, which reorder the words around them, and the zero-width ones) and every
+default-ignorable code point dropped, which includes the blank Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), line
+and paragraph separators and control characters. Runs of white space become one space. It is then cut to 32 characters
+(`AGENT_NAME_MAX`, counted in whole characters) with `…` in the last place, followed by ` · ` and the first 8
+letters and digits of the session id, and a name with nothing left is `MCP client`. That whole name is the title of the
+session's tab group, cleaned again and cut to 50 characters (`groupTitle` in `sessions.ts`).
+
+The panel cleans and cuts the name again wherever it shows one (`clientName` and `askerOf` in `approval-model.ts`),
+because an older helper sends it as the client chose it, up to 80 characters. A T3 thread's title, which the panel
+shows as the asker for a session that runs for the thread, is cleaned and cut the same way, and a title with nothing
+left falls back to the client's name. The panel's own mapping makes a few names from well-known client ids (`claude-code`
+is Claude Code, `codex-mcp-client` and `codex` are Codex, `t3code` is T3 Code); any other name, a thread's title and a
+client that sends the text `Claude Code` itself are not that client's, which is how the card tells them apart
+([approval cards](./08_side-panel.md#approval-cards)). The mapping goes by what the client reports, so a program that
+reports `claude-code` is shown as Claude Code: the name says what the client claims, not who it is
+([trust model](./06_secrets-and-redaction.md#trust-model)).
+
 A control connection needs no session for the `status` method, which lists the connected browsers and, while recent, why
 the extension's last connection was refused (`browserRefused`, the same text a tool call's error names). `backseat-browser
 status` asks that way, so it gets no session and records no agent connection.
@@ -181,14 +204,10 @@ characters is cut from its start, with a leading `…`, because a toast clips a 
 part that says whose site it is: `www.paypal.com.signin.secure.account.update.confirm.session.evil.example` reads
 `…unt.update.confirm.session.evil.example — Backseat Browser`. An IPv6 address (in brackets, at most 47 characters
 with a port) is shown whole, since its start is the network rather than a label. The agent's name is
-the MCP client's own words, up to 80 characters, so it is cleaned as an element's name is (`plainName` in
-`act-words.ts`: one line, no hidden or reordering characters, no quote marks), cut to 32 characters with an ellipsis and
-shown in “ ” as an element's name is, so a name that looks like a site or like the card's own words reads as a name: a
-client that names itself `paypal.com` reads `“paypal.com” wants to read`, and one that names itself
-`Claude Code wants to read bank.example. (see:` reads `“Claude Code wants to read bank.…” wants to read`, with the title
-still naming the real site. Only the name the panel's mapping makes from a well-known client id (`claude-code`,
-`codex-mcp-client`, `codex`, `t3code`: Claude Code, Codex, T3 Code) is shown bare; a client that sends the text
-`Claude Code` itself is quoted. Unlike the card, the notification has no full address and no tab title: the system keeps notifications in its own history (some setups
+the card's (`askerText`; [a session's name](#a-sessions-name), [approval cards](./08_side-panel.md#approval-cards)):
+cleaned, at most 32 characters and in “ ” unless the panel's own mapping made it, so a client that names itself
+`paypal.com` reads `“paypal.com” wants to read`, and one that names itself `Claude Code wants to read bank.example. (see:`
+reads `“Claude Code wants to read bank.…” wants to read`, with the title still naming the real site. Unlike the card, the notification has no full address and no tab title: the system keeps notifications in its own history (some setups
 mirror them to a phone), and an address can carry a token in its query and a title a mail subject. The agent is named by
 its MCP client (`clientName`); unlike the card, it is never a T3 thread's title, which only the panel knows. A request
 for a value names the field and the site; the value does not exist until the owner types it in the panel, and never

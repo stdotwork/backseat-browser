@@ -1,4 +1,4 @@
-import type { AgentImage } from '@backseat-browser/protocol';
+import { plainName, type AgentImage } from '@backseat-browser/protocol';
 import { Check, ChevronUp, FileText, Globe, Hand, Lock, MousePointerSquareDashed, Paperclip, PenLine, Plus, Search, ShieldCheck, ShieldOff, SquareDashedMousePointer, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -336,7 +336,7 @@ export function TabChip({
       </button>
     );
   }
-  const name = count > 1 ? `${group ?? 'Tab group'} · ${count} tabs` : title || 'Current tab';
+  const name = count > 1 ? `${plainName(group ?? '', 50) || 'Tab group'} · ${count} tabs` : title || 'Current tab';
   const hint = state === 'held' ? `"${title}" is shared with this thread` : count > 1 ? `Shared when you send:\n${(tabs ?? []).map((tab) => tab.title || 'Untitled').join('\n')}` : `"${title}" is shared when you send`;
   return (
     <span className={state === 'pending' && nextMessage === true ? 'tab-chip pending' : 'tab-chip'} title={hint}>

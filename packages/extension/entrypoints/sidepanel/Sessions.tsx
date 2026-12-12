@@ -38,22 +38,32 @@ export function ActiveSessions({ live, state, onOpen }: { live: LiveState; state
           const shared = tab !== undefined && session.sharedTabIds.includes(tab.id);
           const count = session.sharedTabIds.length;
           const thread = state.threads.find((entry) => entry.id === session.t3ThreadId);
-          const name = nameOf(session);
+          const name = nameOf(session).name;
           const tabs = count === 0 ? 'no tabs' : count === 1 ? '1 tab' : `${count} tabs`;
           const who = clientName(session.name);
           const meta = thread === undefined ? tabs : `${who} · ${tabs}`;
+          // The names are the agent's own: each in its own bidirectional isolate, so one cannot reorder what is around it.
+          const metaText = thread === undefined ? tabs : (
+            <>
+              <bdi>{who}</bdi> · {tabs}
+            </>
+          );
           return (
             <li key={session.id}>
               <span className="session-live" aria-hidden="true" />
               {thread === undefined ? (
                 <span className="session-text" title={`${name} · ${meta}`}>
-                  <strong>{name}</strong>
-                  <small>{meta}</small>
+                  <strong>
+                    <bdi>{name}</bdi>
+                  </strong>
+                  <small>{metaText}</small>
                 </span>
               ) : (
                 <button type="button" className="session-text" title={`${name} · ${meta}`} onClick={() => onOpen({ name: 'thread', id: thread.id, source: 't3' })}>
-                  <strong>{name}</strong>
-                  <small>{meta}</small>
+                  <strong>
+                    <bdi>{name}</bdi>
+                  </strong>
+                  <small>{metaText}</small>
                 </button>
               )}
               {shared || shareable ? (

@@ -66,11 +66,14 @@ export function summaryForSteps(value: unknown, steps: readonly ActStep[]): ActS
 /** Controls and line breaks (a newline, a tab, U+2028 and U+2029), which become a space. */
 const BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 /**
- * Format characters, which are dropped: the bidirectional marks, embeddings, overrides and isolates (U+200E, U+200F,
- * U+202A to U+202E, U+2066 to U+2069), which can reorder the words around them, the site's name included, and the
- * zero-width ones (U+200B to U+200D, U+2060, U+FEFF), which hide in a word.
+ * Format characters and default-ignorable code points, which are dropped: the bidirectional marks, embeddings,
+ * overrides and isolates (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), which can reorder the words around them,
+ * the site's name included; the zero-width ones (U+200B to U+200D, U+2060, U+FEFF), which hide in a word; and the
+ * default-ignorable ones that are not format characters, such as the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0),
+ * which draw as blank space a name can be padded with. Variation selectors are among them, so an emoji loses its
+ * presentation selector (U+FE0F), as it already loses its joiner (U+200D).
  */
-const FORMAT = /\p{Cf}/gu;
+const FORMAT = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 /**
  * Quote marks of every kind: the initial and final quotes (“ ” ‘ ’ « » ‹ › ‟ ‛), the low and straight ones („ ‚ " ＂ ＇)
  * and the CJK and ornamental ones. A name is shown inside “ ”, so one of its own could end the quotes and pass the rest
@@ -78,10 +81,22 @@ const FORMAT = /\p{Cf}/gu;
  */
 const QUOTES = /[\p{Pi}\p{Pf}"＂＇„‚〝〞〟❛❜❝❞❮❯「」『』﹁﹂﹃﹄]/gu;
 
-/** A page's own words, safe to show: one line, no hidden characters, no quote marks of its own, at most `NAME_MAX` characters. */
+/** Most characters of an agent's or session's name the panel and the notification show, in a card, a list or a title. */
+export const AGENT_NAME_MAX = 32;
+
+/** A name as `plainName` cleans it, whatever its length: one line, no hidden characters, no quote marks of its own. */
+export function cleanName(name: string): string {
+  return name.replace(FORMAT, '').replace(BREAKS, ' ').replace(QUOTES, "'").replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A name somebody else chose (a page's element, an MCP client, a thread), safe to show: one line, no hidden characters,
+ * no quote marks of its own, at most `max` characters (`NAME_MAX` by default), counted in whole characters, with an
+ * ellipsis in the last place of a cut name.
+ */
 export function plainName(name: string, max = NAME_MAX): string {
-  const text = name.replace(FORMAT, '').replace(BREAKS, ' ').replace(QUOTES, "'").replace(/\s+/g, ' ').trim();
-  return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+  const characters = [...cleanName(name)];
+  return characters.length <= max ? characters.join('') : `${characters.slice(0, max - 1).join('').trimEnd()}…`;
 }
 
 const NAMED_KEYS = new Set([

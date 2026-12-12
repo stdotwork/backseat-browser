@@ -4,7 +4,7 @@
  * (`ComposerPendingApprovalActions` in T3's web app): Decline and the primary answer on the row, every other answer
  * under More. A browser prompt's lasting choice is one of those others, so it is kept but never the dominant button.
  */
-import { actStepsText, fieldWords, type ActStepSummary } from '@backseat-browser/protocol';
+import { actStepsText, AGENT_NAME_MAX, fieldWords, plainName, type ActStepSummary } from '@backseat-browser/protocol';
 
 import type { PermissionDecision, PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
@@ -25,8 +25,11 @@ export interface ApprovalAction<D extends string = string> {
 }
 
 export interface ApprovalModel<D extends string = string> {
-  /** The one line saying what is asked. `subject` is the part set in mono: a site, a command or a path. */
-  ask: { who?: string; verb: string; subject: string; mono: boolean };
+  /**
+   * The one line saying what is asked. `subject` is the part set in mono: a site, a command or a path. `who` is the
+   * asker's name, already cleaned and short (see `Asker`); the card and the notification show it in “ ” unless `known`.
+   */
+  ask: { who?: string; known?: true; verb: string; subject: string; mono: boolean };
   /** A line under it: the address a prompt would load, or T3's reason. */
   detail?: { text: string; mono: boolean };
   /** The tab the ask is about, by its title: `“Title”`, or `in “Title”` under an address (the quotes the action's names use). */
@@ -49,15 +52,55 @@ const plainTitle = (text: string): string => plain(text.replace(/\p{Cf}/gu, ''))
 
 const CLIENT_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', t3code: 'T3 Code' };
 
+/**
+ * Who asks, for a card, a list or a notification. A plain string is a name somebody else chose (an MCP client, a T3
+ * thread), so it is cleaned, cut to `AGENT_NAME_MAX` characters and shown in “ ” like an element's name. Only a name
+ * this panel's own mapping made from a well-known client id is `known` and shown bare (`askerOf`); a client that sends
+ * the text `Claude Code` itself is not.
+ */
+export type Asker = string | { name: string; known?: true };
+
+/** What a name with nothing left after cleaning (a name of only blanks) is called, as the server calls it. */
+const UNNAMED = 'MCP client';
+
 /** The name a well-known MCP client's id maps to (`claude-code · 1e2fb543` is Claude Code), else undefined. */
 export function mappedClientName(sessionName: string): string | undefined {
   const client = sessionName.split(' · ')[0]?.trim() ?? sessionName;
   return Object.hasOwn(CLIENT_NAMES, client) ? CLIENT_NAMES[client] : undefined;
 }
 
-/** An MCP client's name for people: `claude-code · 1e2fb543` is Claude Code. */
+/** An MCP client's name for people, as a card or a list shows it: `claude-code · 1e2fb543` is Claude Code; any other is cleaned and cut (`Asker`). */
 export function clientName(sessionName: string): string {
-  return mappedClientName(sessionName) ?? sessionName.split(' · ')[0]?.trim() ?? sessionName;
+  return clientAsker(sessionName).name;
+}
+
+function clientAsker(sessionName: string): { name: string; known?: true } {
+  const mapped = mappedClientName(sessionName);
+  if (mapped !== undefined) return { name: mapped, known: true };
+  // The server cleans and cuts a name, but an older helper sends what the client chose: up to 80 characters of anything.
+  return { name: plainName(sessionName.split(' · ')[0] ?? sessionName, AGENT_NAME_MAX) || UNNAMED };
+}
+
+/**
+ * Who a card or a row names for a session: the title of the T3 thread it runs for when it has one (the thread's title
+ * is not known to be the agent's name, so it is shown in “ ” as any chosen name is), else the MCP client's name. A
+ * title with nothing left after cleaning is no name.
+ */
+export function askerOf(sessionName: string, threadTitle?: string): { name: string; known?: true } {
+  const title = threadTitle === undefined ? '' : plainName(threadTitle, AGENT_NAME_MAX);
+  return title === '' ? clientAsker(sessionName) : { name: title };
+}
+
+/** The asker's name as the card and the notification show it: in “ ” unless this panel's own mapping made it. */
+export function askerText(ask: Pick<ApprovalModel['ask'], 'who' | 'known'>): string {
+  if (ask.who === undefined || ask.who === '') return '';
+  return ask.known === true ? ask.who : `“${ask.who}”`;
+}
+
+/** The ask line's `who`, and whether it is a known client's, from whatever asker the caller has. */
+function whoOf(asker: Asker): { who: string; known?: true } {
+  const { name, known } = typeof asker === 'string' ? { name: asker, known: undefined } : asker;
+  return { who: plainName(name, AGENT_NAME_MAX) || UNNAMED, ...(known === true ? { known } : {}) };
 }
 
 const VERB: Record<PermissionPrompt['tool'], string> = {
@@ -103,7 +146,7 @@ const hostOf = (origin: string): string => {
  * A browser permission prompt: who asks, the verb and the site; then the address it would load, if any, and the tab it is
  * about by its title (a `goto`, `back`, `forward` or `reload` has both).
  */
-export function promptApproval(prompt: PermissionPrompt, asker: string): ApprovalModel<PermissionDecision> {
+export function promptApproval(prompt: PermissionPrompt, asker: Asker): ApprovalModel<PermissionDecision> {
   const choices = promptChoices(prompt.tool);
   const pick = (test: (decision: PermissionDecision) => boolean): ApprovalAction<PermissionDecision> => {
     const found = choices.find((choice) => test(choice.decision));
@@ -114,7 +157,7 @@ export function promptApproval(prompt: PermissionPrompt, asker: string): Approva
   const quoted = prompt.tab === undefined ? undefined : `“${plainTitle(prompt.tab.title) || '(untitled)'}”`;
   const tab = quoted === undefined ? undefined : address === undefined ? quoted : `in ${quoted}`;
   return {
-    ask: { who: plain(asker), verb: prompt.tool === 'act' ? actVerb(prompt.steps) : VERB[prompt.tool], subject: hostOf(prompt.origin), mono: true },
+    ask: { ...whoOf(asker), verb: prompt.tool === 'act' ? actVerb(prompt.steps) : VERB[prompt.tool], subject: hostOf(prompt.origin), mono: true },
     ...(address === undefined ? {} : { detail: { text: address, mono: true } }),
     ...(tab === undefined ? {} : { tab }),
     decline: pick((decision) => decision === 'decline'),
@@ -142,9 +185,9 @@ export type SecretDecision = 'fill' | 'decline';
  * A request for a value only the owner enters (`fill` with `secret`): who asks, the field as the agent's reads named it and
  * the site, then the tab by its title; Decline and Fill, nothing under More. The masked input is the card's own.
  */
-export function secretApproval(request: SecretRequest, asker: string): ApprovalModel<SecretDecision> {
+export function secretApproval(request: SecretRequest, asker: Asker): ApprovalModel<SecretDecision> {
   return {
-    ask: { who: plain(asker), verb: secretVerb(request), subject: hostOf(request.origin), mono: true },
+    ask: { ...whoOf(asker), verb: secretVerb(request), subject: hostOf(request.origin), mono: true },
     tab: `“${plainTitle(request.tab.title) || '(untitled)'}”`,
     decline: { decision: 'decline', label: 'Decline' },
     primary: { decision: 'fill', label: 'Fill' },

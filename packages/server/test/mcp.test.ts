@@ -14,6 +14,17 @@ describe('MCP sessions', () => {
     expect(makeSessionName('  bad\u0000  name  ', 'abc')).toBe('bad name · abc');
     expect(makeSessionName('', '')).toBe('MCP client · session');
   });
+
+  it('shows a name the client chose only as the card may: no blank fillers, no reordering or hidden characters, at most 32 characters', () => {
+    // Eighty Hangul fillers draw as blank space and pushed the site off the card; they leave nothing, so the fallback shows.
+    expect(makeSessionName('\u3164'.repeat(80), 'abc')).toBe('MCP client · abc');
+    expect(makeSessionName('\u202Eelpmaxe\u202C', 'abc')).toBe('elpmaxe · abc');
+    expect(makeSessionName('Zero\u200Bwidth\u2060 name', 'abc')).toBe('Zerowidth name · abc');
+    // A name that imitates the card's own words is cut short, so it cannot say more than a name.
+    expect(makeSessionName('Claude Code wants to read bank.com', '12345678-aaaa')).toBe('Claude Code wants to read bank.… · 12345678');
+    expect(makeSessionName('\u202EClaude Code wants to read bank.com. (see:\u3164\u3164', 'abc')).toBe('Claude Code wants to read bank.… · abc');
+    expect(makeSessionName('x'.repeat(80), 'abc')).toBe(`${'x'.repeat(31)}… · abc`);
+  });
 });
 
 describe('the tool list', () => {

@@ -1,4 +1,4 @@
-import type { TabInfo, ToolSession } from '@backseat-browser/protocol';
+import { cleanName, type TabInfo, type ToolSession } from '@backseat-browser/protocol';
 
 import { isOriginKey, restrictedPageReason } from './permissions';
 import { scrubReported } from './secret-text';
@@ -100,8 +100,10 @@ export function sessionColor(id: string): SessionColor {
   return COLORS[hash % COLORS.length] ?? 'blue';
 }
 
+/** A session's name as its tab group's title: cleaned as an element's name is (an older helper may send a name with hidden or reordering characters), then cut to 50 characters. */
 export function groupTitle(name: string): string {
-  return name.length <= 50 ? name : `${name.slice(0, 47)}…`;
+  const title = cleanName(name);
+  return title.length <= 50 ? title : `${title.slice(0, 47)}…`;
 }
 
 const SESSIONS_KEY = 'sessions';

@@ -86,6 +86,15 @@ describe('a notification for a prompt that waits', () => {
     expect(String(notification?.message)).not.toContain('\u202e');
   });
 
+  it('shows a name of blank fillers as a name, not as blank space', async () => {
+    const { permissionPrompts } = await load();
+    browser.windowFocused = false;
+    // An older helper sends a name as the client chose it: eighty Hangul fillers, then a right-to-left mark.
+    void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-blank', name: `${'\u3164'.repeat(80)}\u202e · 1e2fb543` }, cart).catch(() => undefined);
+    const [notification] = await shown(1);
+    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: '“MCP client” wants to read' });
+  });
+
   it('shows a short agent name in quotes, so it never reads as a site', async () => {
     const { permissionPrompts } = await load();
     browser.windowFocused = false;
