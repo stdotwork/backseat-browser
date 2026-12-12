@@ -52,10 +52,12 @@ new tab it opens, of a tab a link opened earlier that the form names as its targ
 change sends the form into (the reply header, a read and `tabs list` leave it out), and a page of 3,000 masked fields
 with 200 buttons named from them read in bounded time. It also clicks a button three times, in the top
 document and inside a same-origin frame, while another debugger client takes screenshots of the tab back to back with
-a device scale factor of 2: each click must land on the button once or fail in one line, as a click does when a
-capture begins or ends between its press and its release, and none may press the button at half its point. With that
-client's emulation holding a `scale` of 2, which halves injected input as a capture does while it lasts, a click in
-the top document and one in the frame must land. A click from that client, standing in for the owner's mouse, in the
+a device scale factor of 2, and again with one of 0.5, below the headless screen's 1: each click must land on the button
+once or fail in one line, as a click does when a capture begins or ends between its press and its release, and none may
+press the buttons at half and at twice its point. With that client's emulation holding a `scale` of 2, which halves
+injected input as a capture does while it lasts, a click in the top document and one in the frame must land; with it
+holding a `scale` of 0.5, which doubles injected input, each must land or fail in one line, and never press the button
+at twice its point. A click from that client, standing in for the owner's mouse, in the
 middle of the agent's click and after a dialog the agent's click opened must reach the page, and the agent's press
 must reach its button once. Beside a frame of another site (`localhost` against the test pages' `127.0.0.1`) that
 takes the focus back whenever it loses it, a `fill` and a `fill` the owner answers in the panel must reach their

@@ -158,20 +158,22 @@ const pages = (otherSite) => ({
   '/frame-alert': page('Frame alert', "<script>setTimeout(() => alert('FOREIGN-SECRET'), 50)</script>"),
   '/scroll': page('Scroll', '<div style="height:5000px">tall</div><p>end</p><script>addEventListener("wheel",()=>{window.wheels=(window.wheels||0)+1})</script>'),
   '/count': page('Count', '<button onclick="n.textContent=+n.textContent+1">Add</button><p id="n">0</p>'),
-  // The button sits where a click sent to it lands while another client's screenshot with a device scale factor of 2
-  // halves injected input (bug: the click pressed the button at half the point and was reported as done). `moved` is
-  // where the last mouse move arrived, so a check can see the halving from the other client's own move.
+  // "Delete everything" sits where a click sent to "Add one" lands while another client's screenshot with a device scale
+  // factor of 2 halves injected input (bug: the click pressed the button at half the point and was reported as done), and
+  // "Delete all" where it lands while an emulation `scale` of 0.5 doubles it (bug: the same, beyond the point). `moved`
+  // is where the last mouse move arrived, so a check can see the scaling from the other client's own move.
   '/screenshotted': page(
     'Screenshotted',
     `<button style="position:absolute;left:150px;top:120px;width:220px;height:120px" onclick="d.textContent=+d.textContent+1">Delete everything</button>
      <button style="position:absolute;left:400px;top:300px;width:100px;height:40px" onclick="n.textContent=+n.textContent+1">Add one</button>
+     <button style="position:absolute;left:800px;top:580px;width:200px;height:120px" onclick="d.textContent=+d.textContent+1">Delete all</button>
      <p>Added <span id="n">0</span>, deleted <span id="d">0</span></p><script>addEventListener('pointermove', (event) => { window.moved = event.clientX + ',' + event.clientY; }, true);</script>`,
   ),
-  // The same inside a same-origin frame, so the click at half the point lands in the frame too.
+  // The same inside a same-origin frame, so the click at half or twice the point lands in the frame too.
   '/screenshotted-frame': page(
     'Screenshotted frame',
-    `<iframe title="shop" style="position:absolute;left:0;top:0;width:900px;height:700px;border:0" srcdoc="<!doctype html><body style='margin:0'><button style='position:absolute;left:150px;top:120px;width:220px;height:120px' onclick='parent.d.textContent=+parent.d.textContent+1'>Delete everything</button><button style='position:absolute;left:400px;top:300px;width:100px;height:40px' onclick='parent.n.textContent=+parent.n.textContent+1'>Add one</button><script>addEventListener('pointermove', (event) => { parent.moved = event.clientX + ',' + event.clientY; }, true);</script></body>"></iframe>
-     <p style="position:absolute;top:720px">Added <span id="n">0</span>, deleted <span id="d">0</span></p>`,
+    `<iframe title="shop" style="position:absolute;left:0;top:0;width:1100px;height:760px;border:0" srcdoc="<!doctype html><body style='margin:0'><button style='position:absolute;left:150px;top:120px;width:220px;height:120px' onclick='parent.d.textContent=+parent.d.textContent+1'>Delete everything</button><button style='position:absolute;left:400px;top:300px;width:100px;height:40px' onclick='parent.n.textContent=+parent.n.textContent+1'>Add one</button><button style='position:absolute;left:800px;top:580px;width:200px;height:120px' onclick='parent.d.textContent=+parent.d.textContent+1'>Delete all</button><script>addEventListener('pointermove', (event) => { parent.moved = event.clientX + ',' + event.clientY; }, true);</script></body>"></iframe>
+     <p style="position:absolute;top:770px">Added <span id="n">0</span>, deleted <span id="d">0</span></p>`,
   ),
   // Each button notes the mouse events it gets. Target's press calls the test's binding (it clicks Owner as the owner
   // would, from another debugger client) and keeps the page busy, so the owner's click arrives in the middle of the agent's.
@@ -383,13 +385,15 @@ export async function checkRealUse() {
     // While another client takes screenshots back to back, a capture can start or end between a try's press and its
     // release, and the browser then delivers the release elsewhere: the click fails in one line and is not sent again
     // (docs/internals/05_actions.md#trying-again). So each click lands once or fails that way, by chance, and none
-    // presses the button at half its point. That a click lands through the halving is checked on its own below.
-    const screenshottedClicks = async (path) => {
+    // presses a button at half or twice its point. That a click lands through a held scale is checked on its own below.
+    // A device scale factor of 2 halves input during each capture; one of 0.5, below the headless screen's 1, doubles it,
+    // as a recorder emulating 1 on a 2x screen does.
+    const screenshottedClicks = async (path, deviceScaleFactor = 2) => {
       const tab = await open(path);
       // In front, as in the recording that found it: a hidden tab's screenshots stall instead of running back to back.
       assert(!(await call('tabs', { action: 'switch', tab })).error, 'switch');
       const ref = refFor((await read(tab, { all: true })).text, 'button "Add one"');
-      const shooter = await screenshotLoop(browser.port, `${siteUrl}${path}`);
+      const shooter = await screenshotLoop(browser.port, `${siteUrl}${path}`, deviceScaleFactor);
       try {
         let done = 0;
         for (let click = 1; click <= 3; click += 1) {
@@ -400,7 +404,7 @@ export async function checkRealUse() {
         const counts = await js(tab, '[n.textContent, d.textContent].join()');
         assert(counts === `"${done},0"`, `added, deleted: ${counts} after ${done} clicks reported as done (${shooter.shots()} screenshots taken meanwhile)`);
         assert(shooter.shots() >= 3, `only ${shooter.shots()} screenshots were taken during the clicks`);
-        if (done < 3) console.log(`Real use: ${3 - done} of 3 clicks on ${path} failed in one line`);
+        if (done < 3) console.log(`Real use: ${3 - done} of 3 clicks on ${path} at a device scale factor of ${deviceScaleFactor} failed in one line`);
       } finally {
         await shooter.stop();
       }
@@ -415,23 +419,34 @@ export async function checkRealUse() {
       await screenshottedClicks('/screenshotted-frame');
     });
 
-    // What a capture does while it lasts, held: another client's emulation with a `scale` of 2 halves injected input.
-    const HALVING = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false, scale: 2 };
+    await check('a click while another debugger client takes screenshots of the tab emulating a scale factor below the screen\'s lands once or fails in one line, and never presses what is at twice its point', async () => {
+      await screenshottedClicks('/screenshotted', 0.5);
+    });
 
-    const halvedClick = async (path) => {
+    await check('a click in a frame while another debugger client takes screenshots of the tab emulating a scale factor below the screen\'s lands once or fails in one line, and never presses what is at twice its point', async () => {
+      await screenshottedClicks('/screenshotted-frame', 0.5);
+    });
+
+    // What a capture does while it lasts, held: another client's emulation with a `scale` of 2 halves injected input, and
+    // one with a `scale` of 0.5 doubles it (bug: the click pressed "Delete all" at twice its point and was reported as done).
+    const heldScaleClick = async (path, scale) => {
       const tab = await open(path);
       assert(!(await call('tabs', { action: 'switch', tab })).error, 'switch');
       const ref = refFor((await read(tab, { all: true })).text, 'button "Add one"');
       const other = await debuggerClient(browser.port, `${siteUrl}${path}`);
       try {
-        await other.send('Emulation.setDeviceMetricsOverride', HALVING);
+        await other.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false, scale });
         await other.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 450, y: 320 });
         const moved = await js(tab, 'moved');
-        assert(moved === '"225,160"', `the other client's move to (450, 320) arrived at ${moved}, not halved`);
+        assert(moved === `"${450 / scale},${320 / scale}"`, `the other client's move to (450, 320) arrived at ${moved}, not scaled by 1/${scale}`);
         const clicked = await act(tab, { action: 'click', ref });
-        assert(!clicked.error, clicked.text);
         const counts = await js(tab, '[n.textContent, d.textContent].join()');
-        assert(counts === '"1,0"', `added, deleted: ${counts}`);
+        if (scale >= 1) assert(!clicked.error, clicked.text);
+        else if (clicked.error) {
+          assert(/^Step 1 \(click\) failed: The click on e\d+ (reached it only in part|did not land):[^\n]*$/.test(clicked.text.split('\n')[0]), clicked.text);
+          console.log(`Real use: the click on ${path} at a held scale of ${scale} failed in one line`);
+        }
+        assert(counts === `"${clicked.error ? 0 : 1},0"`, `added, deleted: ${counts} after a click reported as ${clicked.error ? 'failed' : 'done'}: ${clicked.text}`);
       } finally {
         other.close();
       }
@@ -439,11 +454,19 @@ export async function checkRealUse() {
     };
 
     await check("a click lands while another debugger client's device emulation halves input", async () => {
-      await halvedClick('/screenshotted');
+      await heldScaleClick('/screenshotted', 2);
     });
 
     await check("a click in a frame lands while another debugger client's device emulation halves input", async () => {
-      await halvedClick('/screenshotted-frame');
+      await heldScaleClick('/screenshotted-frame', 2);
+    });
+
+    await check("a click lands or fails in one line, and never presses what is at twice its point, while another debugger client's device emulation doubles input", async () => {
+      await heldScaleClick('/screenshotted', 0.5);
+    });
+
+    await check("a click in a frame lands or fails in one line, and never presses what is at twice its point, while another debugger client's device emulation doubles input", async () => {
+      await heldScaleClick('/screenshotted-frame', 0.5);
     });
 
     await check("the owner's click in the middle of the agent's reaches the page, and the agent's is not sent again", async () => {
@@ -1067,12 +1090,12 @@ async function mouseClick(client, x, y) {
 }
 
 /**
- * Another debugger client on the page at `url`, as a recorder or test tool is: it emulates a device scale factor of 2
- * and takes screenshots back to back until stopped. Resolves once it has taken two.
+ * Another debugger client on the page at `url`, as a recorder or test tool is: it emulates `deviceScaleFactor` and takes
+ * screenshots back to back until stopped. Resolves once it has taken two.
  */
-async function screenshotLoop(port, url) {
+async function screenshotLoop(port, url, deviceScaleFactor) {
   const client = await debuggerClient(port, url);
-  await client.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
+  await client.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor, mobile: false });
   let shots = 0;
   let running = true;
   const loop = (async () => {

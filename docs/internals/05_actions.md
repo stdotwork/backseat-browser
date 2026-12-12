@@ -322,16 +322,19 @@ An override that sets `scale` itself does the same for as long as it is set. A d
 does not. While the scale is set, the page gets every injected mouse event at the sent point divided by that scale.
 With a device scale factor of 2, a click sent to (450, 320) reaches the page at (225, 160) and presses whatever is
 there. A recorder that took screenshots back to back made every click miss its button, and `act` reported the clicks
-as done.
+as done. A scale below 1 sends the click beyond the point instead: with an override's `scale` of 0.5, and while
+captures run that emulate a device scale factor below the screen's (1 on a 2x screen, or 0.5 on headless Chromium's
+1x one), a click sent to (450, 320) reached the page at (900, 640), in headless Chromium 159. A capture with a `clip`,
+and an override's `viewport`, left input where it was sent.
 
 ### The guard
 
 Before each try, a guard starts in Backseat Browser's own world of the top document and, when the element is inside a
 same-origin frame, of every frame from the top down to the element's. Each listens on its frame's window, in the
 capture phase, for `pointerdown`, `mousedown`, `pointerup`, `mouseup` and `click`, and looks only at events of this
-try: those within 2 pixels of the point sent, or of that point divided by a scale between 1 and 8 (on the line from
-the viewport's corner to it, in the top frame's coordinates). Every other event passes untouched, so the owner's own
-clicks are never held back, even in the middle of the agent's.
+try: those within 2 pixels of the point sent, or of that point divided by a scale between 1/8 and 8 (on the line from
+the viewport's corner through it, before the point and beyond it, in the top frame's coordinates). Every other event
+passes untouched, so the owner's own clicks are never held back, even in the middle of the agent's.
 
 An event of the try that arrives within 2 pixels of the element's point, or on the element, reaches the page. One that
 arrives anywhere else is held back with `preventDefault` and `stopImmediatePropagation`, and so is every later event of
@@ -342,15 +345,22 @@ closes.
 ### Trying again
 
 - A try the page got none of is sent again 50 ms later. When the miss was the sent point divided by one scale, the next
-  try goes to the element's point times that scale, so it lands while the capture lasts. A try sent that way after the
-  capture ended is held back in turn, and the next one goes to the point itself.
+  try goes to the element's point times that scale (twice the point for a scale of 2, half of it for 0.5), so it lands
+  while the scale lasts. A try sent that way after the scale went away is held back in turn, and the next one goes to
+  the point itself.
 - A try the page got part of (the press landed, then a capture began or ended before the release) is never sent
   again, because the page may have acted on the press. The step fails in one line that says so. The extension cannot
   prevent this: the press and the release are two `Input.dispatchMouseEvent` commands, the page's renderer applies the
   other client's change between any two input events, and nothing tells the extension beforehand. So while another
   client takes screenshots back to back, a click fails this way now and then: 7 and 12 of 360 in two runs of the end-to-end
-  check's loop, with four test browsers running at once on one machine.
+  check's loop, with four test browsers running at once on one machine, and 17 of 360 in one run with captures
+  emulating a device scale factor of 0.5. With a `scale` of 0.5 held, 120 of 120 clicks landed in that loop.
 - After 2 seconds without a try that lands, the step fails in one line that gives both points.
+- The scale is not measured before the press, with a mouse move, say. A capture can begin or end between that move and
+  the press, so the guard would still have to check the press; the press would have to wait for the move's answer,
+  which a tab the owner cannot see gives only with its next frame (up to about a second); and the owner's own mouse
+  moves would have to be told apart from it. The first try at a scaled point is held back instead, and the next goes
+  to the corrected point.
 - When the element is inside a frame whose guard cannot start, the click is not sent and the step fails in one line.
 
 ### Not covered
@@ -359,8 +369,10 @@ closes.
   lands in a frame of another origin, or in a same-origin frame that is not on the way to the element, is not seen.
 - A listener the page added on `window` in the capture phase before the guard started still gets a held-back event,
   and may act on it; the next try then acts again.
-- An owner's click that happens to fall within 2 pixels of the line from the viewport's corner to the agent's point
-  during a try counts as the agent's.
+- An owner's click that happens to fall within 2 pixels of the line from the viewport's corner through the agent's
+  point, out to 8 times its distance, during a try counts as the agent's.
+- The guard tells the agent's events from the owner's only by where they arrive. A try that arrives off that line,
+  through a scale outside 1/8 to 8 or a change that moves input other than by scaling it, is not seen and passes.
 - A guard that a dialog kept from stopping, and that the debugger left before the dialog closed, stops on its timer.
 - A `hover` step and a wheel `scroll` go through the same Chromium path and are not checked.
 
