@@ -238,6 +238,8 @@ async function runSetup(args: string[]): Promise<void> {
   });
   // The helper is installed either way, but with no browser link written the browser cannot find it: that is a failure.
   if (!parsed.print && result.registrations.length === 0) process.exitCode = 1;
+  // The other agents were still tried and the browser link is written; the failure shows in the exit code.
+  if (result.failedAgents.length > 0) process.exitCode = 1;
   if (!parsed.print && result.registrations.length > 0) {
     say('Done. Open the Backseat Browser side panel in your browser: it finds the helper by itself, with no reload.');
     if (!parsed.agents) say('Add your agents from the panel, or run this again without --no-agents.');

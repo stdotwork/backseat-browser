@@ -276,6 +276,18 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall on Linux (run
     expect(marker.registrations).toHaveLength(2);
   });
 
+  it('tries every agent found: one that fails is reported and the next still gets its entry', async () => {
+    // Claude Code comes first and its config path is a folder, so writing it fails; Cursor comes later.
+    await mkdir(join(home, '.claude.json'), { recursive: true });
+    await mkdir(join(home, '.cursor'), { recursive: true });
+    const result = await setupHelper(options({ agents: true }));
+    expect(result.failedAgents).toEqual(['claude']);
+    expect(lines.some((line) => line.startsWith('Claude Code: could not add Backseat Browser ('))).toBe(true);
+    expect(lines).toContain(`Cursor: added Backseat Browser in ${join(home, '.cursor', 'mcp.json')}`);
+    expect(JSON.parse(await readFile(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers['backseat-browser']).toBeDefined();
+    expect(result.registrations).toHaveLength(2);
+  });
+
   it('describes what it would do and changes nothing with --print', async () => {
     await setupHelper(options({ print: true }));
     expect(lines.join('\n')).toContain('Would install Backseat Browser 9.9.9');

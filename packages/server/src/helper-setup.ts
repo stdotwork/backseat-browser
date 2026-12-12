@@ -60,6 +60,8 @@ export interface SetupResult {
   registrations: HostRegistration[];
   browsers: SupportedBrowser[];
   stoppedDaemon: boolean;
+  /** Agents found whose entry could not be written; each one is reported on a line and the rest were still tried. */
+  failedAgents: Agent[];
 }
 
 export const NO_BROWSER = `No Chromium-family browser found. Name one with --browser <${BROWSERS.join('|')}>, or the profile folder of one that is running with --user-data-dir <folder>, and run this command again.`;
@@ -92,7 +94,7 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
       if (foundAgents.length === 0) say('No supported agent CLI found.');
       for (const agent of foundAgents) say(`${agentName(agent)}: would add Backseat Browser in ${agentConfigPath(agent, host.home, host.env)}`);
     }
-    return { layout, registrations: plan, browsers, stoppedDaemon: false };
+    return { layout, registrations: plan, browsers, stoppedDaemon: false, failedAgents: [] };
   }
 
   await mkdir(layout.root, { recursive: true, mode: 0o700 });
@@ -140,16 +142,22 @@ export async function setupHelper(options: SetupOptions): Promise<SetupResult> {
     if (stoppedDaemon) say('Stopped the older background program. Agents that were using it need to be restarted.');
   }
 
+  const failedAgents: Agent[] = [];
   if (options.agents === true) {
     const server = mcpCommand(host, layout.cli, options.node, true);
     const foundAgents = await findAgents(host.home, host.env);
     if (foundAgents.length === 0) say('No supported agent CLI found.');
     for (const agent of foundAgents) {
-      const result = await installAgent({ agent, home: host.home, env: host.env, server });
-      say(`${agentName(agent)}: added Backseat Browser in ${result.configPath}`);
+      try {
+        const result = await installAgent({ agent, home: host.home, env: host.env, server });
+        say(`${agentName(agent)}: added Backseat Browser in ${result.configPath}`);
+      } catch (error) {
+        failedAgents.push(agent);
+        say(`${agentName(agent)}: could not add Backseat Browser (${error instanceof Error ? error.message : String(error)})`);
+      }
     }
   }
-  return { layout, registrations, browsers, stoppedDaemon };
+  return { layout, registrations, browsers, stoppedDaemon, failedAgents };
 }
 
 export interface UninstallOptions {
