@@ -1,5 +1,5 @@
 /** The panel's live state from the extension: the helper link, setup, the current tab, prompts and direct runs. */
-import type { AgentConversation, T3State as T3RunState } from '@backseat-browser/protocol';
+import { isSetupAgent, type AgentConversation, type T3State as T3RunState } from '@backseat-browser/protocol';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { PermissionPrompt, StoredSitePermission } from '../../../src/permissions';
@@ -149,8 +149,10 @@ export async function refreshSetup(refresh = false): Promise<void> {
       merge({ helper, loaded: true });
       return;
     }
-    const setup = await panel<SetupState>({ type: 'panel.setup', refresh });
+    const reply = await panel<SetupState>({ type: 'panel.setup', refresh });
     if (request !== latestSetup) return;
+    // A newer helper may report an agent this panel cannot name or add; every consumer sees only the ids it knows.
+    const setup = { ...reply, agents: reply.agents.filter((agent) => isSetupAgent(agent.id)) };
     setupFetchedAt = Date.now();
     merge({ helper, setup, loaded: true });
     if (!wasConnected) void refreshConversations();
