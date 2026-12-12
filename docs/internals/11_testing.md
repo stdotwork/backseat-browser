@@ -29,6 +29,13 @@ browser started with its own `--user-data-dir` finds it once `setup` names that 
 
 See [panel and worker builds](./01_architecture.md#panel-and-worker-builds).
 
+### The Helper row (`checks-helper-version.mjs`)
+
+Draws Settings → Connections on the headless panel with a made-up `helperVersion` and reads the Helper row: the same
+version, a prerelease of it, none, one that is not a version, a newer one and an older one. See
+[the helper row](./08_side-panel.md#the-helper-row). `checks-product-install.mjs` also checks that the real helper's
+`setup.status` reports the version `daemon.json` holds.
+
 ### Real use (`checks-real-use.mjs`)
 
 Then `e2e/checks-real-use.mjs` runs in a headless Chromium only the extension debugs, because Playwright answers

@@ -78,7 +78,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   };
   const server = runningMcpCommand();
   const agents = options.agents ?? new Agents({ env: process.env, stateDir, server });
-  const setup = options.setup ?? new Setup({ env: process.env, server, agents, connections });
+  const setup = options.setup ?? new Setup({ env: process.env, server, agents, connections, version: HELPER_VERSION });
   const pairing = options.pairing ?? new T3PanelPairing({ env: process.env });
   const panel: PanelServices = { agents, setup, pairing };
   let closeDaemon: (() => Promise<void>) | undefined;

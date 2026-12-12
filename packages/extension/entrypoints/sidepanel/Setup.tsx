@@ -6,6 +6,7 @@ import { detectPlatform, helperCommandFor, HELPER_REQUIREMENT, helperTerminalNam
 import { classifyHelperProblem } from '../../src/helper-problem';
 import { agentStatus } from './lib/agent-status';
 import { errorText, panel } from './lib/api';
+import { EXTENSION_OLDER_TEXT, extensionVersion, HELPER_OLDER_TEXT, helperVersionNote } from './lib/helper-version';
 import type { LiveState } from './lib/store';
 import { refreshSetup, useFreshSetup } from './lib/store';
 import { connectT3, type T3Connect } from './lib/t3-connect';
@@ -84,9 +85,9 @@ export function helperNote(live: LiveState, platform: Platform = detectPlatform(
     case 'pending':
       return { text: 'Connecting to the helper', short: 'connecting', command: false, waiting: true };
     case 'extension-outdated':
-      return { text: 'This extension is older than the helper. Reload Backseat Browser on your browser’s extensions page, or update it.', short: 'the extension is out of date', command: false, ...(detail === undefined ? {} : { detail }) };
+      return { text: EXTENSION_OLDER_TEXT, short: 'the extension is out of date', command: false, ...(detail === undefined ? {} : { detail }) };
     case 'helper-outdated':
-      return { text: 'The helper on this machine is older than this extension. Run this to update it:', short: 'the helper is out of date', command: true, ...(detail === undefined ? {} : { detail }) };
+      return { text: HELPER_OLDER_TEXT, short: 'the helper is out of date', command: true, ...(detail === undefined ? {} : { detail }) };
     case 'blocked':
       return { text: 'The helper on this machine does not know this extension. Run this again to update it:', short: 'it does not know this extension', command: true, ...(detail === undefined ? {} : { detail }) };
     case 'failed':
@@ -101,10 +102,14 @@ export function helperNote(live: LiveState, platform: Platform = detectPlatform(
   }
 }
 
-/** The helper's row and, while it is not connected and a command helps, the command to copy. */
+/**
+ * The helper's row and, while it is not connected and a command helps, the command to copy. A connected helper's row shows
+ * its version, and the update command when it is older than this extension: it works, so no banner or setup card comes of that.
+ */
 export function HelperStep({ live, icon = true }: { live: LiveState; icon?: boolean }): ReactNode {
-  const note = helperNote(live);
   const ready = live.helper.connected && live.build !== 'stuck' && live.build !== 'reloading';
+  const base = helperNote(live);
+  const note = ready ? { ...base, ...helperVersionNote(live.setup?.helperVersion, extensionVersion()) } : base;
   return (
     <>
       <div className={note.command ? 'setup-row helper-row' : 'setup-row'}>

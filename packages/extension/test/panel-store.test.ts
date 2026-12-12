@@ -65,6 +65,17 @@ describe('refreshing the setup state', () => {
     expect(store.useLive().setup).toEqual(setupOf('new'));
   });
 
+  it('keeps the helper version only when it is in the release format', async () => {
+    const store = await load();
+    const reply = (helperVersion: unknown) => ({ agents: [], t3: { state: 'running' }, helperVersion });
+    api.panel.mockImplementation(async (request: { type: string }) => (request.type === 'panel.helper' ? { connected: true } : reply('0.2.0-rc.1')));
+    await store.refreshSetup(true);
+    expect(store.useLive().setup?.helperVersion).toBe('0.2.0-rc.1');
+    api.panel.mockImplementation(async (request: { type: string }) => (request.type === 'panel.helper' ? { connected: true } : reply('<img src=x onerror=alert(1)>')));
+    await store.refreshSetup(true);
+    expect(store.useLive().setup).toEqual({ agents: [], t3: { state: 'running' } });
+  });
+
   it('keeps only the agents it knows when a newer helper reports another', async () => {
     const store = await load();
     api.panel.mockImplementation(async (request: { type: string }) => {

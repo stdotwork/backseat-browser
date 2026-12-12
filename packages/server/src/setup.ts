@@ -55,6 +55,8 @@ export interface SetupOptions {
   find?: (name: string, env: NodeJS.ProcessEnv) => Promise<string | undefined>;
   /** Override platform for detection in tests. */
   platform?: NodeJS.Platform;
+  /** The helper's version, reported to the panel as `helperVersion`; undefined in a development build, which reports none. */
+  version?: string | undefined;
 }
 
 /**
@@ -78,7 +80,14 @@ export class Setup {
         return 'origin' in environment ? { state: state.state, origin: environment.origin } : { state: state.state };
       }),
     ]);
-    return { agents, t3, server: this.options.server, ...(connections === undefined ? {} : { recordsConnections: true }) };
+    const { version } = this.options;
+    return {
+      agents,
+      t3,
+      server: this.options.server,
+      ...(connections === undefined ? {} : { recordsConnections: true }),
+      ...(version === undefined ? {} : { helperVersion: version }),
+    };
   }
 
   /** Registers Backseat Browser in one agent's user config, as `backseat-browser install --<agent>` does; the browser link is left alone. */
