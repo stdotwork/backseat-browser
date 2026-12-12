@@ -34,9 +34,10 @@ export function isPromptClosedMessage(value: unknown): value is BrowserPromptClo
 }
 
 /**
- * Checks a prompt notice the browser sent. A page controls its own title, so the title is cut to a fixed length. An act
- * prompt's steps are checked as the extension checks them (`cleanActSummary`), so the question asked in the agent's thread
- * names the action as the panel's card does.
+ * Checks a prompt notice the browser sent. A page controls its own title, so the title is cut to a fixed length. The
+ * extension sends a title only for a tab the session may already read, with its secrets taken out, and `''` otherwise.
+ * An act prompt's steps are checked as the extension checks them (`cleanActSummary`), so the question asked in the
+ * agent's thread names the action as the panel's card does.
  */
 export function parsePromptNotice(value: unknown): PromptNotice | undefined {
   if (typeof value !== 'object' || value === null) return undefined;

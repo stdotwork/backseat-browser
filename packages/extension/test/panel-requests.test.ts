@@ -416,7 +416,8 @@ describe('a prompt in the agent\'s own thread', () => {
       type: 'browser.promptOpened',
       protocolVersion: PROTOCOL_VERSION,
       session: alice,
-      prompt: { id, origin: 'https://shop.test', tool: 'act', tab },
+      // Asked with no report of what the agent may see, the notice names the tab by its id only, never by its title.
+      prompt: { id, origin: 'https://shop.test', tool: 'act', tab: { id: 5, title: '' } },
     });
     await permissionPrompts.decide(id, 'allow-once');
     await first;
@@ -525,7 +526,7 @@ describe('answering in the agent\'s chat can be turned off', () => {
       type: 'browser.promptOpened',
       protocolVersion: PROTOCOL_VERSION,
       session: alice,
-      prompt: { id: offId, origin: 'https://shop.test', tool: 'act', tab },
+      prompt: { id: offId, origin: 'https://shop.test', tool: 'act', tab: { id: 5, title: '' } },
       chatAnswers: false,
     });
     await permissionPrompts.decide(offId, 'allow-once');
@@ -539,7 +540,7 @@ describe('answering in the agent\'s chat can be turned off', () => {
       type: 'browser.promptOpened',
       protocolVersion: PROTOCOL_VERSION,
       session: alice,
-      prompt: { id: onId, origin: 'https://shop.test', tool: 'read', tab },
+      prompt: { id: onId, origin: 'https://shop.test', tool: 'read', tab: { id: 5, title: '' } },
     });
     await permissionPrompts.decide(onId, 'allow-once');
     await on;
