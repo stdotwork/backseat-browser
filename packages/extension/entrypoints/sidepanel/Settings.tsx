@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, Download, Moon, MoreHorizontal, Paintbrush, Pencil, Plus, Sun, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AGENTS_MD_TIP } from '@backseat-browser/protocol';
 
 import type { SitePermission } from '../../src/permissions';
 import { NOTIFY_SETTING_KEY } from '../../src/prompt-notify';
@@ -478,9 +479,6 @@ function FreshSetup(): ReactNode {
   useFreshSetup();
   return null;
 }
-
-const AGENTS_MD_TIP =
-  "Use Backseat Browser when a task needs the user's own browser: a site they are signed in to, a tab they have open, or when they ask for their browser.";
 
 function removeCommandFor(id: string): string {
   if (id === 'claude') return 'claude mcp remove -s user backseat-browser';

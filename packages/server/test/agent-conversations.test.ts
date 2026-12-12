@@ -15,6 +15,13 @@ import { Agents, parseStartParams } from '../src/agents/conversations.js';
 import { readFileSync } from 'node:fs';
 import { run, stopProcess, type Spawn } from '../src/agents/process.js';
 import { findExecutable } from '../src/agents/locate.js';
+
+// The real search, also behind `Agents`, until a test narrows it.
+const locate = await vi.importActual<typeof import('../src/agents/locate.js')>('../src/agents/locate.js');
+vi.mock('../src/agents/locate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/agents/locate.js')>();
+  return { ...actual, findExecutable: vi.fn(actual.findExecutable) };
+});
 import { t3ShowJson } from './t3-show-fixture.js';
 
 const CLAIM = 'abcdefghijklmnop1234';
@@ -53,6 +60,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.mocked(findExecutable).mockImplementation(locate.findExecutable);
   await agents?.close();
   agents = undefined;
   await rm(root, { recursive: true, force: true });
@@ -164,6 +172,11 @@ describe('parseStartParams', () => {
 describe('Agents.status', () => {
   it('reports T3 running when the probe says no project matches', async () => {
     await install('t3', 'claude');
+    // Only the test's folder counts: after PATH the search also looks in system folders, where the host may have a real `codex`.
+    vi.mocked(findExecutable).mockImplementation(async (name, env, platform) => {
+      const found = await locate.findExecutable(name, env, platform);
+      return found?.startsWith(root) === true ? found : undefined;
+    });
     handler = () => ({ code: 1, stderr: "No T3 Code project matches '/'\n" });
     const status = await make().status();
     expect(status.t3).toMatchObject({ state: 'running', path: join(bin, 't3') });

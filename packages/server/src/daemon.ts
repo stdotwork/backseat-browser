@@ -202,6 +202,8 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     await clearDaemonState(stateDir, token);
     await clearExtensionState(stateDir, extensionToken);
     await closeServer(httpServer, sockets);
+    // A session that registered just before closing may still be writing its time; leave nothing half-written behind.
+    await connections.settled();
   };
   return {
     port: address.port,
