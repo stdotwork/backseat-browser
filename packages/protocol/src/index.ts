@@ -78,6 +78,13 @@ export interface BrowserPromptOpenedMessage {
    * timeout; an older extension leaves it out.
    */
   requestId?: string;
+  /**
+   * `false` when the owner turned off answering in the agent's chat: the daemon does not pass the prompt on to the
+   * session's thread, so no question is asked there. Left out, as an older extension does, the prompt is passed on. The
+   * extension refuses a chat answer while the setting is off whatever the daemon does, so this only spares the owner a
+   * question that would do nothing.
+   */
+  chatAnswers?: false;
 }
 
 /** Sent when a permission prompt is decided, times out or is cancelled, wherever it was answered. */

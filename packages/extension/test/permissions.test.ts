@@ -350,6 +350,28 @@ describe('per-site permission prompts', () => {
     expect(opened).toEqual([]);
   });
 
+  it('tells onOpen whether an answer in the agent\'s chat counts, as it was when the prompt opened, and no when that cannot be read', async () => {
+    const seen: Array<boolean | undefined> = [];
+    const run = async (chatAnswers?: () => Promise<boolean>): Promise<void> => {
+      const prompts = new PermissionPrompts(new MemorySites(), {
+        makeId: () => 'p1',
+        onOpen: (_prompt, _requestId, chat) => void seen.push(chat),
+        ...(chatAnswers === undefined ? {} : { chatAnswers }),
+      });
+      const waiting = prompts.authorize('https://chat.test', 'read', session, tab);
+      await until(() => prompts.list().length === 1);
+      await prompts.decide('p1', 'allow-once');
+      await waiting;
+    };
+    await run();
+    await run(async () => true);
+    await run(async () => false);
+    await run(async () => {
+      throw new Error('storage is gone');
+    });
+    expect(seen).toEqual([true, true, false, false]);
+  });
+
   it('reports decisions for prompts that are no longer waiting', async () => {
     const prompts = new PermissionPrompts(new MemorySites());
     await expect(prompts.decide('missing', 'allow-once')).rejects.toThrow('no longer waiting');
