@@ -82,8 +82,9 @@ const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', '
  * `Input.insertText` goes to whichever frame holds the focus when it arrives, and a frame of another site, which runs on
  * its own, can take the focus in between. The element must take text (a text input, a textarea or editable content, not
  * read-only or disabled) and hold the focus of its document, through any shadow roots, right then. It must also hold the
- * document's selection, where `execCommand('insertText')` inserts: in a document without the focus (a window the owner
- * has not focused) the selection need not follow the focused element. When it does not, a type puts the caret at the end
+ * document's selection, where `execCommand('insertText')` inserts (an input or a textarea inside editable content never
+ * does, so it is not typed into): in a document without the focus (a window the owner has not focused) the selection
+ * need not follow the focused element. When it does not, a type puts the caret at the end
  * of the field, and a fill (`'selected'`), whose selection of what the field holds is gone, types nothing. The field then
  * gets the `beforeinput` and `textInput` events typing sends, and when the page's handlers leave the text to the
  * browser and the field still holds the focus and the selection, `execCommand('insertText')`, which inserts into this
@@ -163,6 +164,12 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     // selection shows in the selection as itself, between its index and the next in its parent; editable content holds
     // it when both ends are inside it. The ranges are read through the shadow roots the field is in, open or closed.
     const textControl = !field.isContentEditable;
+    // An input or a textarea inside editable content (isContentEditable is inherited) is not typed into. It shows as
+    // editable content here, not as a text field, and the selection it holds shows as itself in its parent, which is also
+    // how a range a page selects around it shows; the two cannot be told apart, and the browser's insert then puts the
+    // text into the editable beside the control, not into it. So it never holds the selection, and the repair below does
+    // not move the selection of the owner's editable content to try.
+    const controlInEditable = !textControl && (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement);
     const roots = [];
     for (let root = field.getRootNode(); root !== doc && root.host; root = root.host.getRootNode()) roots.push(root);
     const selection = doc.getSelection();
@@ -171,6 +178,7 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
       return false;
     };
     const holdsSelection = () => {
+      if (controlInEditable) return false;
       if (selection === null || selection.rangeCount === 0) return false;
       // A browser without composed ranges (Chromium before 137) is not checked: it types as it did before this check.
       if (typeof selection.getComposedRanges !== 'function') return true;
@@ -184,7 +192,7 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     if (!holdsSelection()) {
       // A fill's selection of what the field holds is gone, and selecting it again here would leave an editor that reads
       // its selection on selectionchange typing at its old caret: nothing is typed. A type goes in at the end of the field.
-      if (prepare !== 'focus') return { notTyped: 'focus' };
+      if (prepare !== 'focus' || controlInEditable) return { notTyped: 'focus' };
       try {
         if (textControl) {
           try {

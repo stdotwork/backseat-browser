@@ -83,8 +83,9 @@ The call, with `userGesture` set:
 3. checks that the field is the focused element of its document, through any shadow roots, open or closed, and that it
    holds the document's selection, where `execCommand` inserts: a text field shows in the selection as itself in its
    parent, and editable content holds both ends of it, read through the shadow roots the field is in
-   (`getComposedRanges`). In a window without the focus the selection can stay in another field while this one shows
-   as focused, and focusing a field that already shows as focused does not move it; the text then went into the other
+   (`getComposedRanges`). An input or a textarea inside editable content never holds it, and the step fails before any
+   event is sent or the selection is moved (see Not covered, below). In a window without the focus the selection can
+   stay in another field while this one shows as focused, and focusing a field that already shows as focused does not move it; the text then went into the other
    field. When the field does not hold the selection, a `type` puts the caret at the end of the field, and a `fill`,
    whose selection of what the field held is gone, fails the step: selecting again in this call would leave Draft.js or
    CKEditor 5 typing at their old caret. An email or a number input has no selection API (`setSelectionRange`
@@ -160,6 +161,15 @@ only the owner enters never goes that way: `convertStep` takes `secret` only on 
 - An element that does not take text (a checkbox, a `div` with `tabindex`) fails the step unless it hands the focus
   to a field inside it (step 2). `Input.insertText` used to type wherever the document's selection was, which in
   headless Chromium was another field.
+- An input or a textarea inside editable content (a `contenteditable` element that holds an input) is not typed into,
+  by a `fill` or a `type`: the step fails at the selection check (step 3). Its own selection and a range a page
+  selects around it both show in `getComposedRanges` as the input's index and the next in its parent, and
+  `execCommand` at a range around it replaced the input with the text, and after the page function's own repair of the
+  selection put the text beside it, in the editable, not into the input. In headless Chromium 159 the two differ in
+  `Selection.anchorOffset` and `focusOffset` (equal for the input's own selection, one apart for a range around it), so
+  typing into the one and not the other may be possible there; that rests on how that browser reports it, was not
+  checked in other versions, and is not used. Such an input took no `fill` or `type` before either: in a window with
+  the focus the step failed, and in one without it a `type` put its text beside the input and answered that it typed.
 - A visible tab in a window without the focus: `holdInputFocus` turns on focus emulation only for a hidden tab, so
   there `document.hasFocus()` is false. In headless Chromium 159 a tab opened in the foreground reports true, and the
   first tab of a new browser and a tab in a new window opened in the background report false while visible, until

@@ -96,7 +96,7 @@ class FakeElement {
 /** What the page function's `HTMLTextAreaElement` is in these tests: the stand-ins for a text field below. */
 class AnyTextArea {
   static [Symbol.hasInstance](value: unknown): boolean {
-    return (value instanceof FakeTextArea && !value.isContentEditable) || (value instanceof TreeNode && value.kind === 'text');
+    return (value instanceof FakeTextArea && (!value.isContentEditable || value.controlInEditable)) || (value instanceof TreeNode && value.kind === 'text');
   }
 }
 
@@ -111,14 +111,25 @@ interface Selectable {
  * does, whichever element is focused; focusing an element that was not focused moves it there.
  */
 class FakeSelection {
-  in: Selectable | null = null;
+  private holder: Selectable | null = null;
+  /** The selection is a range `addRange` made inside the element, not the element's own selection. */
+  ranged = false;
+  get in(): Selectable | null {
+    return this.holder;
+  }
+  set in(holder: Selectable | null) {
+    this.holder = holder;
+    this.ranged = false;
+  }
   get rangeCount(): number {
     return this.in === null ? 0 : 1;
   }
   getComposedRanges(): Array<{ startContainer: unknown; startOffset: number; endContainer: unknown; endOffset: number }> {
     const holder = this.in;
     if (holder === null) return [];
-    if (holder.textControl !== true) return [{ startContainer: holder, startOffset: 0, endContainer: holder, endOffset: 0 }];
+    // A control inside editable content shows as itself in its parent for its own selection, as Chromium does, and as the
+    // node a range was made in when a range was.
+    if (holder.textControl !== true || this.ranged) return [{ startContainer: holder, startOffset: 0, endContainer: holder, endOffset: 0 }];
     const parent = holder.parentNode as { childNodes: unknown[] };
     const index = parent.childNodes.indexOf(holder);
     return [{ startContainer: parent, startOffset: index, endContainer: parent, endOffset: index + 1 }];
@@ -130,6 +141,7 @@ class FakeSelection {
   modify(): void {}
   addRange(range: { startContainer: Selectable }): void {
     this.in = range.startContainer;
+    this.ranged = (range.startContainer as { controlInEditable?: boolean }).controlInEditable === true;
   }
 }
 
@@ -173,7 +185,8 @@ class FakeTextArea {
     getSelection: () => this.selection,
     execCommand: (command: string, _ui: boolean, text: string): boolean => {
       if (command !== 'insertText' || this.selection.in === null) return false;
-      if (this.selection.in !== this) {
+      // As Chromium's does: a range inside an input or a textarea in editable content puts the text beside it, in the editable.
+      if (this.selection.in !== this || this.selection.ranged) {
         this.document.insertedElsewhere.push(text);
         return true;
       }
@@ -183,9 +196,13 @@ class FakeTextArea {
     },
   };
   readonly parentNode = this.document;
-  constructor(readonly isContentEditable = false) {}
+  /** `controlInEditable`: an input or a textarea inside editable content, which reports `isContentEditable` as the editable does. */
+  constructor(
+    readonly isContentEditable = false,
+    readonly controlInEditable = false,
+  ) {}
   get textControl(): boolean {
-    return !this.isContentEditable;
+    return !this.isContentEditable || this.controlInEditable;
   }
   get textContent(): string {
     return this.value;
@@ -556,6 +573,29 @@ describe('setting a drawn input\'s value in the page', () => {
         expect(area.events).toEqual([]);
         expect(area.value).toBe('old');
         expect(area.document.insertedElsewhere).toEqual([]);
+      }
+    });
+
+    it('types nothing into an input or a textarea inside editable content, which the browser\'s insert would put beside it, and does not move the owner\'s selection', async () => {
+      const inEditable = (selection: 'own' | 'elsewhere'): FakeTextArea => {
+        const area = new FakeTextArea(true, true);
+        area.value = 'old';
+        area.focus();
+        // Its own selection shows as itself in its parent, as a range a page makes around it does; elsewhere is a stale one.
+        if (selection === 'elsewhere') area.selection.in = elsewhere;
+        return area;
+      };
+      for (const selection of ['own', 'elsewhere'] as const) {
+        for (const how of ['focus', 'selected'] as const) {
+          const area = inEditable(selection);
+          const held = area.selection.in;
+          expect(await run(area, formatChecks('Ada'), 'Ada', how, 'Ada'), `${selection} ${how}`).toEqual({ notTyped: 'focus' });
+          expect(area.events).toEqual([]);
+          expect(area.value).toBe('old');
+          expect(area.document.insertedElsewhere).toEqual([]);
+          expect(area.selection.in).toBe(held);
+          expect(area.selection.ranged).toBe(false);
+        }
       }
     });
 
