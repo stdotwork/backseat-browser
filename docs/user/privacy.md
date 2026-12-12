@@ -7,6 +7,7 @@ results of its own actions and scripts. This page says what is kept out of that,
 
 Backseat Browser runs no model and has no server of its own. The extension talks to the helper on your computer, and the
 helper talks to your agents. What an agent is sent then goes wherever that agent sends it, usually its model provider.
+The helper also keeps, on your computer only, when each agent last connected, so the side panel can show it.
 
 ## What the agent can and cannot reach
 

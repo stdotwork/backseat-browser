@@ -2,6 +2,8 @@
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { isSetupAgent, type SetupAgent } from '@backseat-browser/protocol';
+
 import { helpFor } from './help.js';
 import { homeDirectoryOf } from './helper-layout.js';
 import type { Agent } from './install.js';
@@ -54,13 +56,20 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
   }
 }
 
-function mcpOptions(args: string[]): { claimFile?: string } {
-  if (args.length === 0) return {};
-  const [flag, path] = args;
-  if (args.length !== 2 || flag !== '--claim-file' || path === undefined || path === '') {
-    throw new UsageError('Usage: backseat-browser mcp [--claim-file <path>]');
+/**
+ * `mcp`'s options. `--agent` names the setup agent whose entry started this server; a value that is no setup agent id
+ * is ignored rather than refused, so a wrong entry still gives the agent its tools.
+ */
+export function mcpOptions(args: string[]): { claimFile?: string; agent?: SetupAgent } {
+  const options: { claimFile?: string; agent?: SetupAgent } = {};
+  for (let index = 0; index < args.length; index += 2) {
+    const [flag, value] = [args[index], args[index + 1]];
+    if (flag === '--claim-file' && options.claimFile === undefined && value !== undefined && value !== '') options.claimFile = value;
+    else if (flag === '--agent') {
+      if (isSetupAgent(value)) options.agent = value;
+    } else throw new UsageError('Usage: backseat-browser mcp [--claim-file <path>] [--agent <id>]');
   }
-  return { claimFile: path };
+  return options;
 }
 
 async function runDaemon(args: string[]): Promise<void> {

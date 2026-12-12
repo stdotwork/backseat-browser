@@ -200,15 +200,25 @@ export async function checkProductInstall() {
     // 4. The panel's Add for Claude Code writes an entry that points at the installed helper, and that entry runs.
     await panelRequest(serviceWorker, { type: 'panel.addAgent', agent: 'claude' });
     const entry = JSON.parse(await readFile(claudeConfig, 'utf8')).mcpServers?.['backseat-browser'];
-    assert(entry?.command === join(root, 'backseat-browser') && JSON.stringify(entry.args) === '["mcp"]', `Add for Claude Code wrote ${JSON.stringify(entry)}`);
+    assert(entry?.command === join(root, 'backseat-browser') && JSON.stringify(entry.args) === '["mcp","--agent","claude"]', `Add for Claude Code wrote ${JSON.stringify(entry)}`);
     assert(!JSON.stringify(entry).includes(home.rootDir), 'The agent entry names the checkout');
+    // Until a session from Claude Code connects, the panel has no time for it, and says so (the row asks for a restart).
+    const claudeSetup = async () => {
+      const setup = await panelRequest(serviceWorker, { type: 'panel.setup', refresh: true });
+      return { recorded: setup.recordsConnections, claude: setup.agents.find((agent) => agent.id === 'claude') };
+    };
+    const beforeConnect = await claudeSetup();
+    assert(beforeConnect.recorded === true && beforeConnect.claude?.registered === true && beforeConnect.claude.lastConnectedAt === undefined, `Before any session, setup said ${JSON.stringify(beforeConnect)}`);
     // Run the entry's own command: the installed launcher with `mcp`.
     const entryClient = await connectEntry(entry, env);
     // A tool call that finds no browser fails; one that reaches it lists this new session's tabs (none yet).
     const entryReply = await entryClient.client.callTool({ name: 'tabs', arguments: {} });
     assert(entryReply.isError !== true, `The agent entry's command did not reach the browser:\n${text(entryReply)}`);
     await entryClient.client.close();
-    console.log('Product install: Add for Claude Code wrote an entry for the installed launcher; its `mcp` server sees the browser');
+    const afterConnect = await claudeSetup();
+    const connectedAgo = Date.now() - Date.parse(afterConnect.claude?.lastConnectedAt ?? '');
+    assert(connectedAgo >= 0 && connectedAgo < 120_000, `After the entry's session, setup said ${JSON.stringify(afterConnect)}`);
+    console.log(`Product install: Add for Claude Code wrote an entry for the installed launcher with --agent claude; its \`mcp\` server sees the browser, and the panel's setup then had Claude Code connected ${Math.round(connectedAgo / 1000)} s ago`);
 
     // 4b. `uninstall --claude` takes out that agent's entry and nothing else: helper, browser link, state and daemon stay.
     const daemonBefore = JSON.parse(await readFile(home.statePath, 'utf8'));

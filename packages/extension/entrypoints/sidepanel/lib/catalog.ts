@@ -27,6 +27,8 @@ export interface SetupAgent {
   id: SetupAgentId;
   found: boolean;
   registered: boolean;
+  /** When a session from this agent last connected (ISO 8601), from a helper that records it. */
+  lastConnectedAt?: string;
 }
 
 export interface Choice {

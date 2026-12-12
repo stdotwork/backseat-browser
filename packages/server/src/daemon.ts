@@ -13,6 +13,7 @@ import {
 } from '@backseat-browser/protocol';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 
+import { AgentConnections } from './agent-connections.js';
 import { Agents } from './agents/conversations.js';
 import { removeStaleT3Credentials } from './agents/stale-t3-credential.js';
 import { T3PanelPairing } from './agents/t3-pairing.js';
@@ -63,6 +64,7 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
   const roles = new WeakMap<IncomingMessage, ConnectionRole>();
   const browsers = new Map<WebSocket, BrowserConnection>();
   const sessions = new Map<WebSocket, ToolSession>();
+  const connections = new AgentConnections(stateDir);
   const control: ControlState = {
     sessions,
     sessionBrowsers: new Map(),
@@ -72,10 +74,11 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
     peers: new Map(),
     t3Threads: new Map(),
     calls: new Map(),
+    connections,
   };
   const server = runningMcpCommand();
   const agents = options.agents ?? new Agents({ env: process.env, stateDir, server });
-  const setup = options.setup ?? new Setup({ env: process.env, server, agents });
+  const setup = options.setup ?? new Setup({ env: process.env, server, agents, connections });
   const pairing = options.pairing ?? new T3PanelPairing({ env: process.env });
   const panel: PanelServices = { agents, setup, pairing };
   let closeDaemon: (() => Promise<void>) | undefined;

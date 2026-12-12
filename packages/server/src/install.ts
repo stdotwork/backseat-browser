@@ -249,22 +249,32 @@ function t3HomeOf(home: string, env: NodeJS.ProcessEnv, platform: Platform): str
   return nonEmpty(env.T3CODE_HOME) ?? pathsOf({ platform }).join(home, '.t3');
 }
 
+/**
+ * The command one agent's entry runs: the MCP command with `--agent <id>`, so the helper knows which agent's entry
+ * started it. Clients keep one server per name, so an entry with other arguments (T3 Code's, an older one without the
+ * flag) replaces this one rather than adding a second.
+ */
+export function agentServer(agent: Agent, server: McpCommand): McpCommand {
+  return { command: server.command, args: [...server.args, '--agent', agent] };
+}
+
 export async function installAgent(options: InstallAgentOptions): Promise<AgentInstallResult> {
   const spec = AGENT_SPECS[options.agent];
+  const server = agentServer(options.agent, options.server);
   const configPath = agentConfigPath(options.agent, options.home, options.env, options.platform);
   const executable =
     spec.mcpCli === undefined
       ? undefined
       : (options.executable ?? (await executableOnPath(spec.mcpCli, options.env, options.platform)));
   if (executable === undefined || spec.mcpCli === undefined) {
-    await editAgentConfig(options.agent, configPath, options.server, 'install');
+    await editAgentConfig(options.agent, configPath, server, 'install');
     return { agent: options.agent, configPath, method: 'file' };
   }
 
   if (await hasAgentServer(options.agent, configPath)) {
     await removeAgentWithCli(spec.mcpCli, executable, options.env);
   }
-  await addAgentWithCli(spec.mcpCli, executable, options.server, options.env);
+  await addAgentWithCli(spec.mcpCli, executable, server, options.env);
   if (!(await hasAgentServer(options.agent, configPath))) {
     throw new Error(`${spec.name} did not write backseat-browser to ${configPath}`);
   }

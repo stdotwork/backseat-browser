@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { SETUP_AGENTS, type AgentsStatus, type SetupStatus } from '@backseat-browser/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { AgentConnections } from '../src/agent-connections.js';
 import { Setup } from '../src/setup.js';
 
 let root: string;
@@ -108,7 +109,7 @@ describe('adding one agent', () => {
     expect(status.agents.find((a) => a.id === 'claude')).toEqual({ id: 'claude', found: true, registered: false });
     expect(status.agents.find((a) => a.id === 'codex')).toEqual({ id: 'codex', found: true, registered: true });
     expect(await readFile(join(home, '.codex', 'config.toml'), 'utf8')).toBe(
-      '[mcp_servers.backseat-browser]\ncommand = "/usr/bin/node"\nargs = ["/x/cli.js", "mcp"]\ntool_timeout_sec = 330\n',
+      '[mcp_servers.backseat-browser]\ncommand = "/usr/bin/node"\nargs = ["/x/cli.js", "mcp", "--agent", "codex"]\ntool_timeout_sec = 330\n',
     );
     expect(existsSync(join(home, '.claude.json'))).toBe(false);
     // The browser link is not touched.
@@ -142,14 +143,14 @@ describe('adding one agent', () => {
     const vscodeConfig = JSON.parse(await readFile(join(home, '.config', 'Code', 'User', 'mcp.json'), 'utf8')) as {
       servers: Record<string, unknown>;
     };
-    expect(vscodeConfig.servers['backseat-browser']).toEqual({ type: 'stdio', command: server.command, args: server.args });
+    expect(vscodeConfig.servers['backseat-browser']).toEqual({ type: 'stdio', command: server.command, args: [...server.args, '--agent', 'vscode'] });
 
     const opencodeConfig = JSON.parse(await readFile(join(home, '.config', 'opencode', 'opencode.json'), 'utf8')) as {
       mcp: Record<string, unknown>;
     };
     expect(opencodeConfig.mcp['backseat-browser']).toEqual({
       type: 'local',
-      command: [server.command, ...server.args],
+      command: [server.command, ...server.args, '--agent', 'opencode'],
       enabled: true,
     });
   });
@@ -161,5 +162,16 @@ describe('adding one agent', () => {
     expect((await readFile(join(home, '.codex', 'config.toml'), 'utf8')).match(/\[mcp_servers\.backseat-browser\]/g)).toHaveLength(1);
     await expect(setup.addAgent('t3-code')).rejects.toThrow('Unsupported agent');
     await expect(setup.addAgent(undefined)).rejects.toThrow('Unsupported agent');
+  });
+});
+
+describe('setup status and connections', () => {
+  it('gives each agent its last connection and says that connections are recorded', async () => {
+    const connections = new AgentConnections(join(root, 'state'), () => new Date('2026-12-01T10:00:00.000Z'));
+    await connections.record('t3', 'claude-code');
+    const status = await new Setup({ env, server, agents: probe({ state: 'missing' }), find: found('claude'), platform: 'linux', connections }).status();
+    expect(status.recordsConnections).toBe(true);
+    expect(status.agents.find((a) => a.id === 't3')).toEqual({ id: 't3', found: false, registered: false, lastConnectedAt: '2026-12-01T10:00:00.000Z' });
+    expect(status.agents.find((a) => a.id === 'claude')).toEqual({ id: 'claude', found: true, registered: false });
   });
 });

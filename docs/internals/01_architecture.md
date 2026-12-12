@@ -27,6 +27,20 @@ that token together with the extension's `Origin`, so an MCP client using the `d
 the extension. Any program running as the owner can read either file or run `backseat-browser native-host` to get the
 extension token. The native host is normally started by Chromium, not by hand.
 
+## Agent connections
+
+When an MCP server's session registers, the daemon records the time against the client it came from, in
+`agent-connections.json` in the same folder (`0600`, written whole through a temporary file; `agent-connections.ts`).
+The client is the `--agent <id>` the entry passed (`backseat-browser mcp --agent claude`, written by `setup`), when that
+is one of the setup client ids; any other value is ignored. Without it, the MCP client's own name maps `claude-code` to
+Claude Code and `codex-mcp-client` or `codex` to Codex, which also covers the panel's direct runs. Any other name is kept
+as the client named it, with control characters turned into spaces and cut to 80 characters, for at most 20 such names;
+the oldest goes first. The file stays on this machine: the only thing that reads it is `setup.status`, which gives each
+setup client its `lastConnectedAt` for the side panel's Connections
+([adding the tools](./08_side-panel.md#adding-the-tools-to-the-owners-agents)). A session registers when the agent's
+client finishes the MCP handshake, so the time says the agent started the server and got the tool list, not that it
+called a tool.
+
 ## The MCP server
 
 `backseat-browser mcp` serves the `tabs`, `read`, `screenshot`, `act` and `run_js` tools over stdio and starts the

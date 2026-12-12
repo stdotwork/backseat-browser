@@ -122,7 +122,8 @@ run `setup` again. Backseat Browser supports:
 - **T3 Code** (`$T3CODE_HOME/userdata/settings.json` or `~/.t3/userdata/settings.json`, under `mcpServers`)
 
 This adds a user-level MCP server named `backseat-browser` to that client's config, so every session you start yourself
-gets the tools. You do not need this for threads you start from the side panel: those get the tools by themselves.
+gets the tools. A session that was already running does not: restart the agent, or start a new session. Connections
+then shows when a session from each agent last connected (see [troubleshooting](./troubleshooting.md#an-agent-does-not-have-the-browser-tools)). You do not need this for threads you start from the side panel: those get the tools by themselves.
 
 ### T3 Code
 

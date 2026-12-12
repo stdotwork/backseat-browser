@@ -32,6 +32,21 @@ Make sure the browser is open with the extension turned on; the browser starts t
 still says so, open the side panel to see the helper's state. If the message
 says the extension was refused, the helper and the extension are out of step: see above.
 
+## An agent does not have the browser tools
+
+Open **Settings → General → Connections** and find the agent under "Your own agents":
+
+- **Add**: Backseat Browser is not in that agent's config yet. Press Add, or run `setup` again.
+- **Added. Restart … to use this browser**: the entry is there, but no session from that agent has connected since.
+  Agents read their MCP servers when a session starts, so quit the agent and start a new session; a session that was
+  already running keeps the tools it started with. In T3 Code, start a new thread.
+- **Connected … ago**: a session from that agent did get the tools at that time. If the agent you are talking to still
+  has none, it is an older session, or it was started some other way (another config folder, another profile); start a
+  new one.
+
+An agent that is not listed is not one `setup` knows. Add the configuration from "Use with any MCP client" to it
+yourself, as [install](./install.md#any-other-mcp-client) describes.
+
 ## An agent says the earlier session ended
 
 The helper restarted, so the agent's tab group, approvals and shared tabs are gone. It can open tabs again, or you can

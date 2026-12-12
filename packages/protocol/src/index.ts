@@ -468,7 +468,11 @@ export interface SetupStatus {
     found: boolean;
     /** The `backseat-browser` MCP entry is in that agent's user config. */
     registered: boolean;
+    /** When a session from this agent last connected to the helper (ISO 8601); absent when none has. */
+    lastConnectedAt?: string;
   }>;
+  /** True when the helper records agents' connections, so a missing `lastConnectedAt` means none yet. Older helpers leave it out. */
+  recordsConnections?: boolean;
   t3: {
     state: T3State;
     /** T3 Code's address, such as `http://127.0.0.1:3773`, when it is running and the address is one Backseat Browser can use. */
@@ -619,6 +623,8 @@ export interface ControlSessionRegisterRequest {
   claimFileProblem?: { file: string; problem: ClaimFileProblem };
   /** The MCP process's pid. The daemon believes it only if that process holds this connection's socket. */
   pid?: number;
+  /** The setup agent whose MCP entry started this process (`backseat-browser mcp --agent <id>`). The daemon keeps only a known id. */
+  agent?: SetupAgent;
 }
 
 export interface ControlStatusRequest {
