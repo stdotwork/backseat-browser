@@ -64,6 +64,12 @@ call), the card goes away and nothing more is sent to the page for that call (se
 Some agents also show the question in their own thread (clients that support MCP form questions). The first answer
 counts. An answer there allows only that one request; site-wide settings are made only in the side panel.
 
+An Allow given in the agent's app counts as yours. Backseat Browser cannot tell who pressed it, and it trusts the app, which
+is your own program, to show the question to you. If you would rather answer only in the side panel, turn off **Settings →
+General → Answer prompts in the agent's chat**. Then the agent's app is not asked, and an answer from it, an Allow or a
+Decline, does nothing. A question the app already showed stays there until the prompt ends, and answering it does
+nothing either. The setting does not change T3 Code's Full access (below).
+
 ## What an approval covers
 
 Once a session may use a tab on a site (it opened the tab, you shared it, or you allowed a request there), it can

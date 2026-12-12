@@ -189,7 +189,7 @@ submits.
 A new tab's thread starts in no project, which is T3's Scratch project (`projects.ensureScratch`), and Settings can
 change that default to the last used project or a fixed one. Settings has two pages: General (default project when T3
 is connected, whether a waiting prompt shows a [system notification](./07_sessions-and-permissions.md#notifications-for-a-prompt-that-waits),
-Connections folded away, appearance) and Sites. Sites lists this tab's site and the sites with a grant,
+answering prompts in the agent's chat, Connections folded away, appearance) and Sites. Sites lists this tab's site and the sites with a grant,
 since a site left on `ask` is the same as one never seen, and the last requests Full access let through.
 
 ## The composer

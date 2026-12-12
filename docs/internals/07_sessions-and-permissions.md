@@ -139,6 +139,29 @@ the thread the agent runs in. The first answer counts and closes the other. An a
 request; site-wide grants are made only in the side panel. `claude -p` and `codex exec` cancel these questions, so a
 direct run asks in the side panel only.
 
+### Answers given in the agent's app
+
+An answer given in the agent's app counts as the owner's. The MCP client's `accept` is taken as Allow once and its
+`decline` as Decline (`ThreadPrompts.ask` in `prompt-elicitation.ts`); `cancel` and any error are taken as no answer.
+Nothing checks that a person gave it: Backseat Browser trusts the app to show the question to a person, because the app is the
+owner's own program (see the [trust model](./06_secrets-and-redaction.md#trust-model)).
+
+The owner can turn this off in Settings → General → **Answer prompts in the agent's chat**. It is on by default, and the
+panel keeps it in `chrome.storage.local` under `prompts.answerInChat` (`src/chat-answers.ts`). While it is off, only the
+side panel answers prompts, and a Decline from the app is ignored as well as an Allow:
+
+- **The extension decides.** `prompt.decide`, the request an answer from the app becomes, fails with a line saying chat
+  answers are off, before it looks at the prompt, and the prompt stays open. The setting is read at each answer, so a
+  question asked while it was on does nothing once it is off, and a change takes effect for the next answer. When the
+  setting cannot be read, chat answers do not count.
+- **The app is not asked.** A prompt that opens while the setting is off carries `chatAnswers: false` in
+  `browser.promptOpened`. The daemon then tells the session nothing about it, so no question shows in the thread, and it
+  refuses a `prompt.answer` for it. This spares the owner a question that would do nothing; the extension's refusal does
+  not depend on it, so a daemon that ignores the field (an older one) changes nothing but the useless question.
+  `PROTOCOL_VERSION` was not raised: the field is optional and the daemon's checks accept any other field.
+- **Not covered.** A question asked while the setting was on stays in the app until its prompt ends, and answering it does
+  nothing. The setting does not change T3 Code's Full access, which is not an answer to a prompt.
+
 T3 Code's Full access can answer a prompt instead of the owner; see [Full access](./09_t3-code.md#full-access).
 
 ### Notifications for a prompt that waits

@@ -2,6 +2,7 @@ import { Check, ChevronDown, Copy, Download, Moon, MoreHorizontal, Paintbrush, P
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AGENTS_MD_TIP } from '@backseat-browser/protocol';
 
+import { CHAT_ANSWERS_SETTING_KEY } from '../../src/chat-answers';
 import type { SitePermission } from '../../src/permissions';
 import { NOTIFY_SETTING_KEY } from '../../src/prompt-notify';
 import {
@@ -601,6 +602,22 @@ function NotifyWhenWaiting(): ReactNode {
   );
 }
 
+/** Whether an Allow or Decline given in the agent's own app answers a prompt. On unless the owner turns it off. */
+function AnswerInChat(): ReactNode {
+  const [on, setOn] = useStored<boolean>(CHAT_ANSWERS_SETTING_KEY, true);
+  return (
+    <label className="setting-row">
+      <span className="setting-text">
+        Answer prompts in the agent's chat
+        <small>When on, an Allow in the agent's app counts as yours. When off, prompts are answered only in this panel.</small>
+      </span>
+      <span className="check-field">
+        <input type="checkbox" checked={on === true} onChange={(event) => setOn(event.target.checked)} />
+      </span>
+    </label>
+  );
+}
+
 function DefaultProject({ state }: { state: T3State }): ReactNode {
   const [value, setValue] = useStored<string>(DEFAULT_PROJECT_KEY, NO_PROJECT);
   const [open, setOpen] = useState(false);
@@ -691,6 +708,7 @@ export function Settings({
               <div className="settings-page settings-top">
                 {state.status === 'ready' ? <DefaultProject state={state} /> : null}
                 <NotifyWhenWaiting />
+                <AnswerInChat />
                 <Connections live={live} state={state} startOpen={connections === true} />
               </div>
               <Appearance />

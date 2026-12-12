@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION } from '@backseat-browser/protocol';
 
+import { chatAnswersAllowed } from './chat-answers';
 import { ClaimStore } from './claims';
 import { askDaemon, sendPromptNotice } from './daemon-link';
 import { ChromeSitePermissionStore, PermissionPrompts } from './permissions';
@@ -36,13 +37,16 @@ export const permissionPrompts = new PermissionPrompts(siteStore, {
   onChange: promptsChanged,
   // The agent's own thread can show the prompt too; the background program tells the session that asked.
   // With the request it holds up, which the background program then waits for as long as the prompt waits.
-  onOpen: ({ session, ...prompt }, requestId) =>
+  // Unless the owner turned off answers in the agent's chat: then the thread is not asked at all.
+  chatAnswers: chatAnswersAllowed,
+  onOpen: ({ session, ...prompt }, requestId, chatAnswers) =>
     sendPromptNotice({
       type: 'browser.promptOpened',
       protocolVersion: PROTOCOL_VERSION,
       session,
       prompt,
       ...(requestId === undefined ? {} : { requestId }),
+      ...(chatAnswers === false ? { chatAnswers: false as const } : {}),
     }),
   onClose: (promptId) => sendPromptNotice({ type: 'browser.promptClosed', protocolVersion: PROTOCOL_VERSION, promptId }),
   fullAccess: t3FullAccess(

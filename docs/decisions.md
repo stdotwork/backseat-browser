@@ -330,6 +330,14 @@ For current behaviour, module paths and commands, see the [docs index](./README.
   was. A panel-launched agent that opens a tab before it claims its tabs is taken for self-started until the claim
   arrives, and its group then expands once. Worth revisiting only if Chromium lets a hidden page draw without being the
   front tab of a window, or stops focusing a window on injected mouse presses.
+- **An answer in the agent's chat counts as the owner's, with a switch.** When an agent's app supports MCP form
+  elicitation, a prompt is also asked there, and the app's `accept` allows the request exactly as the owner's click
+  does; nothing checks that a person pressed it. The owner chose to keep it, say so plainly in the docs (the app is the
+  owner's own program and is trusted to show the question to a person), and add Settings → General → "Answer prompts in
+  the agent's chat" (on by default). Off, the extension ignores every answer from the chat, Decline too, and the daemon
+  does not ask there; the panel's card is unaffected. Making the chat able only to decline was rejected: an agent that
+  runs where the owner is already reading its thread would have to switch to the panel for every Allow, which is the
+  friction the question in the thread exists to remove.
 - **No overlay in the page while an agent works.** Anything drawn into the page is visible to the site's scripts, so the
   agent's tabs sit in a tab group named for its session, and the side panel lists the sessions using the browser.
 

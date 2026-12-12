@@ -7,7 +7,9 @@ which tabs and origins a session may use are in [sessions and permissions](./07_
 ## Trust model
 
 Backseat Browser protects the browser from websites and from other users or machines. It does not protect it from
-programs running as the owner, which can already read the owner's home folder, browser profile and T3's own data.
+programs running as the owner, which can already read the owner's home folder, browser profile and T3's own data. For the
+same reason an answer to a permission prompt given in the agent's own app counts as the owner's, unless the owner turns that
+off; see [Prompts](./07_sessions-and-permissions.md#answers-given-in-the-agents-app).
 
 ## Values only the owner enters
 
