@@ -45,7 +45,7 @@ export function ApprovalStack({ order, keys, children }: { order: readonly strin
   const locks = useRef(new Map<string, number>());
   const before = useRef<{ order: readonly string[]; keyed: string | undefined }>({ order: [], keyed: undefined });
   const gate = useRef(new KeyGate());
-  const [, redraw] = useReducer((tick: number) => tick + 1, 0);
+  const [drawn, redraw] = useReducer((tick: number) => tick + 1, 0);
   const orderKey = order.join('\n');
   useLayoutEffect(() => {
     if (orderKey === before.current.order.join('\n') && keyed === before.current.keyed) return;
@@ -117,7 +117,9 @@ export function ApprovalStack({ order, keys, children }: { order: readonly strin
     });
   }, []);
   const lockedAt = locks.current;
-  const stack = useMemo<Stack>(() => ({ locked: (id) => (lockedAt.get(id) ?? 0) > now, keyed, register, seen }), [lockedAt, now, keyed, register, seen]);
+  // `locks` is changed in place, so every redraw (a lock set or ended) gives the cards a new value. Keyed on the clock
+  // alone, a redraw in the same millisecond as the render before it kept the old value, and a card stayed live.
+  const stack = useMemo<Stack>(() => ({ locked: (id) => (lockedAt.get(id) ?? 0) > now, keyed, register, seen }), [lockedAt, now, drawn, keyed, register, seen]);
   return <StackContext.Provider value={stack}>{children}</StackContext.Provider>;
 }
 
