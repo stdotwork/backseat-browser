@@ -44,6 +44,22 @@ during the wait included, so a change in the wait's last 150 ms keeps it going. 
 not settle on its own, and the checks it would have run after its settle (another origin, a replaced page) run after
 the wait instead. A `wait` for text keeps the settle before it.
 
+### Waiting for text
+
+A `wait` for text looks at the page every 100 ms for up to 10 seconds (`waitForText` in `actions.ts`). It matches the
+page's text as a read shows it: the body's `innerText`, from the main frame's context pinned to the approved origin,
+with its whitespace collapsed and every value the tab or the owner holds as a secret taken out first (`scrubKnown`; see
+[secrets and redaction](./06_secrets-and-redaction.md#the-owners-values)). Before each look the page's secret fields are
+collected again (`rememberPageSecrets`), as a read collects them. The wait's own text has its whitespace collapsed too,
+so text that runs across lines matches as a read prints it.
+
+So a wait for a hidden value, for text that holds one, or for part of one never matches, and it ends as a wait for text
+that is not there does: after 10 seconds, with `The text did not appear within 10 seconds.`, which quotes no text (an
+error that quoted it would have the secrets taken out, and so say which guesses were secrets). Refusing at once a wait
+whose text holds a known secret was rejected: the quick refusal would itself tell the agent that its guess was a secret,
+and it would not catch a guess of part of a value. Not covered: a value of fewer than four characters, which a read
+hides only on its own field's line, so a wait matches it in the page's text as a read shows it there.
+
 A navigation invalidates refs held from before it.
 
 ## Inputs the browser draws

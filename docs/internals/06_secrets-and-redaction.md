@@ -57,7 +57,8 @@ the tab, because a copy of it can reach any tab: pasted there, or echoed by a pa
 more in that set is taken out of what every tab reports, as a tab's own values are: its page in a read, `find`, diffs
 and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`,
 the header of every reply, and a permission prompt's notice to the agent's side, which carries a title or an address only
-where [prompts](./07_sessions-and-permissions.md#prompts) say); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
+where [prompts](./07_sessions-and-permissions.md#prompts) say); the page's text a `wait` for text is matched against
+([waiting for text](./05_actions.md#waiting-for-text)); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
 whatever the step threw, such as an exception the page raised); the reason a page could not be read after a load
 (`unread`); the HTML of a picked element; and the result and error of `run_js` (`scrubOwnerValues`: every string and key
 of the returned value, in the address forms too, but only where the value is written out whole; the error the script threw
