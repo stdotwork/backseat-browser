@@ -187,4 +187,17 @@ describe('setup status and connections', () => {
     expect(status.agents.find((a) => a.id === 't3')).toEqual({ id: 't3', found: false, registered: false, lastConnectedAt: '2026-12-01T10:00:00.000Z' });
     expect(status.agents.find((a) => a.id === 'claude')).toEqual({ id: 'claude', found: true, registered: false });
   });
+
+  it('reports the helper version it was given, and leaves the field out for a development build', async () => {
+    const setup = (version?: string) => new Setup({ env, server, agents: probe({ state: 'missing' }), find: found(), platform: 'linux', version });
+    expect((await setup('0.2.0-rc.1').status()).helperVersion).toBe('0.2.0-rc.1');
+    // A development build has no version: the key is absent, not undefined or a placeholder.
+    expect('helperVersion' in (await setup(undefined).status())).toBe(false);
+    expect('helperVersion' in JSON.parse(JSON.stringify(await setup().status()))).toBe(false);
+  });
+
+  it('keeps the helper version in the status that adding an agent returns', async () => {
+    const status = await new Setup({ env, server, agents: probe({ state: 'missing' }), find: found('claude'), platform: 'linux', version: '0.2.0' }).addAgent('claude');
+    expect(status.helperVersion).toBe('0.2.0');
+  });
 });

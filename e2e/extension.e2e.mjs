@@ -19,6 +19,7 @@ import {
 import { checkDaemonRestart } from './checks-reconnect.mjs';
 import { checkInstallCommand } from './checks-install.mjs';
 import { checkProductInstall } from './checks-product-install.mjs';
+import { checkHelperVersion } from './checks-helper-version.mjs';
 import { checkStaleWorker } from './checks-stale-worker.mjs';
 import { checkRealUse } from './checks-real-use.mjs';
 import { checkAgentTools } from './checks-agent-tools.mjs';
@@ -114,6 +115,7 @@ try {
   const senderGuard = await panelPage.evaluate(async () => await chrome.runtime.sendMessage({ type: 'panel.state' }));
   assert(senderGuard?.ok === false && senderGuard.error === 'Forbidden', `A tab-hosted panel message was not refused: ${JSON.stringify(senderGuard)}`);
   console.log('Panel message guard: extension page hosted in a tab was refused');
+  await checkHelperVersion(browserContext, extensionId);
 
   const permission = await checkPermissions({
     mcpClient,

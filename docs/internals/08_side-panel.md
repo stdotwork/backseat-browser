@@ -282,6 +282,28 @@ modes. A name already in use gets a number instead of replacing that theme. A ch
 through `chrome.storage.onChanged`. Custom CSS goes through T3's own filter, which removes rules that load remote
 files.
 
+## The helper row
+
+Settings → General → Connections → Helper shows the helper's state (`HelperStep` in `Setup.tsx`). While it is connected, it
+says "Running, version 0.2.0" with Ready, using the `helperVersion` the helper reports
+([protocol versions](./01_architecture.md#protocol-versions)). The panel compares its numbers with the extension's own
+version (`chrome.runtime.getManifest().version`, which holds only the numeric part for a prerelease, so `0.2.0-rc.1` counts as
+`0.2.0`; `helperAge` in `lib/helper-version.ts`):
+
+- **Older helper**: "Running, version 0.1.0. The helper on this machine is older than this extension. Run this to update it:"
+  and the setup command with Copy. The helper works, so this is a note in the row only: the Ready badge stays, and neither
+  the banner nor the setup card, which are for a helper that is not connected, appears.
+- **Newer helper**: "Running, version 0.3.0. This extension is older than the helper. Reload Backseat Browser on your
+  browser's extensions page, or update it." The same words as a refused older extension.
+- **Same numbers, or the extension's version unreadable**: "Running, version 0.2.0".
+- **No version** (a development build, a helper from before the field, or a value not in the release format): "Running",
+  and nothing is compared, so a development build is never told to update.
+
+The row text is in `helperVersionNote`; the command is the one in [the command](./02_installing-the-helper.md#the-command).
+Unit tests cover the comparison and the texts (`panel-helper-version.test.ts`). `e2e/checks-helper-version.mjs` draws the row
+on the headless panel from a made-up helper version for each case above and reads its text; it was not looked at in a
+real side panel or with a real older helper.
+
 ## Adding the tools to the owner's agents
 
 Settings → General → Connections lists only the supported MCP clients detected on this machine (Claude Code, Codex,
