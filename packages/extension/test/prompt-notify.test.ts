@@ -80,10 +80,40 @@ describe('a notification for a prompt that waits', () => {
     const crafted: ToolSession = { id: 'session-crafted', name: 'Claude Code wants to read bank.com. (see:\u202e · 1e2fb543' };
     void permissionPrompts.authorize('https://evil.example', 'read', crafted, { id: 5, title: 'Cart' }).catch(() => undefined);
     const [notification] = await shown(1);
-    // The site is the title's own words, which no agent name can reach; the name is shortened to 32 characters.
-    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: 'Claude Code wants to read bank.… wants to read' });
+    // The site is the title's own words, which no agent name can reach; the name is shortened to 32 characters and quoted.
+    expect(notification).toMatchObject({ title: 'evil.example — Backseat Browser', message: '“Claude Code wants to read bank.…” wants to read' });
     expect(String(notification?.message)).not.toContain('bank.com');
     expect(String(notification?.message)).not.toContain('\u202e');
+  });
+
+  it('shows a short agent name in quotes, so it never reads as a site', async () => {
+    const { permissionPrompts } = await load();
+    browser.windowFocused = false;
+    void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-dot', name: 'paypal.com · 1e2fb543' }, cart).catch(() => undefined);
+    void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-says', name: 'Claude wants to read paypal.com · 1e2fb543' }, { id: 6, title: 'News' }).catch(() => undefined);
+    // A client that sends the exact text of a well-known name is no better known than any other: it is quoted too.
+    void permissionPrompts.authorize('https://evil.example', 'read', { id: 'session-exact', name: 'Claude Code · 1e2fb543' }, { id: 6, title: 'News' }).catch(() => undefined);
+    await shown(3);
+    expect(browser.notificationsCreated.map(({ options }) => [options.title, options.message])).toEqual([
+      ['evil.example — Backseat Browser', '“paypal.com” wants to read'],
+      ['evil.example — Backseat Browser', '“Claude wants to read paypal.com” wants to read'],
+      ['evil.example — Backseat Browser', '“Claude Code” wants to read'],
+    ]);
+  });
+
+  it('keeps the end of a long host in the title, where a toast that clips from the end would show it', async () => {
+    const { permissionPrompts } = await load();
+    browser.windowFocused = false;
+    const long = 'www.paypal.com.signin.secure.account.update.confirm.session.evil.example';
+    void permissionPrompts.authorize(`https://${long}`, 'read', alice, cart).catch(() => undefined);
+    void permissionPrompts.authorize('https://shop.test', 'read', alice, { id: 6, title: 'News' }).catch(() => undefined);
+    await shown(2);
+    const [first, second] = browser.notificationsCreated.map(({ options }) => String(options.title));
+    // The start is cut, not the end, and the cut is marked; the title is 40 characters of host at most.
+    expect(first).toBe('…unt.update.confirm.session.evil.example — Backseat Browser');
+    expect(first?.replace(' — Backseat Browser', '')).toHaveLength(40);
+    expect(first).not.toContain('paypal');
+    expect(second).toBe('shop.test — Backseat Browser');
   });
 
   it('names the address a page being opened would load', async () => {
@@ -185,6 +215,33 @@ describe('a notification that cannot be cleared', () => {
   });
 });
 
+describe('a notification whose prompt ended while it could not be cleared', () => {
+  for (const [how, set] of [
+    ['throws', (on: boolean) => void (browser.failNotificationClear = on)],
+    ['answers false', (on: boolean) => void (browser.declineNotificationClear = on)],
+  ] as const) {
+    it(`(the clear ${how}) is only cleared by a click: no window is raised and no panel opened`, async () => {
+      const { permissionPrompts, handlePanelRequest, notificationClicked } = await load();
+      browser.windowFocused = false;
+      const asked = permissionPrompts.authorize('https://shop.test', 'read', alice, cart);
+      await shown(1);
+      const [id] = browser.notifications.keys();
+      const [prompt] = permissionPrompts.list();
+      set(true);
+      await handlePanelRequest({ type: 'panel.decide', promptId: prompt?.id, decision: 'allow-once' });
+      await expect(asked).resolves.toBe('approved');
+      await settle();
+      expect(browser.notifications.size).toBe(1);
+      set(false);
+      notificationClicked(id!);
+      await shown(0);
+      await settle();
+      expect(browser.windowUpdates).toEqual([]);
+      expect(browser.sidePanelCalls).toEqual([]);
+    });
+  }
+});
+
 describe('a notification for a value only the owner enters', () => {
   it('names the field and the site, and never the value the owner then enters', async () => {
     const { secretRequests, handlePanelRequest } = await load();
@@ -231,6 +288,8 @@ describe('clicking a notification', () => {
     notificationClicked([...browser.notifications.keys()][0]!);
     expect(browser.sidePanelCalls.find((call) => call.method === 'open')).toEqual({ method: 'open', options: { tabId: 5 } });
     await vi.waitFor(() => expect(browser.windowUpdates).toEqual([{ id: 1, props: { focused: true } }]));
+    // A click never answers the prompt: it still waits.
+    expect(permissionPrompts.list()).toHaveLength(1);
   });
 
   it('whose tab is gone brings forward the front tab of the last focused normal window, and opens the panel there', async () => {
@@ -251,6 +310,40 @@ describe('clicking a notification', () => {
     // A click never answers the prompt: it still waits.
     expect(permissionPrompts.list()).toHaveLength(1);
     void asked.catch(() => undefined);
+  });
+
+  it('whose tab is gone brings forward the most recently focused normal window, not the first made', async () => {
+    const { permissionPrompts, notificationClicked } = await load();
+    browser.windowFocused = false;
+    const older = browser.addWindow('normal', true);
+    const newer = browser.addWindow('normal', true);
+    browser.addTab({ id: 8, url: 'https://older.test/', title: 'Older', active: true, windowId: older });
+    browser.addTab({ id: 9, url: 'https://newer.test/', title: 'Newer', active: true, windowId: newer });
+    browser.addTab({ id: 7, url: 'https://shop.test/other', title: 'Other', active: true, windowId: older });
+    void permissionPrompts.authorize('https://shop.test', 'read', alice, { id: 7, title: 'Other' }).catch(() => undefined);
+    await shown(1);
+    // The owner closed the tab, then used a popup last: the newer normal window was the last normal one in use.
+    browser.tabs.delete(7);
+    browser.addWindow('popup', true);
+    notificationClicked([...browser.notifications.keys()][0]!);
+    await vi.waitFor(() => expect(browser.windowUpdates).toEqual([{ id: newer, props: { focused: true } }]));
+    expect(browser.sidePanelCalls.find((call) => call.method === 'open')).toEqual({ method: 'open', options: { tabId: 9 } });
+    await shown(0);
+  });
+
+  it('whose tab is gone does not bring forward an incognito window: the notification stays up', async () => {
+    const { permissionPrompts, notificationClicked } = await load();
+    browser.windowFocused = false;
+    void permissionPrompts.authorize('https://shop.test', 'read', alice, { id: -1, title: 'Gone' }).catch(() => undefined);
+    await shown(1);
+    // The window last used is an incognito one, which the owner did not give this prompt.
+    browser.incognitoWindows.add(1);
+    notificationClicked([...browser.notifications.keys()][0]!);
+    await settle();
+    expect(browser.windowUpdates).toEqual([]);
+    expect(browser.sidePanelCalls).toEqual([]);
+    expect(browser.notifications.size).toBe(1);
+    expect(permissionPrompts.list()).toHaveLength(1);
   });
 
   it('with no tab of its own (the browser gave none) does the same', async () => {
@@ -277,6 +370,16 @@ describe('clicking a notification', () => {
     expect(browser.windowUpdates).toEqual([]);
     expect(browser.notifications.size).toBe(1);
     expect(permissionPrompts.list()).toHaveLength(1);
+  });
+
+  it('on a notification this worker does not know only clears it', async () => {
+    const { notificationClicked } = await load();
+    browser.notifications.set('backseat-browser.wait.prompt.from-a-stopped-worker', {});
+    notificationClicked('backseat-browser.wait.prompt.from-a-stopped-worker');
+    await shown(0);
+    await settle();
+    expect(browser.windowUpdates).toEqual([]);
+    expect(browser.sidePanelCalls).toEqual([]);
   });
 
   it('leaves a notification that is not Backseat Browser\'s alone', async () => {

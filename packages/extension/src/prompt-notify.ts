@@ -1,6 +1,6 @@
 import { plainName } from '@backseat-browser/protocol';
 
-import { clientName, promptApproval, secretApproval, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
+import { clientName, mappedClientName, promptApproval, secretApproval, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { openPanelOn } from './panel-tab';
 import type { PermissionPrompt } from './permissions';
 import type { SecretRequest } from './secret-fill';
@@ -20,6 +20,8 @@ const PREFIX = 'backseat-browser.wait.';
 interface Shown {
   /** The tab a click brings forward and opens the panel on. */
   tabId?: number;
+  /** The prompt is over but the system did not clear its notification: kept to clear again, and a click only clears it. */
+  ended?: true;
 }
 
 /** Every waiting item this worker has seen, by notification id, and the notification it showed for it, if any. */
@@ -35,22 +37,30 @@ export async function notificationsWanted(): Promise<boolean> {
   return stored[NOTIFY_SETTING_KEY] !== false;
 }
 
+/** Most characters of the site's host the title shows: a toast clips a long title from its end, so the host is cut from its start. */
+const HOST_MAX = 40;
+
 /** Most characters of the agent's name a notification shows: the MCP client names itself, up to 80 characters. */
 const WHO_MAX = 32;
 
 /**
- * The text a notification shows: the site's host in the title, and in the message who asks and what, as the card's ask
+ * The text a notification shows: the site's host in the title (the end of a long one, which is the registrable part), and in the message who asks and what, as the card's ask
  * line says it. The site is the title's own words, so no agent name and no cut of a long message can push it out or
  * stand in for it. The agent's name is the MCP client's own, so it is cleaned as an element's name is (one line, no
- * hidden or reordering characters, no quote marks) and shortened. There is no full address or tab title: the system keeps
+ * hidden or reordering characters, no quote marks) and shortened, and shown in “ ” as an element's name is, so a name
+ * that looks like a site (`paypal.com`) or like the card's own words reads as a name. Only a well-known client's name
+ * that the panel's mapping produced from its id (`claude-code` is Claude Code) is shown bare: `mapped` says it was. There is no full address or tab title: the system keeps
  * notifications in its own history (and some setups mirror them to a phone), and an address can carry a token in its
  * query or a title a mail subject. No value is ever part of it.
  */
-export function notificationText(model: ApprovalModel): { title: string; message: string } {
-  const who = plainName(model.ask.who ?? '', WHO_MAX);
+export function notificationText(model: ApprovalModel, mapped = false): { title: string; message: string } {
+  const name = plainName(model.ask.who ?? '', WHO_MAX);
+  const who = name === '' || mapped ? name : `“${name}”`;
   // The card's verb ends in "on" when the site follows it; here the site is in the title.
   const verb = model.ask.verb.replace(/\s+on$/, '');
-  return { title: `${model.ask.subject} — ${TITLE}`, message: [who, verb].filter((part) => part !== '').join(' ') };
+  const host = [...model.ask.subject];
+  const site = host.length <= HOST_MAX ? model.ask.subject : `…${host.slice(-(HOST_MAX - 1)).join('')}`;
+  return { title: `${site} — ${TITLE}`, message: [who, verb].filter((part) => part !== '').join(' ') };
 }
 
 /**
@@ -85,10 +95,13 @@ function panelTabOf(documentUrl: string | undefined): number | undefined {
   }
 }
 
-/** The window last used (a normal one) and its front tab: where a prompt with no tab of its own, or a gone one, goes. */
+/**
+ * The window last used (a normal one, never an incognito one: the owner did not give it this prompt) and its front tab:
+ * where a prompt with no tab of its own, or a gone one, goes.
+ */
 async function frontOfLastWindow(): Promise<{ windowId: number; tabId: number | undefined } | undefined> {
   const window = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => undefined);
-  if (window?.id === undefined) return undefined;
+  if (window?.id === undefined || window.incognito === true) return undefined;
   return { windowId: window.id, tabId: window.tabs?.find((tab) => tab.active === true)?.id };
 }
 
@@ -102,28 +115,37 @@ async function frontTab(): Promise<number | undefined> {
  * is on and the owner is not looking at a panel; one that no longer waits loses its own.
  */
 export function syncWaitingNotifications(prompts: readonly PermissionPrompt[], secrets: readonly SecretRequest[], asker: (session: PermissionPrompt['session']) => string = (session) => clientName(session.name)): Promise<void> {
-  const waiting = new Map<string, () => { model: ApprovalModel; tabId: number | undefined }>();
-  for (const prompt of prompts) waiting.set(promptKey(prompt.id), () => ({ model: promptApproval(prompt, asker(prompt.session)), tabId: prompt.tab?.id }));
-  for (const request of secrets) waiting.set(secretKey(request.id), () => ({ model: secretApproval(request, asker(request.session)), tabId: request.tab.id }));
+  const waiting = new Map<string, () => { model: ApprovalModel; mapped: boolean; tabId: number | undefined }>();
+  // Bare only when the mapping made the name: a client that sent the text of a well-known name itself is not that client.
+  const isMapped = (session: PermissionPrompt['session'], who: string): boolean => mappedClientName(session.name) === who;
+  for (const prompt of prompts) {
+    const who = asker(prompt.session);
+    waiting.set(promptKey(prompt.id), () => ({ model: promptApproval(prompt, who), mapped: isMapped(prompt.session, who), tabId: prompt.tab?.id }));
+  }
+  for (const request of secrets) {
+    const who = asker(request.session);
+    waiting.set(secretKey(request.id), () => ({ model: secretApproval(request, who), mapped: isMapped(request.session, who), tabId: request.tab.id }));
+  }
   queue = queue.then(async () => {
     // Deleting the entry being visited is safe while iterating a Map.
     for (const [id, shown] of known) {
       if (waiting.has(id)) continue;
-      known.delete(id);
-      if (shown !== undefined) await clear(id);
+      if (shown === undefined || (await clear(id))) known.delete(id);
+      // Kept until the system says it is cleared, as a panel's clear is, so a click on it is known to be on a prompt that is over.
+      else known.set(id, { ...shown, ended: true });
     }
     const fresh = [...waiting].filter(([id]) => !known.has(id));
     if (fresh.length === 0) return;
     for (const [id] of fresh) known.set(id, undefined);
     if (!(await notificationsWanted().catch(() => true)) || (await ownerSeesPanel())) return;
     for (const [id, describe] of fresh) {
-      const { model, tabId } = describe();
+      const { model, mapped, tabId } = describe();
       const target = tabId ?? (await frontTab());
       try {
         await chrome.notifications.create(id, {
           type: 'basic',
           iconUrl: chrome.runtime.getURL('/icons/icon-128.png'),
-          ...notificationText(model),
+          ...notificationText(model, mapped),
           requireInteraction: true,
         });
         known.set(id, target === undefined ? {} : { tabId: target });
@@ -141,7 +163,9 @@ export function clearWaitingNotifications(): Promise<void> {
     for (const [id, shown] of known) {
       if (shown === undefined) continue;
       // Kept as shown until the system says it is cleared, so a clear that failed is tried again by the next one.
-      if (await clear(id)) known.set(id, undefined);
+      if (!(await clear(id))) continue;
+      if (shown.ended === true) known.delete(id);
+      else known.set(id, undefined);
     }
   }).catch(() => undefined);
   return queue;
@@ -159,11 +183,17 @@ export async function clearStaleNotifications(): Promise<void> {
  * the tab and its window come to the front all the same. When the tab is gone (closed, or none was known), the front tab
  * of the window last used takes its place; the gesture is spent by then, so Chrome may refuse the panel there, but the
  * window comes forward. The notification is cleared once something was brought forward, and stays when nothing could be.
+ * A click on a notification whose prompt is over (its clear failed) or that this worker does not know only clears it.
  */
 export function notificationClicked(id: string): void {
   if (!id.startsWith(PREFIX)) return;
-  const tabId = known.get(id)?.tabId;
+  const shown = known.get(id);
+  const tabId = shown?.tabId;
   void (async () => {
+    if (!known.has(id) || shown?.ended === true) {
+      await release(id);
+      return;
+    }
     const found = tabId !== undefined && tabId >= 0 ? await bringTab(tabId) : false;
     if (found || (await bringFrontTab())) await release(id);
   })();
@@ -192,7 +222,10 @@ async function bringFrontTab(): Promise<boolean> {
 
 /** A notification the owner followed: cleared, and no longer one this worker shows. */
 async function release(id: string): Promise<void> {
-  if ((await clear(id)) && known.get(id) !== undefined) known.set(id, undefined);
+  if (!(await clear(id))) return;
+  const shown = known.get(id);
+  if (shown?.ended === true) known.delete(id);
+  else if (shown !== undefined) known.set(id, undefined);
 }
 
 /** True when the system cleared the notification; false when it did not (an error, or none was there). */

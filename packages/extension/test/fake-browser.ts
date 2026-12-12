@@ -63,6 +63,10 @@ export class FakeBrowser {
   readonly extraWindows = new Map<number, FakeWindowType>();
   /** The window the browser last gave the focus, which a new tab goes to when no window is named. */
   lastFocusedWindowId = 1;
+  /** The windows (by id, window 1 included) that are incognito windows. */
+  readonly incognitoWindows = new Set<number>();
+  /** The windows by how recently the browser activated them, the least recent first: a new window starts at the front, a focused one moves to the end. */
+  readonly focusOrder: number[] = [1];
   /** The system notifications shown now, by id, with what each says. */
   readonly notifications = new Map<string, Record<string, unknown>>();
   /** Every `chrome.notifications.create`, in order, with what it said. */
@@ -77,6 +81,8 @@ export class FakeBrowser {
   readonly windowUpdates: Array<{ id: number; props: Record<string, unknown> }> = [];
   /** `chrome.notifications.clear` fails, as when the system's notification service does not answer. */
   failNotificationClear = false;
+  /** `chrome.notifications.clear` answers false and leaves the notification, as when the system did not clear it. */
+  declineNotificationClear = false;
   private nextWindowId = 100;
   private readonly listeners: EventListener[] = [];
   private contextSeq = 0;
@@ -101,6 +107,8 @@ export class FakeBrowser {
     this.noDefaultWindow = false;
     this.extraWindows.clear();
     this.lastFocusedWindowId = 1;
+    this.focusOrder.splice(0, this.focusOrder.length, 1);
+    this.incognitoWindows.clear();
     this.nextWindowId = 100;
     this.notifications.clear();
     this.notificationsCreated.length = 0;
@@ -109,14 +117,22 @@ export class FakeBrowser {
     this.sidePanelCalls.length = 0;
     this.windowUpdates.length = 0;
     this.failNotificationClear = false;
+    this.declineNotificationClear = false;
   }
 
   /** Another window, as `chrome.windows.create` makes it; `focus` gives it the focus. */
   addWindow(type: FakeWindowType, focus = false): number {
     this.nextWindowId += 1;
     this.extraWindows.set(this.nextWindowId, type);
-    if (focus) this.lastFocusedWindowId = this.nextWindowId;
+    this.focusOrder.unshift(this.nextWindowId);
+    if (focus) this.focusWindow(this.nextWindowId);
     return this.nextWindowId;
+  }
+
+  /** Makes the window the one last focused, the most recently activated. */
+  private focusWindow(id: number): void {
+    this.lastFocusedWindowId = id;
+    this.focusOrder.splice(0, this.focusOrder.length, ...this.focusOrder.filter((other) => other !== id), id);
   }
 
   /** The type of the window, as the browser reports it. */
@@ -245,9 +261,10 @@ export class FakeBrowser {
       windows: {
         get: async (id?: number) => this.windowInfo(id ?? 1),
         getLastFocused: async (options?: { populate?: boolean; windowTypes?: FakeWindowType[] }) => {
-          // With `windowTypes`, a window of another type is passed over: the last focused one of those types, else none.
+          // With `windowTypes`, a window of another type is passed over: the most recently activated one of those types, else none.
           const wanted = (id: number): boolean => options?.windowTypes === undefined || options.windowTypes.includes(this.windowType(id));
-          const id = wanted(this.lastFocusedWindowId) ? this.lastFocusedWindowId : [...(this.noDefaultWindow ? [] : [1]), ...this.extraWindows.keys()].find(wanted);
+          const exists = (id: number): boolean => (id === 1 ? !this.noDefaultWindow : this.extraWindows.has(id));
+          const id = [...this.focusOrder].reverse().find((candidate) => exists(candidate) && wanted(candidate));
           if (id === undefined) throw new Error('No last-focused window.');
           return {
             ...this.windowInfo(id),
@@ -258,7 +275,7 @@ export class FakeBrowser {
         update: async (id: number, props: { focused?: boolean }) => {
           this.windowUpdates.push({ id, props });
           if (props.focused === true) {
-            this.lastFocusedWindowId = id;
+            this.focusWindow(id);
             this.windowFocused = true;
           }
           return this.windowInfo(id);
@@ -296,6 +313,7 @@ export class FakeBrowser {
         },
         clear: async (id: string) => {
           if (this.failNotificationClear) throw new Error('The notification service did not answer.');
+          if (this.declineNotificationClear) return false;
           return this.notifications.delete(id);
         },
         getAll: async () => Object.fromEntries([...this.notifications.keys()].map((id) => [id, true])),
@@ -443,11 +461,11 @@ export class FakeBrowser {
     } as chrome.tabs.Tab;
   }
 
-  private windowInfo(id: number): { id: number; type: FakeWindowType; focused: boolean; state: string } {
+  private windowInfo(id: number): { id: number; type: FakeWindowType; focused: boolean; state: string; incognito: boolean } {
     if (id === 1 ? this.noDefaultWindow : !this.extraWindows.has(id)) throw new Error(`No window with id: ${id}.`);
     return id === 1
-      ? { id, type: 'normal', focused: this.windowFocused && this.lastFocusedWindowId === 1, state: this.windowState }
-      : { id, type: this.windowType(id), focused: this.lastFocusedWindowId === id, state: 'normal' };
+      ? { id, type: 'normal', focused: this.windowFocused && this.lastFocusedWindowId === 1, state: this.windowState, incognito: this.incognitoWindows.has(id) }
+      : { id, type: this.windowType(id), focused: this.lastFocusedWindowId === id, state: 'normal', incognito: this.incognitoWindows.has(id) };
   }
 
   private mustTab(id: number): FakeTab {
