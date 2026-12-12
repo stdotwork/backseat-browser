@@ -367,7 +367,10 @@ async function runInstall(args: string[]): Promise<void> {
   if (!found) process.stderr.write('No supported browser installation found; installing for Chromium. Use --browser to choose another.\n');
   const profiles = await runningProfiles(host);
   const skipped = (entry: { manifestPath: string }, reason: string): void => void process.stderr.write(`Skipped the browser link: ${entry.manifestPath} (${reason})\n`);
-  for (const manifest of await installNativeHost({ browsers, host, cliPath: runningCliPath(), profiles, skipped })) process.stdout.write(`${manifest}\n`);
+  const written = await installNativeHost({ browsers, host, cliPath: runningCliPath(), profiles, skipped });
+  for (const manifest of written) process.stdout.write(`${manifest}\n`);
+  // As setup: with no browser link written the browser cannot find the helper.
+  if (written.length === 0) process.exitCode = 1;
 }
 
 /** The port the user asked for with --port or BACKSEAT_BROWSER_PORT, or undefined when neither was given. */

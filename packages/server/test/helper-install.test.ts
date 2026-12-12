@@ -450,6 +450,9 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall on Linux (run
       const stranger: RunningProcess = { uid: ME + 1, argv: ['/x/chrome', `--user-data-dir=${attacker}`] };
       // This user's own browser, with a folder given relative to a working folder this program does not share.
       const relative = mine('/x/chrome', `--user-data-dir=${relativePath(process.cwd(), join(base, 'relative'))}`);
+      // Control: the same process run by this user is kept, so the folder is not one the temporary-folder filter drops
+      // (a checkout under /tmp would make the rest of this test pass with the uid check gone).
+      expect(await runningProfiles(currentHost({ HOME: home }, 'linux'), { ...noProcesses, readCommandLines: async () => [{ ...stranger, uid: ME }] })).toEqual([attacker]);
       const result = await setupHelper(options({ processDeps: { ...noProcesses, readCommandLines: async () => [stranger, relative] } }));
       expect(await readFile(target, 'utf8')).toBe('export PATH=$PATH\n');
       expect((await stat(target)).mode & 0o777).toBe(0o600);
