@@ -87,8 +87,14 @@ describe('act steps and document replacement', () => {
     // The agent's ref comes from a read of this document, after the debugger attached.
     await ensureAttached(tabId);
     const epoch = documentEpoch(tabId);
+    // A type with a ref types in the page call that focuses the field.
+    browser.commandHook = (_id, method) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') return { result: { value: { typed: true } } };
+      return undefined;
+    };
     browser.beforeCommand = (id, method) => {
-      if (id !== tabId || method !== 'Input.insertText') return;
+      if (id !== tabId || method !== 'Runtime.callFunctionOn') return;
       browser.beforeCommand = undefined;
       browser.navigate(id, `${B}/inbox`, '');
       browser.navigate(id, `${A}/form`, '');

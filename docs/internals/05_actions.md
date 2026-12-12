@@ -57,6 +57,162 @@ leaves the field as it was. `read` prints such an input as one field with its va
 `e14 inputtime "Delivery time" value="19:30"`, without the hour, day or year spinbuttons and the picker button the
 browser draws inside it (`VALUE_ONLY_CHILDREN` in `format.ts`).
 
+## Typing text
+
+A `fill`, and a `type` with a ref, put their text into the field in the same page call that focuses it
+(`SET_VALUE_IN` in `field-values.ts`, sent by `setFieldValue` in `actions.ts`), not as browser input afterwards.
+`Input.insertText` goes to whichever frame holds the focus when it arrives, and a frame of another site runs in a
+process of its own, so its script can take the focus between two commands. Replaying the commands `fill` used to send
+(focus, select, `Input.insertText`) in headless Chromium, a frame of another site that focused its own input again 0 ms
+after losing the focus got the text in 20 fills out of 20, and one that took the focus every 1 ms got it in 2 of 20.
+The page call runs as one task of the field's page, and the insert edits that document only: with the shipped page
+function in its place, the same two frames got the text in 0 of 20 and the field got it in 20 of 20.
+
+The call, with `userGesture` set:
+
+1. refuses an input or a textarea inside editable content (a `contenteditable` element that holds one) before it
+   focuses or selects it, in a `fill`'s first call as well as in the call that types: the page function answers
+   `notTyped: 'editable'`, so in a window with the focus the editable gets no `blur` or `focusout` from that call,
+   the control no `focus` or `focusin`, and the caret does not move (what the step sends before the call is in Not
+   covered, below). A wrapper that hands the focus to such a control is focused first, since where the focus goes is
+   known only then, and refused before the select and the typing. Otherwise it focuses the field (a `type` types at the
+   caret). A `fill` selects what the field holds in a call of its own just before, so the page sees the selection
+   first: an editor such as Draft.js or CKEditor 5 takes its selection from the document on `selectionchange`, which the
+   browser sends once the call that changed it has ended, and an editor that has not seen the selection puts the text in
+   at its old caret instead of over what was selected;
+2. checks that the field takes text: an input of type `text`, `search`, `url`, `tel`, `email`, `password` or
+   `number`, or a textarea, that is not read-only or disabled, or editable content; when the ref'd element does not (a
+   `div` with a role and a `tabindex` that hands the focus to an input inside it), the text goes into the element that
+   holds the focus after the focus call, if that one takes text and is a descendant of the ref'd element in the same
+   document (found through open shadow roots, and from inside a closed one, but not into a closed root of the ref'd
+   element, which the page cannot see into), and any other focus, a sibling or a frame, fails the step;
+3. checks that the field is the focused element of its document, through any shadow roots, open or closed, and that it
+   holds the document's selection, where `execCommand` inserts: a text field shows in the selection as itself in its
+   parent, and editable content holds both ends of it, read through the shadow roots the field is in
+   (`getComposedRanges`). In a window without the focus the selection can stay in another field while this one shows as
+   focused, and focusing a field that already shows as focused does not move it; the text then went into the other
+   field. When the field does not hold the selection, a `type` puts the caret at the end of the field, and a `fill`,
+   whose selection of what the field held is gone, fails the step: selecting again in this call would leave Draft.js or
+   CKEditor 5 typing at their old caret. An email or a number input has no selection API (`setSelectionRange` throws),
+   so in a window without the focus a `type` there focuses it again (`blur`, then `focus`), which moves the document's
+   selection into it, and moves the selection to its end (`Selection.modify`); the page gets no `blur`, `focus`,
+   `focusin` or `focusout` event from it. In a window with the focus those four events reach the page, and its `blur`
+   handlers run on the value the field still holds, so the `type` fails the step as a lost focus instead, with the field
+   and the selection left as they were. Selecting the input as a node of its parent instead passes the check but does
+   not type into it: in headless Chromium 159 `execCommand` then inserted nothing, or, in editable content, replaced the
+   input with the text. After the caret is moved, the focus and selection checks run again, and the step fails if they
+   do not pass. A browser without `getComposedRanges` (Chromium before 137) skips this check;
+4. sends `beforeinput` and `textInput`, as typing does: Chromium's `Input.insertText` sends both, trusted, and
+   `execCommand` sends neither. When a handler of the page cancels one, the page took the typing, and nothing more is
+   inserted, so the text never goes in twice. The call then answers with a promise, settled no sooner than a microtask
+   and a timer turn later: editors change the field after their handler returns (in headless Chromium 159, Lexical and
+   Draft.js a microtask later and Slate a task later), and a page may change it again in that time. The step counts as
+   typed once the field's text (its value, or the text of editable content) holds the text: for a `fill`, the text
+   itself, and for a `type`, what the field held with one copy of the text put in at some position (taking one copy
+   of the text out of the new text, at some position, gives the old text) and a changed value. Both compare letters
+   and digits only, without case, so a page that formats what it takes counts (a mask that puts `1234` in as `123-4`,
+   or one that capitalizes); a text with no letters or digits compares whole, by the same rule. The page checks every
+   10 ms until the field holds the text or 500 ms have passed (`CANCELLED_TYPING_WAIT_MS`), by its clock or by the
+   number of checks, so a page whose clock stands still still answers. A field that does not then hold the text fails
+   the step;
+5. checks the focus and the selection again, since those handlers may have moved them, and inserts the text with
+   `document.execCommand('insertText')`, which sends a trusted `input` event, so a framework such as React takes the
+   change as typing.
+
+`userGesture` gives the page the user activation that typing gives it, so a form a script sends into a new tab after
+the change still opens one. `execCommand` alone gives none, and the browser blocks that tab.
+
+The extension reads the call's answer as an object (`typeInPage` in `actions.ts`). The call has the usual 15 s command
+deadline, since the insert itself can take seconds: in headless Chromium 159, a 1,000-line fill (75,000 characters)
+took 4.5 s in CKEditor 5 and about 1.1 s in ProseMirror, Quill, TipTap and a textarea. When the answer is a promise
+(the page cancelled the typing), it is awaited with `Runtime.awaitPromise` and a deadline of its own, 3 s
+(`TYPING_ANSWER_DEADLINE_MS`): a page that replaced its timers before the step never settles it. The page's wait took
+about 500 ms in a foreground tab and in a hidden tab with focus emulation, which the tab reports as visible, and about
+1 s in a hidden tab without focus emulation, whose timers run once a second, also after it had been hidden for 5½
+minutes (Chrome's once-a-minute timers for long-hidden tabs did not show there; not checked in a headed browser). When
+a deadline passes, the step fails with `The page did not answer in time while the text was typed into e8, so it may or
+may not have gone in. Read the page before trying again.`, which does not quote the text.
+
+When a check fails or the browser does not take the text, nothing is typed and the step fails with one of these lines,
+none of which quotes the text: `e8 lost the focus before the text went in, so nothing was typed: the page or a frame in
+it moved the focus. Read the page and try again.` (also when the selection left the field), `e8 does not take typed
+text (it is not a text field, or it is read-only or disabled), so nothing was typed.`, `e8 is a text box inside editable
+content, which this step cannot type into safely; nothing was typed.`, `The page cancelled the typing in e8 and the
+field does not hold the text, so it may not have gone in. Read the page before trying again.` or `The browser did not
+take the text for e8, so nothing was typed.` The step is not tried again.
+
+A `fill` with empty text selects what the field holds in that call, then sends Backspace as a key press. A `type`
+without a ref and a `press` go to whatever holds the focus, by design, as `Input.insertText` and key events. A value
+only the owner enters never goes that way: `convertStep` takes `secret` only on a `fill`, which always has a ref.
+
+### Not covered
+
+- The Backspace of an empty `fill`, a `type` without a ref and a `press` are browser input: a frame of another site
+  that took the focus gets them.
+- `beforeinput` and `textInput` are sent from script, so their `isTrusted` is false; a page that ignores untrusted
+  events gets the text from the insert alone, and a page that cancels them without putting the text in fails the step
+  (step 4), where `Input.insertText` typed. No key events are sent, as `Input.insertText` sent none. A handler of
+  `textInput` that adds the event's text itself without cancelling it gets the text twice, as it does from
+  `Input.insertText`, whose `textInput` it also handles.
+- A page that cancels the typing and puts the text in more than 500 ms later fails the step, and the text still goes
+  in. A `fill` of the text the field already holds counts as typed when the page cancels the typing and leaves the
+  field as it was, whether or not the page handled it.
+- The check of a cancelled typing reads only the field's text. Comparing letters and digits without case, a page that
+  puts in other text with the same letters and digits (`a-d-a` for `Ada`) counts as typed. For a `type` the copy can
+  be anywhere in the field, but nothing else may change: a page that puts `Invalid` where `in` was typed into `x`,
+  or `Adapted` for `Ada` into an empty field, fails the step, although the text's letters are in the new text. A mask
+  that drops or changes letters or digits of the text, or of what the field held (a 10-digit phone mask given 11
+  digits), fails the step although part of the text went in. A `type` of a text with no letters or digits counts only
+  when taking one exact copy of it out of the field's text gives what the field held (a no-break space counts as a
+  space).
+- A page whose handler, or the insert itself, runs past the 15 s command deadline fails the step with the error above,
+  and the text may still go in after the step failed: in headless Chromium 159, a 2,000-line fill (151,000
+  characters) into CKEditor 5 took 15.6 s. A page that cancelled the typing and is busy for more than 3 s after it
+  fails the same way.
+- An element that does not take text (a checkbox, a `div` with `tabindex`) fails the step unless it hands the focus
+  to a field inside it (step 2). `Input.insertText` used to type wherever the document's selection was, which in
+  headless Chromium was another field.
+- An input or a textarea inside editable content (a `contenteditable` element that holds an input) is not typed into, by
+  a `fill` or a `type`: the step fails at the first call of the page function (step 1), before that call focuses or
+  selects it. The step's own `DOM.focus` of the element, which it sends before that call, is not prevented: in a window
+  with the focus it sends the editable `blur` and `focusout`, the control `focus` and `focusin`, and moves the caret
+  (checked in headless Chromium 159 with a `DOM.focus` and then the page function on an input and on a textarea in
+  editable content; not checked as a whole step through the tools). A wrapper that hands the focus to such a control
+  sends those events too, since it is focused to find where the focus goes. Its own selection and a range a page selects
+  around it both show in `getComposedRanges` as the input's index and the next in its parent, and `execCommand` at a
+  range around it replaced the input with the text, and after the page function's own repair of the selection put the
+  text beside it, in the editable, not into the input, which is why it is not typed into. In headless Chromium 159 the
+  two differ in `Selection.anchorOffset` and `focusOffset` (equal for the input's own selection, one apart for a range
+  around it), so typing into the one and not the other may be possible there; that rests on how that browser reports it,
+  was not checked in other versions, and is not used. Such an input took no `fill` or `type` before either: in a window
+  with the focus the step failed, and in one without it a `type` put its text beside the input and answered that it
+  typed.
+- A visible tab in a window without the focus: `holdInputFocus` turns on focus emulation only for a hidden tab, so
+  there `document.hasFocus()` is false. In headless Chromium 159 a tab opened in the foreground reports true, and the
+  first tab of a new browser and a tab in a new window opened in the background report false while visible, until
+  `Emulation.setFocusEmulationEnabled` is on. In such a window, with the shipped page function, a `focus` event does not
+  reach the page, so a wrapper that hands the focus to its field on `focus` fails the step (step 2), and Draft.js
+  0.11.7 and CodeMirror 6 (view 6.44.3) put a `fill`'s text before what they held (`WorldHello` for `World` over
+  `Hello`); the text stays in the field. CodeMirror reports it typed. Draft.js cancels the typing, so its `fill`
+  fails the step (step 4) with the text in the field. The same happens with the page function before the selection
+  check, where Draft.js reported it typed too.
+- Checked in headless Chromium 159 with the shipped page function, one `fill` and one `type` each, in a foreground
+  tab and in a visible window without the focus: text, email and number inputs, a React 19 controlled input, a
+  textarea, editable content, fields in open, closed and nested shadow roots and in a same-origin frame, a wrapper that
+  hands the focus to its input, and Lexical 0.54.0, ProseMirror (prosemirror-view 1.44.3), Slate 0.147.8, Draft.js
+  0.11.7, CKEditor 5 49.2.1, Quill 2.0.3, TipTap 3.35.2 and CodeMirror 6 (view 6.44.3): no text typed twice or lost,
+  apart from the window without the focus above. Also checked there: pages that cancel the untrusted events and put
+  the text in at once, a microtask later or a task later, or not at all, and handlers that move the selection into
+  another field. Checked again in a foreground tab after the check of a cancelled typing changed, with the answer read
+  as the extension reads it: the same results for each editor and field. Also checked there: a page that cancels the
+  typing and empties the field a microtask later (a `fill` of the text it held) or puts other text in fails the step;
+  a page whose clock stands still answers in 500 ms; a page that replaced `setTimeout` never answers; a mask that
+  cancels the typing and formats it (`123-4`, capitals) counts as typed; Maskito 5.7.0 lets the browser insert what
+  fits its mask and cancels only what it refuses, which then fails the step; and email and number inputs with the
+  selection in another field, in a window without the focus, get the text at their end. Checked in an earlier round:
+  password and `maxlength` inputs. `pnpm e2e` checks the focus-taking frame through the real tools
+  (`e2e/checks-real-use.mjs`).
+
 ## `run_js`
 
 `run_js` evaluates an expression or async function body in the page for cases the structured tools do not cover.
