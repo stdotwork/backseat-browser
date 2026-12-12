@@ -19,11 +19,19 @@ import { evaluatePage } from './evaluate';
 import { openedMark, openedSince, type OpenedTab } from './opened-tabs';
 import { readPage } from './page';
 import { assertNotOwnerUsing } from './owner-use';
-import { originOf, promptAddress, restrictedPageError, type AuthorizeResult, type PromptRequester, type PromptTab } from './permissions';
+import {
+  originOf,
+  promptAddress,
+  restrictedPageError,
+  type AuthorizeResult,
+  type PromptReport,
+  type PromptRequester,
+  type PromptTab,
+} from './permissions';
 import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
 import { captureViewport } from './screenshot';
 import { pageTextLength, settleSnapshot, sleep, type SettleSnapshot } from './settle';
-import { ownerSecretsLoaded, scrubKnown } from './secret-text';
+import { ownerSecretsLoaded, scrubKnown, scrubReported } from './secret-text';
 import { canSessionUseTab, type StoredSession } from './sessions';
 import {
   closeSessionTab,
@@ -39,6 +47,7 @@ import {
   resolveSessionTab,
   sessionCurrentTab,
   sessionTabAt,
+  showsTab,
   switchSessionTab,
   type Landing,
   type SiteSetting,
@@ -150,7 +159,7 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
       // What the batch does, as the MCP server described it from its own redacted read, for the prompt to name; only when
       // it describes these very steps.
       const summary = summaryForSteps(request.params.summary, request.params.steps);
-      const pass = await permissionPrompts.authorize(origin, 'act', session, promptTab(tab), undefined, summary, requester);
+      const pass = await permissionPrompts.authorize(origin, 'act', session, promptTab(tab), undefined, summary, requester, async () => await reportedTab(session, tab, origin));
       await registeredSession(session);
       await recordApproval(pass, session.id, tab.id ?? -1, origin);
       const currentSession = await registeredSession(session);
@@ -185,7 +194,7 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
       await assertNotOwnerUsing(tab.id ?? -1);
       const origin = tabOrigin(tab);
       await sessionStore.observeTabOrigin(tab.id ?? -1, origin);
-      const pass = await permissionPrompts.authorize(origin, 'run_js', session, promptTab(tab), undefined, undefined, requester);
+      const pass = await permissionPrompts.authorize(origin, 'run_js', session, promptTab(tab), undefined, undefined, requester, async () => await reportedTab(session, tab, origin));
       await registeredSession(session);
       await recordApproval(pass, session.id, tab.id ?? -1, origin);
       const currentSession = await registeredSession(session);
@@ -461,7 +470,9 @@ async function openTabForSession(
   requester?: PromptRequester,
 ): Promise<TabLoadResult> {
   const origin = loadableOrigin(url);
-  const pass = await permissionPrompts.authorize(origin, 'open', session, undefined, promptAddress(url), undefined, requester);
+  // The address is the agent's own, so its side is told it, with any secret the owner entered taken out.
+  const report = async (): Promise<PromptReport> => ({ url: promptAddress(url, (address) => scrubReported(undefined, address, true)) });
+  const pass = await permissionPrompts.authorize(origin, 'open', session, undefined, promptAddress(url), undefined, requester, report);
   const current = await registeredSession(session);
   assertStillWanted(requester?.signal);
   const { tabId, ...landing } = await openSessionTab(current, url, sessionStore, claimStore, requester?.signal);
@@ -508,7 +519,7 @@ async function navigateTab(
     url = tab.url ?? tab.pendingUrl ?? '';
   } else {
     if (!approved) {
-      currentPass = await permissionPrompts.authorize(origin, 'read', session, promptTab(tab), undefined, undefined, requester);
+      currentPass = await permissionPrompts.authorize(origin, 'read', session, promptTab(tab), undefined, undefined, requester, async () => await reportedTab(session, tab, origin));
       await recordApproval(currentPass, session.id, tabId, origin);
       const afterRead = await resolveSessionTab(await registeredSession(session), tabId);
       assertSameOrigin(afterRead, origin);
@@ -520,9 +531,17 @@ async function navigateTab(
   }
   const target = loadableOrigin(url);
   const revisit = action !== 'goto' && (approved || currentPass !== undefined) && target === origin;
-  const pass: AuthorizeResult = revisit
-    ? (currentPass ?? 'approved')
-    : await permissionPrompts.authorize(target, 'open', session, promptTab(tab), promptAddress(url), undefined, requester);
+  let pass: AuthorizeResult;
+  if (revisit) pass = currentPass ?? 'approved';
+  else {
+    // The card shows the address the tab would load. The agent's side is told it only for a `goto`, whose address the agent
+    // sent: a history entry's or the tab's own address is the browser's, and only its origin is said.
+    const report = async (): Promise<PromptReport> => ({
+      ...(await reportedTab(session, tab, origin)),
+      ...(action === 'goto' ? { url: promptAddress(url, (address) => scrubReported(tabId, address, true)) } : {}),
+    });
+    pass = await permissionPrompts.authorize(target, 'open', session, promptTab(tab), promptAddress(url), undefined, requester, report);
+  }
 
   const current = await resolveSessionTab(await registeredSession(session), tabId);
   // Only a move from the page that was asked about: the tab may have gone elsewhere while the prompt waited.
@@ -657,7 +676,7 @@ async function authorizeRead(
     const setting = await siteStore.get(origin);
     if (setting !== 'read' && setting !== 'allow') throw new Error(READ_NEEDS_PROMPT);
     pass = 'approved';
-  } else pass = await permissionPrompts.authorize(origin, 'read', session, promptTab(tab), undefined, undefined, requester);
+  } else pass = await permissionPrompts.authorize(origin, 'read', session, promptTab(tab), undefined, undefined, requester, async () => await reportedTab(session, tab, origin));
   await recordApproval(pass, session.id, tabId, origin);
   const currentSession = await registeredSession(session);
   tab = await resolveSessionTab(currentSession, tabId);
@@ -683,8 +702,20 @@ function assertSameOrigin(tab: chrome.tabs.Tab, expectedOrigin: string): void {
   }
 }
 
+/** A tab as the side panel's card names it: by the title the browser reports, which only the owner sees there. */
 function promptTab(tab: chrome.tabs.Tab): PromptTab {
   return promptTabOf(tab.id ?? -1, tab.title);
+}
+
+/**
+ * What the agent's side is told of a prompt's tab: its title as `tabs list` would show it to the session now, its secrets
+ * taken out, and no title for a tab on an origin the session may not read yet, which `tabs list` names by its origin only.
+ * Full access is not asked: a prompt opens only while T3 does not confirm it.
+ */
+async function reportedTab(session: StoredSession, tab: chrome.tabs.Tab, origin: string): Promise<PromptReport> {
+  const current = await registeredSession(session);
+  if (!(await showsTab(current, tab.id ?? -1, origin, async (site) => await siteStore.get(site)))) return {};
+  return { title: scrubReported(tab.id, tab.title ?? '', false).trim() || '(untitled)' };
 }
 
 function promptTabOf(id: number, title: string | undefined): PromptTab {

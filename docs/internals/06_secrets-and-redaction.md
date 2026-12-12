@@ -55,8 +55,9 @@ daemon, so the agent's thread is not asked; it is the same in T3 threads and dir
 A value the owner entered is kept in a set of its own (`rememberOwnerSecret` in `secret-text.ts`), not as a value of
 the tab, because a copy of it can reach any tab: pasted there, or echoed by a page. Every value of four characters or
 more in that set is taken out of what every tab reports, as a tab's own values are: its page in a read, `find`, diffs
-and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`
-and the header of every reply); the page's text a `wait` for text is matched against
+and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`,
+the header of every reply, and a permission prompt's notice to the agent's side, which carries a title or an address only
+where [prompts](./07_sessions-and-permissions.md#prompts) say); the page's text a `wait` for text is matched against
 ([waiting for text](./05_actions.md#waiting-for-text)); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
 whatever the step threw, such as an exception the page raised); the reason a page could not be read after a load
 (`unread`); the HTML of a picked element; and the result and error of `run_js` (`scrubOwnerValues`: every string and key
@@ -258,7 +259,9 @@ for, not only its own field's).
 The tab's title and address come from the browser, not the tree, and a form that sends a password in its address (a
 GET login) puts it in both, in the header of every later reply and in `tabs list`. `scrubReported` takes the tab's
 remembered values out of the title and address (in their address forms) in `readPage`, `tabInfo` (`tabs list`, `open`,
-`switch`) and the dialog branch of `act`, whose dialog message also loses the tab's own values (`dialogNotice`). Both
+`switch`), the dialog branch of `act`, whose dialog message also loses the tab's own values (`dialogNotice`), and the
+title and address a permission prompt tells the agent's side (`reportedTab` in `requests.ts`; a tab the session may not
+read yet is told by its origin only, see [prompts](./07_sessions-and-permissions.md#prompts)). Both
 also take out the values the owner entered, in any tab ([the owner's values](#the-owners-values)).
 
 A form can also be sent into another tab, a new one or one it names (`target="results"`), which puts the values in that

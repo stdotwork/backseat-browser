@@ -1,4 +1,4 @@
-import type { ActStepSummary, ToolSession } from '@backseat-browser/protocol';
+import type { ActStepSummary, PromptNotice, ToolSession } from '@backseat-browser/protocol';
 
 import { assertStillWanted } from './cancel';
 
@@ -21,6 +21,17 @@ export interface StoredSitePermission {
 export interface PromptTab {
   id: number;
   title: string;
+}
+
+/**
+ * What the agent's side (the daemon, the MCP server and the agent's app) is told of a prompt besides its site, kept apart
+ * from what the side panel's card shows. Left out, it is told the site, the tab's id and nothing else.
+ */
+export interface PromptReport {
+  /** The tab's title as `tabs list` would show it to the session now, its secrets taken out; none for a tab it may not read. */
+  title?: string;
+  /** An address the agent sent itself (`open`, `goto`), its secrets taken out; never one only the browser knew. */
+  url?: string;
 }
 
 export interface PermissionPrompt {
@@ -69,9 +80,10 @@ export interface PermissionPromptsOptions {
   onChange?: (pending: PermissionPrompt[]) => void;
   /**
    * Called once when a prompt starts waiting, and once when it ends, however it ends. `chatAnswers` is whether an answer
-   * given in the agent's own chat counts for this prompt, as `chatAnswers` said when it opened.
+   * given in the agent's own chat counts for this prompt, as `chatAnswers` said when it opened. It is given the prompt as
+   * the agent's side may see it (`promptNotice`), never the card's tab title or address.
    */
-  onOpen?: (prompt: PermissionPrompt, requestId?: string, chatAnswers?: boolean) => void;
+  onOpen?: (prompt: PromptNotice & { session: ToolSession }, requestId?: string, chatAnswers?: boolean) => void;
   onClose?: (promptId: string) => void;
   /** Whether an answer given in the agent's own chat counts. Read when each prompt opens; left out, it counts. */
   chatAnswers?: () => Promise<boolean>;
@@ -136,7 +148,8 @@ export class PermissionPrompts {
    * Lets a request through or throws. `full-access` holds for this one request: the caller must not record an origin
    * approval for it, so later requests on the origin follow T3's live mode. When `requester`'s signal aborts, a prompt
    * still waiting is withdrawn and the call throws, so an answer after that runs nothing; a signal that aborted while a
-   * request was let through without a prompt throws too.
+   * request was let through without a prompt throws too. `tab` and `url` are for the side panel's card; `report` works out
+   * what the agent's side is told of them, only once a prompt opens.
    */
   async authorize(
     origin: string,
@@ -146,8 +159,9 @@ export class PermissionPrompts {
     url?: string,
     steps?: ActStepSummary[],
     requester?: PromptRequester,
+    report?: () => Promise<PromptReport>,
   ): Promise<AuthorizeResult> {
-    const pass = await this.letThrough(origin, tool, session, tab, url, steps, requester);
+    const pass = await this.letThrough(origin, tool, session, tab, url, steps, requester, report);
     assertStillWanted(requester?.signal);
     // Listed only once it is sure to run.
     if (pass === 'full-access') this.noteAutoAllowed(tool, origin, tab, url);
@@ -162,6 +176,7 @@ export class PermissionPrompts {
     url: string | undefined,
     steps: ActStepSummary[] | undefined,
     requester: PromptRequester | undefined,
+    report: (() => Promise<PromptReport>) | undefined,
   ): Promise<AuthorizeResult> {
     const setting = await this.store.get(origin);
     if (settingCovers(setting, tool)) return 'approved';
@@ -175,6 +190,8 @@ export class PermissionPrompts {
     const timeoutMs = typeof this.timeoutMs === 'function' ? await this.timeoutMs() : this.timeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('The permission timeout is invalid');
     const chatAnswers = this.options.chatAnswers === undefined ? true : await this.options.chatAnswers().catch(() => false);
+    // What the agent's side is told; when it cannot be worked out, it is told the origin alone.
+    const told = report === undefined ? undefined : await report().catch(() => undefined);
     const signal = requester?.signal;
     // Nobody waits for the answer any more: no prompt is shown.
     if (signal?.aborted === true) throw new Error(WITHDRAWN);
@@ -207,7 +224,8 @@ export class PermissionPrompts {
       });
       signal?.addEventListener('abort', withdraw, { once: true });
       this.emit();
-      this.notify(() => this.options.onOpen?.({ id, origin, tool, session, ...target }, requester?.requestId, chatAnswers));
+      const notice = promptNotice({ id, origin, tool, ...target }, told);
+      this.notify(() => this.options.onOpen?.({ ...notice, session }, requester?.requestId, chatAnswers));
     });
     return 'approved';
   }
@@ -376,12 +394,32 @@ export function originOf(value: string): string | undefined {
   }
 }
 
+/**
+ * A prompt as the agent's side is told of it: the site, the tool, the tab by its id and the title `report` gives (none
+ * otherwise), the address only when `report` gives one, and the act's steps. The card's own title and address are never
+ * part of it.
+ */
+export function promptNotice(prompt: Omit<PermissionPrompt, 'session'>, report: PromptReport | undefined): PromptNotice {
+  const { id, origin, tool, tab, steps } = prompt;
+  return {
+    id,
+    origin,
+    tool,
+    ...(tab === undefined ? {} : { tab: { id: tab.id, title: report?.title ?? '' } }),
+    ...(report?.url === undefined ? {} : { url: report.url }),
+    ...(steps === undefined || steps.length === 0 ? {} : { steps }),
+  };
+}
+
 const MAX_PROMPT_ADDRESS = 300;
 
-/** An address as a prompt shows it: no credentials, which could pose as another site's name, and no fragment. */
-export function promptAddress(value: string): string {
+/**
+ * An address as a prompt shows it: no credentials, which could pose as another site's name, and no fragment. `scrub` runs
+ * on the whole address before it is cut, so no secret is split by the cut.
+ */
+export function promptAddress(value: string, scrub: (address: string) => string = (address) => address): string {
   const url = new URL(value);
-  const address = `${url.origin}${url.pathname}${url.search}`;
+  const address = scrub(`${url.origin}${url.pathname}${url.search}`);
   return address.length <= MAX_PROMPT_ADDRESS ? address : `${address.slice(0, MAX_PROMPT_ADDRESS - 1)}…`;
 }
 
