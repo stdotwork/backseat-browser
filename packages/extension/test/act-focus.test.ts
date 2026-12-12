@@ -333,6 +333,56 @@ describe('a ref that names a wrapper around the field that takes the text', () =
   });
 });
 
+describe('an input or a textarea inside editable content', () => {
+  const refused = 'e2 is a text box inside editable content, which this step cannot type into safely; nothing was typed.';
+  const setValueCalls = (): Array<{ how: unknown; length: number }> =>
+    browser.commands
+      .filter((command) => command.tabId === tabId && command.method === 'Runtime.callFunctionOn' && command.params?.functionDeclaration === SET_VALUE_IN)
+      .map((command) => {
+        const args = ((command.params?.arguments ?? []) as Array<{ value?: unknown }>).map((argument) => argument.value);
+        return { how: args[2], length: args.length };
+      });
+
+  it('fails a fill at its first call, selecting nothing, with its own error that does not quote the value', async () => {
+    page.field.isContentEditable = true;
+    const result = await run([{ fill: { ref: 'e2', value: 'Ada Lovelace' } }, { click: { ref: 'e3' } }]);
+    expect(result.failure).toMatchObject({ step: 1, action: 'fill' });
+    expect(result.failure?.error).toBe(refused);
+    expect(result.failure?.error).not.toContain('Ada Lovelace');
+    expect(setValueCalls()).toEqual([{ how: 'select', length: 3 }]);
+    expect(page.field.selectedAll).toBe(false);
+    expect(page.field.value).toBe('old value');
+    expect(browser.commands.some((command) => command.method === 'Input.dispatchMouseEvent')).toBe(false);
+  });
+
+  it('fails a fill of nothing the same way, and does not press Backspace into it', async () => {
+    page.field.isContentEditable = true;
+    const result = await run([{ fill: { ref: 'e2', value: '' } }]);
+    expect(result.failure?.error).toBe(refused);
+    expect(browser.commands.some((command) => command.method === 'Input.dispatchKeyEvent')).toBe(false);
+    expect(page.field.selectedAll).toBe(false);
+    expect(page.field.value).toBe('old value');
+  });
+
+  it('fails a type, with its own error that does not quote the text', async () => {
+    page.field.isContentEditable = true;
+    const result = await run([{ type: { ref: 'e2', text: ' more' } }]);
+    expect(result.failure).toMatchObject({ step: 1, action: 'type' });
+    expect(result.failure?.error).toBe(refused);
+    expect(result.failure?.error).not.toContain('more');
+    expect(page.field.value).toBe('old value');
+  });
+
+  it('fails a fill with a value only the owner enters, without the value', async () => {
+    page = new Page('password');
+    page.field.isContentEditable = true;
+    const result = await run([{ fill: { ref: 'e2', secret: true } }], async () => 'Owner-Secret-45');
+    expect(result.failure?.error).toBe(refused);
+    expect(result.failure?.error).not.toContain('Owner-Secret-45');
+    expect(page.field.value).toBe('old value');
+  });
+});
+
 describe('text a step types while a frame of another origin takes the focus', () => {
   it('reaches the field and never the frame when the frame takes the focus back between commands', async () => {
     page.stealAfterEachCommand = true;

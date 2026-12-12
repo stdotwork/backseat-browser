@@ -44,16 +44,16 @@ export function formatError(ref: string, type: string, value: string): string {
 /**
  * What `SET_VALUE_IN` did: set the value, found an input of another kind, refused the value for this type, typed the
  * text it was given (or the page's own handler of the typing took it and the field then held it), or typed nothing, and
- * why: the element does not take text (`field`), it did not hold the focus and the document's selection when the text
- * was to go in (`focus`), the browser did not insert it (`browser`), or the page cancelled the typing and the field did
- * not then hold the text (`cancelled`).
+ * why: the element does not take text (`field`), it is an input or a textarea inside editable content (`editable`),
+ * it did not hold the focus and the document's selection when the text was to go in (`focus`), the browser did not
+ * insert it (`browser`), or the page cancelled the typing and the field did not then hold the text (`cancelled`).
  */
 export type SetValueResult =
   | { set: true }
   | { text: true }
   | { refused: string }
   | { typed: true }
-  | { notTyped: 'field' | 'focus' | 'browser' | 'cancelled' };
+  | { notTyped: 'field' | 'editable' | 'focus' | 'browser' | 'cancelled' };
 
 /** How long the page function waits for the field to change after the page cancelled the typing, in milliseconds. */
 export const CANCELLED_TYPING_WAIT_MS = 500;
@@ -78,24 +78,31 @@ const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', '
  * a descendant of it in the same document: found from the focused element of the root the wrapper is in, through open
  * shadow roots (a closed root of the wrapper hides what it holds). Focus anywhere else leaves the wrapper, which fails.
  *
+ * An input or a textarea inside editable content is not typed into, by any call: it answers `{ notTyped: 'editable' }`
+ * before it is focused or selected (a field a wrapper hands the focus to, only once the wrapper has the focus, before
+ * it is selected). It is not checked for the typing alone, since a fill's first call would then select it, which sends
+ * the editable `blur` and `focusout` and the control `focus` and `focusin` in a window with the focus.
+ *
  * With `text`, it types the text in the same call, so nothing can take the focus between the focus and the typing:
  * `Input.insertText` goes to whichever frame holds the focus when it arrives, and a frame of another site, which runs on
  * its own, can take the focus in between. The element must take text (a text input, a textarea or editable content, not
  * read-only or disabled) and hold the focus of its document, through any shadow roots, right then. It must also hold the
- * document's selection, where `execCommand('insertText')` inserts (an input or a textarea inside editable content never
- * does, so it is not typed into): in a document without the focus (a window the owner has not focused) the selection
- * need not follow the focused element. When it does not, a type puts the caret at the end
+ * document's selection, where `execCommand('insertText')` inserts: in a document without the focus (a window the owner
+ * has not focused) the selection need not follow the focused element. When it does not, a type puts the caret at the end
  * of the field, and a fill (`'selected'`), whose selection of what the field holds is gone, types nothing. The field then
  * gets the `beforeinput` and `textInput` events typing sends, and when the page's handlers leave the text to the
  * browser and the field still holds the focus and the selection, `execCommand('insertText')`, which inserts into this
  * document only and sends a trusted `input` event. An email or a number input, which has no selection API, gets the
- * caret at its end by being focused again and moving the document's selection to its end.
+ * caret at its end by being focused again and moving the document's selection to its end, only in a document without
+ * the focus: in one with it, that sends the page `blur`, `focusout`, `focus` and `focusin` before the text is in, so
+ * the type answers `{ notTyped: 'focus' }` instead.
  *
  * When a handler cancels one of those events, the page took the typing: nothing more is inserted, so the text never goes
  * in twice. The function then answers with a promise, settled no sooner than a microtask and a timer turn later, since an
  * editor changes the field after its handler returns (Lexical and Draft.js a microtask later, Slate a task later). It is
  * `{ typed: true }` once the field's text (its value, or the text of editable content) holds the text: for a fill, the
- * text itself, and for a type, one more copy of it than before, comparing letters and digits only, without case, so a
+ * text itself, and for a type, what it held with one copy of the text put in anywhere (taking one copy out of the new
+ * text, at some position, gives the old), and its value changed, comparing letters and digits only, without case, so a
  * mask that formats what it takes counts. Otherwise, once `CANCELLED_TYPING_WAIT_MS` have passed by the page's clock or
  * by the number of checks, it is `{ notTyped: 'cancelled' }`. The caller awaits it with a deadline of its own.
  */
@@ -104,6 +111,12 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
   const type = input === undefined ? undefined : input.type.toLowerCase();
   if (type === undefined || !Object.prototype.hasOwnProperty.call(fits, type)) {
     if (!prepare) return { text: true };
+    // An input or a textarea inside editable content (isContentEditable is inherited) is not typed into: the browser's
+    // insert would put the text into the editable beside it. It is refused before it is focused or selected, which would
+    // send blur and focusout to the editable, focus and focusin to the control, and move the caret.
+    const inEditable = (element) =>
+      (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) && element.isContentEditable === true;
+    if (inEditable(this)) return { notTyped: 'editable' };
     // An element that already shows as the focused one of its root is not focused again: when it is a shadow host, the
     // focus is inside it, and focusing the host itself would take it from the field there.
     if (this.getRootNode().activeElement !== this && typeof this.focus === 'function') this.focus();
@@ -130,6 +143,9 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
       }
       if (inside && takesText(held)) field = held;
     }
+    // The field a wrapper handed the focus to is known only once the wrapper has it: it is refused before the select and
+    // the typing, not before the focus.
+    if (field !== this && inEditable(field)) return { notTyped: 'editable' };
     if (prepare === 'select') {
       if (typeof field.select === 'function') field.select();
       else {
@@ -164,12 +180,6 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     // selection shows in the selection as itself, between its index and the next in its parent; editable content holds
     // it when both ends are inside it. The ranges are read through the shadow roots the field is in, open or closed.
     const textControl = !field.isContentEditable;
-    // An input or a textarea inside editable content (isContentEditable is inherited) is not typed into. It shows as
-    // editable content here, not as a text field, and the selection it holds shows as itself in its parent, which is also
-    // how a range a page selects around it shows; the two cannot be told apart, and the browser's insert then puts the
-    // text into the editable beside the control, not into it. So it never holds the selection, and the repair below does
-    // not move the selection of the owner's editable content to try.
-    const controlInEditable = !textControl && (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement);
     const roots = [];
     for (let root = field.getRootNode(); root !== doc && root.host; root = root.host.getRootNode()) roots.push(root);
     const selection = doc.getSelection();
@@ -178,7 +188,6 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
       return false;
     };
     const holdsSelection = () => {
-      if (controlInEditable) return false;
       if (selection === null || selection.rangeCount === 0) return false;
       // A browser without composed ranges (Chromium before 137) is not checked: it types as it did before this check.
       if (typeof selection.getComposedRanges !== 'function') return true;
@@ -192,14 +201,17 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     if (!holdsSelection()) {
       // A fill's selection of what the field holds is gone, and selecting it again here would leave an editor that reads
       // its selection on selectionchange typing at its old caret: nothing is typed. A type goes in at the end of the field.
-      if (prepare !== 'focus' || controlInEditable) return { notTyped: 'focus' };
+      if (prepare !== 'focus') return { notTyped: 'focus' };
       try {
         if (textControl) {
           try {
             field.setSelectionRange(field.value.length, field.value.length);
           } catch {
             // An email or a number input has no selection API. Focusing it again puts the document's selection inside
-            // it, and moving that to the end puts the caret after what it holds; the checks below then decide.
+            // it, and moving that to the end puts the caret after what it holds; the checks below then decide. In a
+            // document with the focus that sends the page blur and focusout, then focus and focusin, with the
+            // value the field still holds, so it is done only in one without it, where the page gets none of them.
+            if (doc.hasFocus()) return { notTyped: 'focus' };
             field.blur();
             field.focus();
             selection.modify('move', 'forward', 'documentboundary');
@@ -219,22 +231,28 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     const fieldText = () => (textControl ? field.value : field.textContent);
     const was = fieldText();
     // A handler cancelled the typing: the page took it, and nothing more goes in. It counts as typed only when the field
-    // then holds the text: a fill's field holds the text itself, and a type's one more copy of the text than it held
-    // before. Both compare letters and digits only, ignoring case, so a page that formats what it takes (a mask that
-    // puts 1234 in as 123-4, or capitals) counts; a text with neither compares whole.
+    // then holds the text: a fill's field holds the text itself, and a type's field is what it held with one copy of the
+    // text put in somewhere, and its value changed. Both compare letters and digits only, ignoring case, so a page that
+    // formats what it takes (a mask that puts 1234 in as 123-4, or capitals) counts; a text with neither compares whole.
     const squash = (value) => value.toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '');
     const whole = (value) => value.replace(/\\u00a0/g, ' ');
-    const copies = (value, part) => {
-      let count = 0;
-      for (let at = value.indexOf(part); at !== -1; at = value.indexOf(part, at + part.length)) count += 1;
-      return count;
+    // Whether taking one copy of part out of after, at some position, leaves before. The copy can only be at a
+    // position up to the length the two share at their starts, and from where what they share at their ends begins.
+    const putIn = (before, after, part) => {
+      if (after.length !== before.length + part.length) return false;
+      let head = 0;
+      while (head < before.length && before[head] === after[head]) head += 1;
+      let tail = 0;
+      while (tail < before.length && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+      for (let at = before.length - tail; at <= head; at += 1) if (after.startsWith(part, at)) return true;
+      return false;
     };
     const tookIt = () => {
       const now = fieldText();
       const compare = squash(text) === '' ? whole : squash;
       const want = compare(text);
       if (prepare !== 'focus') return compare(now) === want;
-      return now !== was && want !== '' && copies(compare(now), want) > copies(compare(was), want);
+      return now !== was && want !== '' && putIn(compare(was), compare(now), want);
     };
     // The page's handlers run before the wait: the timer and the clock it uses are the ones the page had before them.
     // A page that replaced them earlier can stop the wait; the extension's own deadline then ends the step.

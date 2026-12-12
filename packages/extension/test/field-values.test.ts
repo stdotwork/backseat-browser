@@ -164,6 +164,11 @@ class FakeTextArea {
   noSelectionApi = false;
   /** Focusing it when it is not the focused element leaves the document's selection where it was. */
   focusLeavesSelection = false;
+  /** The document has the focus (`document.hasFocus()`): the window is the one the owner is in. */
+  windowFocused = false;
+  focusCalls = 0;
+  blurCalls = 0;
+  selectCalls = 0;
   /** What the page's handler of each event does, as the page's own code: after the event, before the browser's insert. */
   onEvent: ((type: string, field: FakeTextArea) => void) | undefined;
   events: string[] = [];
@@ -177,6 +182,7 @@ class FakeTextArea {
     defaultView: {},
     childNodes: [this] as unknown[],
     host: null,
+    hasFocus: (): boolean => this.windowFocused,
     createEvent: () => ({ type: 'textInput', initTextEvent: () => undefined }),
     createRange: () => {
       const range = { startContainer: null as unknown, selectNodeContents: (node: unknown) => (range.startContainer = node), collapse: () => undefined };
@@ -214,6 +220,7 @@ class FakeTextArea {
     return this.document;
   }
   focus(): void {
+    this.focusCalls += 1;
     if (!this.keepsFocus) {
       this.document.activeElement = { tagName: 'IFRAME' };
       return;
@@ -222,9 +229,12 @@ class FakeTextArea {
     this.document.activeElement = this;
   }
   blur(): void {
+    this.blurCalls += 1;
     if (this.document.activeElement === this) this.document.activeElement = null;
   }
-  select(): void {}
+  select(): void {
+    this.selectCalls += 1;
+  }
   setSelectionRange(): void {
     if (this.noSelectionApi) throw new Error("InvalidStateError: The input element's type does not support selection.");
     this.selection.in = this;
@@ -507,6 +517,33 @@ describe('setting a drawn input\'s value in the page', () => {
       expect(await typeInto(capitals, 'selected', 'ab12')).toEqual({ typed: true });
     });
 
+    it('counts a type only when the new text is what the field held with one copy of the text put in somewhere', async () => {
+      const page = async (before: string, text: string, sets: string) => {
+        const area = new FakeTextArea();
+        area.value = before;
+        area.cancels = 'beforeinput';
+        area.onEvent = (event, field) => {
+          if (event === 'beforeinput') field.value = sets;
+        };
+        return typeInto(area, 'focus', text);
+      };
+      // The letters of the text are in the new value, but it is not the old value with a copy put in.
+      expect(await page('x', 'in', 'Invalid')).toEqual({ notTyped: 'cancelled' });
+      expect(await page('', 'Ada', 'Adapted')).toEqual({ notTyped: 'cancelled' });
+      expect(await page('x', 'in', 'Xin2')).toEqual({ notTyped: 'cancelled' });
+      expect(await page('aa', 'a', 'aaaa')).toEqual({ notTyped: 'cancelled' });
+      // A text with no letters or digits compares whole, by the same rule.
+      expect(await page('x', '--', 'x -- ')).toEqual({ notTyped: 'cancelled' });
+      expect(await page('x', '--', 'x--')).toEqual({ typed: true });
+      // A copy put in at the end, at the start, between, or with a mask or capitals formatting it.
+      expect(await page('x', 'in', 'xin')).toEqual({ typed: true });
+      expect(await page('x', 'in', 'inx')).toEqual({ typed: true });
+      expect(await page('ab', 'a', 'aab')).toEqual({ typed: true });
+      expect(await page('', '1234', '123-4')).toEqual({ typed: true });
+      expect(await page('555', '1234', '555-1234')).toEqual({ typed: true });
+      expect(await page('old', 'ab12', 'oldAB12')).toEqual({ typed: true });
+    });
+
     it('ends the wait on a page whose clock stands still', { timeout: 3_000 }, async () => {
       const realNow = Date.now;
       try {
@@ -556,6 +593,7 @@ describe('setting a drawn input\'s value in the page', () => {
       expect(await run(area, formatChecks('Ada'), 'Ada', 'focus', 'Ada')).toEqual({ typed: true });
       expect(area.value).toBe('oldAda');
       expect(area.document.insertedElsewhere).toEqual([]);
+      expect(area.blurCalls).toBe(1);
       // Focusing it again leaves the selection elsewhere: nothing is typed, there or into the field.
       const stays = focusedWithSelectionElsewhere();
       stays.noSelectionApi = true;
@@ -566,6 +604,19 @@ describe('setting a drawn input\'s value in the page', () => {
       expect(stays.document.insertedElsewhere).toEqual([]);
     });
 
+    it('does not focus an email or a number input again in a window with the focus, where the page would get blur and focus events', async () => {
+      const area = focusedWithSelectionElsewhere();
+      area.noSelectionApi = true;
+      area.windowFocused = true;
+      const focusCalls = area.focusCalls;
+      expect(await run(area, formatChecks('Ada'), 'Ada', 'focus', 'Ada')).toEqual({ notTyped: 'focus' });
+      expect(area.blurCalls).toBe(0);
+      expect(area.focusCalls).toBe(focusCalls);
+      expect(area.events).toEqual([]);
+      expect(area.value).toBe('old');
+      expect(area.document.insertedElsewhere).toEqual([]);
+    });
+
     it('types nothing for a fill whose selection of the field is gone', async () => {
       for (const editable of [false, true]) {
         const area = focusedWithSelectionElsewhere(editable);
@@ -573,6 +624,28 @@ describe('setting a drawn input\'s value in the page', () => {
         expect(area.events).toEqual([]);
         expect(area.value).toBe('old');
         expect(area.document.insertedElsewhere).toEqual([]);
+      }
+    });
+
+    it('types nothing into an input or a textarea inside editable content that is not yet focused, and does not focus or select it, or move the owner\'s caret', async () => {
+      for (const how of ['select', 'focus', 'selected'] as const) {
+        for (const text of [undefined, 'Ada']) {
+          if (how !== 'select' && text === undefined) continue;
+          const area = new FakeTextArea(true, true);
+          area.value = 'old';
+          // The owner's caret is in the editable around the control, which is not the focused element.
+          area.selection.in = elsewhere;
+          expect(await run(area, formatChecks('Ada'), 'Ada', how, text), `${how} ${String(text)}`).toEqual({ notTyped: 'editable' });
+          expect(area.focusCalls).toBe(0);
+          expect(area.blurCalls).toBe(0);
+          expect(area.selectCalls).toBe(0);
+          expect(area.events).toEqual([]);
+          expect(area.document.activeElement).toBeNull();
+          expect(area.selection.in).toBe(elsewhere);
+          expect(area.value).toBe('old');
+          expect(area.document.inserted).toEqual([]);
+          expect(area.document.insertedElsewhere).toEqual([]);
+        }
       }
     });
 
@@ -589,7 +662,7 @@ describe('setting a drawn input\'s value in the page', () => {
         for (const how of ['focus', 'selected'] as const) {
           const area = inEditable(selection);
           const held = area.selection.in;
-          expect(await run(area, formatChecks('Ada'), 'Ada', how, 'Ada'), `${selection} ${how}`).toEqual({ notTyped: 'focus' });
+          expect(await run(area, formatChecks('Ada'), 'Ada', how, 'Ada'), `${selection} ${how}`).toEqual({ notTyped: 'editable' });
           expect(area.events).toEqual([]);
           expect(area.value).toBe('old');
           expect(area.document.insertedElsewhere).toEqual([]);
@@ -643,6 +716,36 @@ describe('setting a drawn input\'s value in the page', () => {
       closedWrapper.hands = closedInner;
       expect(typeInto(closedWrapper)).toEqual({ typed: true });
       expect(outer.inserted).toEqual([[closedInner, 'Hello']]);
+    });
+
+    it('types nothing into an input or a textarea inside editable content, whether it is the element or the field the wrapper hands the focus to, and does not select it', () => {
+      const root = new TreeRoot();
+      const direct = new TreeNode('text', root, root);
+      direct.isContentEditable = true;
+      expect(typeInto(direct)).toEqual({ notTyped: 'editable' });
+      expect(run(direct, formatChecks('Hello'), 'Hello', 'select')).toEqual({ notTyped: 'editable' });
+      expect(direct.focusCalls).toBe(0);
+      expect(direct.selected).toBe(false);
+      noText(direct);
+
+      for (const how of ['select', 'focus'] as const) {
+        const wrapped = new TreeRoot();
+        const wrapper = new TreeNode('div', wrapped, wrapped);
+        const inner = new TreeNode('text', wrapped, wrapper);
+        inner.isContentEditable = true;
+        wrapper.hands = inner;
+        expect(typeInto(wrapper, how), how).toEqual({ notTyped: 'editable' });
+        expect(inner.selected).toBe(false);
+        noText(inner);
+        // The wrapper's own call: with no text the first call of a fill refuses it too, before it selects.
+        const first = new TreeRoot();
+        const firstWrapper = new TreeNode('div', first, first);
+        const firstInner = new TreeNode('text', first, firstWrapper);
+        firstInner.isContentEditable = true;
+        firstWrapper.hands = firstInner;
+        expect(run(firstWrapper, formatChecks('Hello'), 'Hello', how)).toEqual({ notTyped: 'editable' });
+        expect(firstInner.selected).toBe(false);
+      }
     });
 
     it('types nothing when the focus went to a field outside the wrapper', () => {

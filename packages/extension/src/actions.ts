@@ -612,7 +612,7 @@ async function setFieldValue(
   let outcome = await callSetValue(prepare, typeText && !selectFirst ? value : undefined);
   if (selectFirst && outcome === 'text') outcome = await callSetValue('selected', value);
   if (outcome === 'set' || outcome === 'typed') return outcome;
-  if (!typeText) return 'text';
+  if (!typeText && outcome === 'text') return 'text';
   throw new Error(notTypedError(ref, outcome));
 }
 
@@ -663,11 +663,14 @@ function noAnswerError(ref: string): string {
 }
 
 /** Why the text of a `fill` or a `type` with a ref was not typed, in one line that does not quote it. */
-function notTypedError(ref: string, why: 'field' | 'focus' | 'browser' | 'cancelled' | 'text'): string {
+function notTypedError(ref: string, why: 'field' | 'editable' | 'focus' | 'browser' | 'cancelled' | 'text'): string {
   if (why === 'focus') {
     return `${ref} lost the focus before the text went in, so nothing was typed: the page or a frame in it moved the focus. Read the page and try again.`;
   }
   if (why === 'field') return `${ref} does not take typed text (it is not a text field, or it is read-only or disabled), so nothing was typed.`;
+  if (why === 'editable') {
+    return `${ref} is a text box inside editable content, which this step cannot type into safely; nothing was typed.`;
+  }
   if (why === 'cancelled') {
     return `The page cancelled the typing in ${ref} and the field does not hold the text, so it may not have gone in. Read the page before trying again.`;
   }
@@ -684,7 +687,7 @@ async function setFocusedValue(tabId: number, value: string, name: string): Prom
   return setValueOutcome(answer, name, wanted) === 'set' ? 'set' : 'text';
 }
 
-function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' | 'typed' | 'field' | 'focus' | 'browser' | 'cancelled' {
+function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' | 'typed' | 'field' | 'editable' | 'focus' | 'browser' | 'cancelled' {
   if (answer.exceptionDetails !== undefined) {
     throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text ?? 'JavaScript failed');
   }
