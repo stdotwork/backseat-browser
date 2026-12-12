@@ -507,7 +507,8 @@ const CLICK_RETRY_MS = 50;
  * Clicks the element and checks, from inside the page, where the click arrived (`click-guard.ts`). While another
  * debugger client takes a screenshot of the tab with device emulation on (a recorder or a test tool with a device scale
  * factor of 2, say), Chromium draws the page at that scale until the capture ends and the page gets injected input at
- * the point divided by it, so the click would press whatever is there. The guard holds such a try back. A try that the
+ * the point divided by it, so the click would press whatever is there; an emulation that holds a `scale` does the same
+ * while it is set, and a scale below 1 sends the click beyond the point. The guard holds such a try back. A try that the
  * page got none of is sent again, at the point times the scale the miss showed, which lands while the capture lasts; a
  * try sent that way after the capture ended is held back in turn, and the next goes to the point again. A try that the
  * page got part of (a press that landed before the scale came on) is never sent again, since the page may have acted on
@@ -546,13 +547,15 @@ async function clickLanding(tabId: number, backendId: number, ref: string, point
 
 /**
  * Where to send the next try when the page got the last one, sent at `sent`, at `arrived`: at `point` times the scale
- * the browser divided it by. Undefined when the miss is not the sent point divided by one scale above 1.
+ * the browser divided it by. Undefined when the miss is not the sent point divided by one scale between 1/8 and 8, or is
+ * the sent point itself.
  */
 function scaledFor(point: PixelPoint, sent: PixelPoint, arrived: PixelPoint): PixelPoint | undefined {
   const length = arrived.x * arrived.x + arrived.y * arrived.y;
   if (length < 1) return undefined;
   const scale = (sent.x * arrived.x + sent.y * arrived.y) / length;
-  if (!(scale > 1 && scale <= 8)) return undefined;
+  if (!(scale >= 1 / 8 && scale <= 8)) return undefined;
+  if (Math.abs(sent.x - arrived.x) <= 2 && Math.abs(sent.y - arrived.y) <= 2) return undefined;
   if (Math.abs(sent.x / scale - arrived.x) > 2 || Math.abs(sent.y / scale - arrived.y) > 2) return undefined;
   return { x: point.x * scale, y: point.y * scale };
 }

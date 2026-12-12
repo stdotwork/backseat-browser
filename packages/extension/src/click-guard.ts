@@ -27,9 +27,10 @@ const OBJECT_GROUP = 'backseat-browser-click-guard';
 /**
  * Runs in Backseat Browser's own world of one frame, so the page's scripts do not see it; `this` is the element. It
  * watches the press, the release and the click from the capture phase of the frame's window, and looks only at events
- * of this try: those within 2 pixels of the point sent (`sx`, `sy`), or of that point divided by a scale between 1 and 8,
- * on the line from the viewport's corner to it, where Chromium delivers the try while another client's screenshot
- * scales the page. Every other event, the owner's own clicks among them, passes untouched. An event of this try that
+ * of this try: those within 2 pixels of the point sent (`sx`, `sy`), or of that point divided by a scale between 1/8
+ * and 8, on the line from the viewport's corner through it, where Chromium delivers the try while another client's
+ * emulation scales the page (a scale above 1 brings the try nearer the corner, one below 1 takes it beyond the point).
+ * Every other event, the owner's own clicks among them, passes untouched. An event of this try that
  * arrives at the element's point (`px`, `py`) or on the element reaches the page; one that arrives anywhere else is held
  * back with `preventDefault` and `stopImmediatePropagation`, and so is the rest of the try. Points are in the top frame's
  * viewport: `ox`, `oy` is where this frame's viewport sits in it. The guard stops at this try's click, when it is
@@ -45,7 +46,7 @@ const ARM = `function (sx, sy, px, py, ox, oy, lifetimeMs) {
     const length = sx * sx + sy * sy;
     if (length < 1) return false;
     const share = (x * sx + y * sy) / length;
-    return share >= 1 / 8 && share < 1 && near(x, y, sx * share, sy * share);
+    return share >= 1 / 8 && share <= 8 && near(x, y, sx * share, sy * share);
   };
   let timer;
   const check = (event) => {

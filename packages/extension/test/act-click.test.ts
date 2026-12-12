@@ -258,3 +258,109 @@ describe('a click', () => {
     expect(browser.commands.filter((command) => command.method === 'Input.dispatchKeyEvent')).toHaveLength(0);
   });
 });
+
+/**
+ * A page whose emulation, set by another debugger client, scales injected input as Chromium does: an event sent to
+ * (x, y) arrives at (x / scale, y / scale). The guard the extension arms is the real one, run here against the page's
+ * window; the element is a 20 by 10 box whose centre is (50, 25), and every event the guard does not
+ * hold back reaches the page, which notes it with where it arrived. `scaleAfterPress` changes the scale once the
+ * press arrived, as a capture that starts or ends between the press and the release does.
+ */
+function scaledPage(scale: number, scaleAfterPress = scale): string[] {
+  const reached: string[] = [];
+  const listeners = new Map<string, Array<(event: unknown) => void>>();
+  const document = {};
+  const element = { ownerDocument: document };
+  const handles = new Map<string, { inDocument: boolean; stop(): unknown }>();
+  let current = scale;
+  const dispatch = (types: string[], x: number, y: number): void => {
+    const onElement = x >= 40 && x < 60 && y >= 20 && y < 30;
+    for (const type of types) {
+      let stopped = false;
+      const event = {
+        type,
+        isTrusted: true,
+        clientX: x,
+        clientY: y,
+        composedPath: () => (onElement ? [element, document] : [document]),
+        preventDefault: () => undefined,
+        stopImmediatePropagation: () => (stopped = true),
+      };
+      // Removing a listener replaces the list, so this one stays as it was while it runs.
+      for (const listener of listeners.get(type) ?? []) {
+        listener(event);
+        if (stopped) break;
+      }
+      if (!stopped) reached.push(`${type} at (${x}, ${y})`);
+    }
+  };
+  browser.commandHook = (_id, method, params) => {
+    if (method === 'DOM.resolveNode') return { object: { objectId: 'element' } };
+    if (method === 'DOM.getBoxModel') return { model: { border: [40, 20, 60, 20, 60, 30, 40, 30] } };
+    if (method === 'Input.dispatchMouseEvent') {
+      const x = Number(params?.x) / current;
+      const y = Number(params?.y) / current;
+      if (params?.type === 'mousePressed') {
+        dispatch(['pointerdown', 'mousedown'], x, y);
+        current = scaleAfterPress;
+      }
+      if (params?.type === 'mouseReleased') dispatch(['pointerup', 'mouseup', 'click'], x, y);
+      return {};
+    }
+    if (method !== 'Runtime.callFunctionOn') return undefined;
+    const body = String(params?.functionDeclaration);
+    const handle = handles.get(String(params?.objectId));
+    if (body.includes('this.inDocument')) return { result: { value: handle?.inDocument } };
+    if (body.includes('this.stop()')) return { result: { value: handle?.stop() } };
+    if (!body.includes('lifetimeMs')) return undefined;
+    const arm = new Function(
+      'addEventListener',
+      'removeEventListener',
+      'setTimeout',
+      'clearTimeout',
+      'document',
+      `return (${body});`,
+    )(
+      (type: string, listener: (event: unknown) => void) => listeners.set(type, [...(listeners.get(type) ?? []), listener]),
+      (type: string, listener: (event: unknown) => void) => listeners.set(type, (listeners.get(type) ?? []).filter((each) => each !== listener)),
+      () => 0,
+      () => undefined,
+      document,
+    ) as (...args: unknown[]) => { inDocument: boolean; stop(): unknown };
+    const args = ((params?.arguments ?? []) as Array<{ value: unknown }>).map((argument) => argument.value);
+    const id = `guard-${handles.size}`;
+    handles.set(id, arm.apply(element, args));
+    return { result: { objectId: id } };
+  };
+  return reached;
+}
+
+const ON_TARGET = ['pointerdown at (50, 25)', 'mousedown at (50, 25)', 'pointerup at (50, 25)', 'mouseup at (50, 25)', 'click at (50, 25)'];
+
+describe('a click while another client scales input', () => {
+  it.each([
+    // A capture with a device scale factor of 2, or an override with `scale: 2`: input arrives at half the point.
+    [2, [100, 50]],
+    // An override with `scale: 0.5`, or a capture emulating 1 on a 2x screen: input arrives at twice the point, beyond it.
+    [0.5, [25, 12.5]],
+    [0.25, [12.5, 6.25]],
+  ])('at scale %s holds back the try that arrives elsewhere and lands the next one at the point times the scale', async (scale, corrected) => {
+    const reached = scaledPage(scale);
+    const result = await clickOnce();
+    expect(result.failure).toBeUndefined();
+    expect(presses()).toEqual([[50, 25], corrected]);
+    // The page got the click on the element, once, and nothing of the try that arrived elsewhere.
+    expect(reached).toEqual(ON_TARGET);
+  });
+
+  it('whose release arrives beyond the point is not sent again, and fails in one line', async () => {
+    // The press landed, then the scale went to 0.5 and the release arrived at twice the point.
+    const reached = scaledPage(1, 0.5);
+    const result = await clickOnce();
+    expect(result.failure).toMatchObject({ step: 1, action: 'click' });
+    expect(result.failure?.error).toMatch(/^The click on e1 reached it only in part: the browser delivered the rest at \(100, 50\) instead of \(50, 25\), so that was held back\. It was not sent again/);
+    expect(result.failure?.error).not.toContain('\n');
+    expect(presses()).toEqual([[50, 25]]);
+    expect(reached).toEqual(['pointerdown at (50, 25)', 'mousedown at (50, 25)']);
+  });
+});
