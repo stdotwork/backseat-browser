@@ -79,10 +79,18 @@ async function describeTab(
 ): Promise<TabInfo> {
   const origin = originOf(tab.url ?? tab.pendingUrl ?? '');
   if (origin === undefined || tab.id === undefined) return tabInfo(tab, active);
-  if (hasApprovedOrigin(session, tab.id, origin)) return tabInfo(tab, active);
-  const setting = await siteSetting(origin);
-  if (setting === 'read' || setting === 'allow') return tabInfo(tab, active);
+  if (await showsTab(session, tab.id, origin, siteSetting)) return tabInfo(tab, active);
   return { ...tabInfo(tab, active), title: '', url: origin, needsApproval: true };
+}
+
+/**
+ * Whether the agent may see the title and address of a tab on `origin`: the session approved that origin for the tab, or
+ * the owner allows reading on it.
+ */
+export async function showsTab(session: StoredSession, tabId: number, origin: string, siteSetting: SiteSetting): Promise<boolean> {
+  if (hasApprovedOrigin(session, tabId, origin)) return true;
+  const setting = await siteSetting(origin);
+  return setting === 'read' || setting === 'allow';
 }
 
 export async function resolveSessionTab(session: StoredSession, tab: number | undefined): Promise<chrome.tabs.Tab> {

@@ -178,7 +178,15 @@ describe('what the thread is asked', () => {
     expect(message).not.toMatch(/[\n‮​]/);
     expect(message).toContain('tab “Pay now\' evil ');
     expect(message.length).toBeLessThan(220);
-    expect(elicitationMessage(prompt('x', { tab: { id: 1, title: '  ' } }))).toContain('tab “(untitled)”');
+  });
+
+  it('names only the site for a tab sent with no title, and sends the owner to the side panel for the tab', () => {
+    // The extension sends '' for a tab the session may not read yet, as `tabs list` shows it; the panel's card has the title.
+    const expected = 'Allow Backseat Browser to read https://example.com? The Backseat Browser side panel names the tab. Allow covers this one request only.';
+    expect(elicitationMessage(prompt('x', { tab: { id: 1, title: '' } }))).toBe(expected);
+    // A title of nothing but blanks or hidden characters is no title either, not `(untitled)`, which a readable tab is sent as.
+    expect(elicitationMessage(prompt('x', { tab: { id: 1, title: ' \u200b ' } }))).toBe(expected);
+    expect(elicitationMessage(prompt('x', { tab: { id: 1, title: '(untitled)' } }))).toContain('in tab “(untitled)”?');
   });
 
   it('counts a bare elicitation capability as form support, and a url-only one as none', () => {

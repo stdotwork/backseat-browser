@@ -339,9 +339,16 @@ export interface PromptNotice {
   /** What the agent asked to do: the same four kinds the side panel's prompt names. */
   tool: 'read' | 'act' | 'run_js' | 'open';
   origin: string;
-  /** The tab it concerns. A page being opened has none until the owner says yes. */
+  /**
+   * The tab it concerns. A page being opened has none until the owner says yes. Its title is the one `tabs list` shows the
+   * session, its secrets taken out, and `''` for a tab the session may not read yet; the side panel's card alone has the
+   * title the browser reports.
+   */
   tab?: { id: number; title: string };
-  /** The address being opened or gone to, without credentials or fragment. */
+  /**
+   * The address being opened or gone to, without credentials or fragment, its secrets taken out: only one the agent sent
+   * (`open`, `goto`), never a history entry's or the tab's own address.
+   */
   url?: string;
   /** For `act`: what the batch does, as `page.act`'s `summary` (checked by `cleanActSummary`). */
   steps?: ActStepSummary[];

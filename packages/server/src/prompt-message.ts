@@ -20,16 +20,20 @@ const ACTIONS: Record<PromptNotice['tool'], string> = {
 };
 
 /**
- * What the agent asked to do, in the words of the side panel's prompt: it names the tab by title, because the tab
- * need not be the one the owner is looking at.
+ * What the agent asked to do, in the words of the side panel's prompt. It names the tab by title when the extension sent
+ * one, because the tab need not be the one the owner is looking at. A tab the session may not read yet comes with no
+ * title, so the agent's side learns nothing of it past its site: the question then sends the owner to the side panel's
+ * card, which names the tab.
  */
 export function elicitationMessage(prompt: PromptNotice): string {
   const target = plainText(prompt.url ?? prompt.origin);
-  const where = prompt.tab === undefined ? '' : ` in tab “${plainText(prompt.tab.title) || '(untitled)'}”`;
+  const title = prompt.tab === undefined ? undefined : plainText(prompt.tab.title);
+  const where = title === undefined || title === '' ? '' : ` in tab “${title}”`;
+  const named = title === '' ? ' The Backseat Browser side panel names the tab.' : '';
   // An act names what it does (`click “Add to cart” on`), from the steps the server described, never the agent's text.
   const steps = prompt.tool === 'act' ? cleanActSummary(prompt.steps) : undefined;
   const action = steps === undefined || steps.length === 0 ? ACTIONS[prompt.tool] : `${actStepsText(steps, 'ask')} on`;
-  return `Allow Backseat Browser to ${action} ${target}${where}? Allow covers this one request only.`;
+  return `Allow Backseat Browser to ${action} ${target}${where}?${named} Allow covers this one request only.`;
 }
 
 /**

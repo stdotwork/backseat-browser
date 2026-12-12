@@ -127,7 +127,28 @@ owner's own (shared or not), is left alone.
 ## Prompts
 
 A prompt names its site and its tab's title, or, for a page being opened (which has no tab yet), the address it would
-load.
+load. That is what the side panel's card shows, and only the owner sees it there.
+
+The agent's side (the `browser.promptOpened` notice, which the daemon keeps and passes to the session's MCP server, and
+the question the agent's app asks; see [answers given in the agent's app](#answers-given-in-the-agents-app)) is told
+less, from a notice built apart from the card (`promptNotice` in `permissions.ts`, `reportedTab` in `requests.ts`):
+
+- The tab's title only when the session may already read the tab without a prompt (an origin it holds on the tab, or a
+  site set to `read` or `allow`), as `tabs list` would show it, with the tab's own values and the owner's taken out
+  (`scrubReported`). Any other tab is named by its id with an empty title, as `tabs list` shows it, so nothing of the
+  page passes its origin.
+- An address only when the agent sent it (`tabs open`, `goto`), with the same values taken out before it is cut at 300
+  characters. A `back`, `forward` or `reload` loads a history entry's address or the tab's own, so only the origin it
+  would load is said.
+
+The question in the agent's app then reads `Allow Backseat Browser to read https://bank.example? The Backseat Browser
+side panel names the tab. Allow covers this one request only.` for a tab the session may not read yet, and `Allow
+Backseat Browser to act on https://shop.example in tab “Cart”? Allow covers this one request only.` for one it may
+(`elicitationMessage` in `prompt-message.ts`). A prompt that is declined, times out or is withdrawn fails its request
+with a line that names the origin only (`Permission declined for <origin>.`, `Permission for <origin> timed out and was
+declined.`). The daemon cuts a title to 300 characters (`parsePromptNotice`). `PROTOCOL_VERSION` was not raised: an
+older extension still sends the title and address the browser reports, and an older daemon or MCP server words an empty
+title as `(untitled)`.
 
 An act prompt also says what the batch will do (`click “Add to cart”`): the MCP server builds that from each step's
 action and the role and name its reads printed for the step's ref (`RefTable.targetOf`, `actSummary` in `tools.ts`),
