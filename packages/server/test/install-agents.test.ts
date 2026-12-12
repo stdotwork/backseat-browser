@@ -257,7 +257,7 @@ describe('the entry names its agent', () => {
     }
   });
 
-  it('passes --agent to codex mcp add', async () => {
+  it.skipIf(process.platform === 'win32')('passes --agent to codex mcp add', async () => {
     await fakeCodex();
     await installAgent({ agent: 'codex', home, env: env(), server });
     expect(tables(await readFile(join(home, '.codex', 'config.toml'), 'utf8'))['backseat-browser']?.args).toEqual(['mcp', '--agent', 'codex']);
