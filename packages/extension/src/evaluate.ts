@@ -3,7 +3,7 @@ import type { BrowserMethods } from '@backseat-browser/protocol';
 import { assertStillWanted } from './cancel';
 import { ensureAttached, mainWorldContext, sendCommand, setRecoveryOrigin } from './cdp';
 import { originOf, restrictedPageError } from './permissions';
-import { scrubOwnerValues } from './secret-text';
+import { scrubKnown, scrubOwnerValues } from './secret-text';
 import type { StoredSession } from './sessions';
 import { resolveSessionTab } from './tabs';
 
@@ -85,7 +85,9 @@ export async function evaluatePage(
   if (evaluated.result === undefined) return { value: null };
   if (evaluated.result.value !== undefined) return { value: scrubOwnerValues(evaluated.result.value) };
   if (evaluated.result.type === 'undefined') return { value: null };
-  throw new Error(`run_js result cannot be returned as JSON (${evaluated.result.description ?? evaluated.result.type ?? 'unknown'})`);
+  // The description can quote the value (a function's source, an error's text), so it is cleaned as the error is.
+  const description = scrubKnown(tabId, evaluated.result.description ?? evaluated.result.type ?? 'unknown');
+  throw new Error(`run_js result cannot be returned as JSON (${description})`);
 }
 
 /** Parses without running, in the page's context; the page's content security policy does not apply. */

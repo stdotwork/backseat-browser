@@ -68,7 +68,8 @@ export const OWNER_VALUE_IN_FOCUS = `function (values, ...fields) {
     if ((active && holds(active, field)) || selects(field)) return true;
   }
   const bare = (text) => String(text).replace(/\\s+/g, '').toLowerCase();
-  const wanted = values.map(bare).filter((value) => value.length >= 4);
+  // Four characters as stored, then compared without whitespace: "1 2 3" is stored, and found as "123".
+  const wanted = values.filter((value) => String(value).length >= 4).map(bare).filter((value) => value.length > 0);
   if (wanted.length === 0) return false;
   let doc = document;
   let active = deepActive(doc);

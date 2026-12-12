@@ -35,6 +35,42 @@ describe('what the extension remembers of secret values', () => {
     expect(knownSecrets(3)).toContain('page-only-1');
   });
 
+  it('is saved to session storage by the time remembering the value is done', async () => {
+    const data: Record<string, unknown> = {};
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        session: {
+          get: async (key: string) => (key in data ? { [key]: structuredClone(data[key]) } : {}),
+          set: async (values: Record<string, unknown>) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            Object.assign(data, structuredClone(values));
+          },
+        },
+      },
+    };
+    await rememberOwnerSecret('Owner-Awaited-Value-12');
+    expect(Object.values(data).flat()).toContain('Owner-Awaited-Value-12');
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('is loaded again after one failed read of session storage, and a second failure leaves the set as it is', async () => {
+    let reads = 0;
+    await loadOwnerSecrets(async () => {
+      reads += 1;
+      if (reads === 1) throw new Error('storage busy');
+      return ['Retried-Owner-Value-5'];
+    });
+    expect(reads).toBe(2);
+    expect(ownerSecrets()).toContain('Retried-Owner-Value-5');
+    reads = 0;
+    await loadOwnerSecrets(async () => {
+      reads += 1;
+      throw new Error('storage gone');
+    });
+    expect(reads).toBe(2);
+    expect(ownerSecrets()).toContain('Retried-Owner-Value-5');
+  });
+
   it('gets the owner\'s values back after a worker restart and saves new ones with them', async () => {
     await loadOwnerSecrets(async () => ['Stored-Owner-Value-77', 5, 'ab']);
     expect(ownerSecrets()).toContain('Stored-Owner-Value-77');

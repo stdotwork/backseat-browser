@@ -131,7 +131,7 @@ export async function actOnPage(
     try {
       assertSameOriginSince(tabId, epoch, expectedOrigin, last.action);
     } catch (error) {
-      failure = { step: last.step, action: last.action, error: messageOf(error) };
+      failure = { step: last.step, action: last.action, error: stepError(tabId, error) };
     }
     // Only field steps are named for it: a step that starts work is expected to replace the page.
     if (!startsWork(last.action) && documentEpoch(tabId) !== first.epoch) {
@@ -184,8 +184,9 @@ export async function actOnPage(
         secretValue = await askSecret(index);
         // A value entered as the batch was given up is never typed.
         assertStillWanted(signal);
-        // Remembered before it is typed, for every tab, so reads, titles and addresses hide it whatever happens next.
-        rememberOwnerSecret(secretValue);
+        // Remembered, and saved for a restarted worker, before it is typed: for every tab, so reads, titles and addresses
+        // hide it whatever happens next.
+        await rememberOwnerSecret(secretValue);
         const filledId = backendIds[index];
         if (filledId !== undefined && filledId !== null) noteOwnerFilled(tabId, filledId);
         run = { fill: { ref: step.fill.ref, value: secretValue } };
@@ -229,13 +230,9 @@ export async function actOnPage(
       if (error instanceof RequestCancelledError) throw error;
       // The step ran and the page opened a dialog; the next step can answer it.
       if (!(error instanceof DialogOpenError)) {
-        const message = error instanceof Error ? error.message : String(error);
-        failure = {
-          step: index + 1,
-          action,
-          // A field's own error can quote what it was given (a date in the wrong format): never the owner's value.
-          error: secretValue === undefined ? message : withoutValue(tabId, message, secretValue),
-        };
+        // An error can quote what the page wrote (a dialog's message, an exception) or what a field was given (a date in
+        // the wrong format): never the owner's value, nor a value the tab holds.
+        failure = { step: index + 1, action, error: stepError(tabId, error, secretValue) };
       }
     }
 
@@ -269,7 +266,7 @@ export async function actOnPage(
       try {
         assertSameOriginSince(tabId, epoch, expectedOrigin, action);
       } catch (error) {
-        failure = { step: index + 1, action, error: messageOf(error) };
+        failure = { step: index + 1, action, error: stepError(tabId, error) };
       }
     }
     if (settles) epoch = documentEpoch(tabId);
@@ -955,6 +952,11 @@ function actionOf(step: ActStep): ActAction {
   if ('scroll' in step) return 'scroll';
   if ('hover' in step) return 'hover';
   return 'wait';
+}
+
+/** A failed step's error as the agent may see it: the tab's own values and the owner's taken out, `value` too when given. */
+function stepError(tabId: number, error: unknown, value?: string): string {
+  return value === undefined ? scrubKnown(tabId, messageOf(error)) : withoutValue(tabId, messageOf(error), value);
 }
 
 /** A failed step's error with the owner's value taken out, as given, trimmed and as JSON quotes it. */

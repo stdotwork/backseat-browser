@@ -178,6 +178,42 @@ describe('a fill whose value the owner enters', () => {
     expect(result.failure?.error).not.toContain('99');
   });
 
+  it('never quotes the value in the error of a later step when the page alerted it', async () => {
+    browser.commandHook = (_id, method, params) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        const answer = answerFor(params);
+        // The page shows what was typed in an alert, as soon as the value is in the field.
+        if (typed().length > 0) browser.openDialog(tabId, 'You entered Owner-Alert-77 here');
+        return { result: { value: answer } };
+      }
+      return undefined;
+    };
+    const result = await run([{ fill: { ref: 'e2', secret: true } }, { press: { key: 'Tab' } }], async () => 'Owner-Alert-77');
+    expect(result.failure).toMatchObject({ step: 2, action: 'press' });
+    expect(result.failure?.error).toContain('waiting on a JavaScript alert');
+    expect(result.failure?.error).not.toContain('Owner-Alert-77');
+    expect(result.dialog).not.toContain('Owner-Alert-77');
+  });
+
+  it('never quotes the value in the error of a later step when the page threw it', async () => {
+    let filled = false;
+    browser.commandHook = (_id, method, params) => {
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'field-1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        if (filled) return { exceptionDetails: { text: 'Uncaught', exception: { description: 'Error: rejected Owner-Throw-88 as a code' } } };
+        const answer = answerFor(params);
+        if (typed().length > 0) filled = true;
+        return { result: { value: answer } };
+      }
+      return undefined;
+    };
+    const result = await run([{ fill: { ref: 'e2', secret: true } }, { type: { ref: 'e3', text: 'hello' } }], async () => 'Owner-Throw-88');
+    expect(result.failure).toMatchObject({ step: 2, action: 'type' });
+    expect(result.failure?.error).toContain('rejected');
+    expect(result.failure?.error).not.toContain('Owner-Throw-88');
+  });
+
   it('asks nobody when an earlier step of the batch already replaced the page', async () => {
     browser.beforeCommand = (id, method) => {
       if (id !== tabId || method !== 'Input.dispatchMouseEvent') return;

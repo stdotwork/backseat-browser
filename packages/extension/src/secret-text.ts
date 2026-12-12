@@ -458,16 +458,17 @@ function sessionStorage(): chrome.storage.StorageArea | undefined {
 /**
  * Remembers a value the owner entered (of `MIN_SUBSTRING` characters or more) for every tab, from now until the browser
  * closes: what any read, title, address, dialog message or `run_js` result reports has it taken out. Written to session
- * storage once the stored values were loaded, so a save never drops what an earlier worker kept.
+ * storage once the stored values were loaded, so a save never drops what an earlier worker kept. Resolves once the save
+ * ended; a save that failed is not reported, so a worker that restarts then does not have the value.
  */
-export function rememberOwnerSecret(value: string): void {
+export function rememberOwnerSecret(value: string): Promise<void> {
   let added = false;
   for (const text of needlesOf([value])) {
     if (owner.needles.has(text)) continue;
     owner.needles.add(text);
     added = true;
   }
-  if (!added) return;
+  if (!added) return ownerSave;
   delete owner.plain;
   delete owner.address;
   delete owner.forms;
@@ -475,6 +476,7 @@ export function rememberOwnerSecret(value: string): void {
     .then(async () => await ownerLoad)
     .then(async () => await sessionStorage()?.set({ [OWNER_KEY]: [...owner.needles] }))
     .catch(() => undefined);
+  return ownerSave;
 }
 
 /** The values the owner entered, as they are matched. */
@@ -484,7 +486,8 @@ export function ownerSecrets(): string[] {
 
 /**
  * Loads the owner's values a worker kept before it restarted, from session storage, adding to any entered since this one
- * started. `ownerSecretsLoaded` waits for it.
+ * started. `ownerSecretsLoaded` waits for it. A read that fails is tried once more; if that fails too, the set holds only
+ * what was entered since this worker started.
  */
 export function loadOwnerSecrets(stored: () => Promise<unknown> = async () => (await sessionStorage()?.get(OWNER_KEY))?.[OWNER_KEY]): Promise<void> {
   ownerLoad = (async () => {
@@ -492,7 +495,11 @@ export function loadOwnerSecrets(stored: () => Promise<unknown> = async () => (a
     try {
       values = await stored();
     } catch {
-      return;
+      try {
+        values = await stored();
+      } catch {
+        return;
+      }
     }
     if (!Array.isArray(values)) return;
     const before = owner.needles.size;

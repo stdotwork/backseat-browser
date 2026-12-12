@@ -153,8 +153,17 @@ describe('the check before a copy, cut or select-all key', () => {
     doc.activeElement = doc.body;
     doc.body.append(new FakeNode(doc, 'p', 'Sent otp 482913 to your phone'));
     expect(check(doc, values)).toBe(true);
-    // A value of fewer than four characters once its spaces are out is only found by its field.
+    // A value of fewer than four characters as stored is only found by its field.
     expect(check(doc, ['a b'])).toBe(false);
+  });
+
+  it('finds a value of four characters as stored whose spaces leave fewer', () => {
+    const { doc, other } = form();
+    doc.activeElement = other;
+    other.value = 'pin 123';
+    expect(check(doc, ['1 2 3'])).toBe(true);
+    other.value = 'Ada';
+    expect(check(doc, ['1 2 3'])).toBe(false);
   });
 
   it('leaves out a field the page removed', () => {

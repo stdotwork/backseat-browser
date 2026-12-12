@@ -56,16 +56,25 @@ A value the owner entered is kept in a set of its own (`rememberOwnerSecret` in 
 the tab, because a copy of it can reach any tab: pasted there, or echoed by a page. Every value of four characters or
 more in that set is taken out of what every tab reports, as a tab's own values are: its page in a read, `find`, diffs
 and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`
-and the header of every reply); a dialog's message and a failed step's error (`scrubKnown`); the HTML of a picked
-element; and the result and error of `run_js` (`scrubOwnerValues`: every string and key of the returned value, in the
-address forms too, but only where the value is written out whole). A tab outside the tree of openers of the one the
-owner filled is covered the same way.
+and the header of every reply); a dialog's message and the error of every failed step of an `act` batch (`scrubKnown`:
+whatever the step threw, such as the text of a dialog the page opened with the value in it, or an exception the page
+raised); the reason a page could not be read after a load (`unread`); the error of any request that fails
+(`scrubReported` with no tab, in `background.ts`: the owner's values only); the HTML of a picked element; and the result
+and error of `run_js` (`scrubOwnerValues`: every string and key of the returned value, in the address forms too, but
+only where the value is written out whole; the description of a result that cannot be returned as JSON goes through
+`scrubKnown`). A tab outside the tree of openers of the one the owner filled is covered the same way.
 
 The set lasts until the browser closes: it has no 30-minute limit, and closing the tab the owner filled does not drop
 it. It is also written to `chrome.storage.session`, which the browser keeps in memory, not on disk, and only the
-extension's own pages and worker can read. A worker that starts again loads it (`loadOwnerSecrets`) before it answers
-any request from the agent (`ownerSecretsLoaded` in `requests.ts`), so a worker restart does not lose it, where it
+extension's own pages and worker can read. The fill waits until the save has ended before it types the value. A worker
+that starts again loads it (`loadOwnerSecrets`) before it answers any request from the agent (`ownerSecretsLoaded` in
+`requests.ts`) and before a picked element is cleaned (`element-pick.ts`), so a worker restart does not lose it, where it
 loses a tab's own values. Reloading, updating or turning off the extension empties it, as does closing the browser.
+
+Two failures are not reported to anyone. A save that fails does not stop the fill, and a worker that restarts then does
+not have that value. A read of session storage that fails when a worker starts is tried once more; if that fails too, the
+worker has only the values entered since it started, until the browser closes. In both cases the values the owner
+entered earlier are no longer taken out of what the agent sees or checked by the key check below.
 
 The values pages hold never push an owner's value out: they are kept apart and not counted in a tab's or a tree's 400
 ([which values](#which-values)). The set has no limit of its own, because only the owner adds to it, one value each
@@ -88,14 +97,16 @@ whether:
   this document, or holds one (the page's body does, so a select-all with nothing else focused is refused on that
   page);
 - the selection of a document the focus is in covers such a field;
-- or the focused field's value, the focused element's text or the selection holds one of the owner's values of four
-  characters or more, from any tab, with whitespace and case left aside. This also covers a field the page replaced
+- or the focused field's value, the focused element's text or the selection holds one of the owner's values (of four
+  characters or more as stored, which is how a value is kept), from any tab, with whitespace and case left aside: the
+  value `1 2 3` is stored, and found as `123`. This also covers a field the page replaced
   after the owner filled it, and a field after a worker restart, which forgets which node the owner filled.
 
 When one holds, no key is sent and the step fails with `Copy, cut and select-all keys are refused while the focus or the
 selection is on a value the owner entered, so the key was not pressed.`, which names no value. When the check cannot be
-made (the page does not answer, or a field the owner filled cannot be found in that world), the key is refused too, and
-the line says so. While the owner has entered no value in the browser, nothing is checked. A password field already
+made (the page does not answer, or the browser cannot resolve a field the owner filled in that world), the key is refused
+too, and the line says so. A field the page has let go of (the browser answers `No node with given id`) is skipped: it
+can hold neither the focus nor the selection. While the owner has entered no value in the browser, nothing is checked. A password field already
 refuses copy and cut in the browser.
 
 `act` has no other way to select text and copy it: a click is one press and release with a click count of 1, so no
@@ -114,7 +125,9 @@ Not covered:
   characters anywhere but its field's line;
 - keys that only move the selection (Shift with an arrow, Home or End), which copy nothing, and the context menu that
   Shift+F10 opens: whether key events sent through the debugger can choose its Copy was not checked;
-- the owner's values after the browser restarts or the extension is reloaded or updated: the set is empty then.
+- the owner's values after the browser restarts or the extension is reloaded or updated: the set is empty then;
+- the owner's values after a worker restart when session storage could not be read twice or the earlier save failed
+  ([the owner's values](#the-owners-values)).
 
 A dialog open when the step comes takes the step as it does any fill, and nobody is asked.
 

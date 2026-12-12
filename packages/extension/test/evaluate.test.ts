@@ -87,4 +87,14 @@ describe('run_js and the values the owner entered', () => {
     expect(await evaluatePage(session, tab.id, 'document.title', A, reload)).toEqual({ value: 'Got <redacted> here' });
     expect(await evaluatePage(session, tab.id, '({ [document.title]: [document.title] })', A, reload)).toEqual({ value: { 'Got <redacted> here': ['Got <redacted> here'] } });
   });
+
+  it('takes it out of the description of a result that cannot be returned as JSON', async () => {
+    rememberOwnerSecret('Owner-Code-58K2Q9');
+    const tab = browser.addTab({ id: tabCounter, groupId: 5, url: `${A}/page`, text: 'hello' });
+    browser.commandHook = (_tabId, method) =>
+      method === 'Runtime.evaluate' ? { result: { type: 'function', description: 'function () { return "Owner-Code-58K2Q9"; }' } } : undefined;
+    const failed = await evaluatePage(session, tab.id, '() => 1', A, reload).catch((error: Error) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).message).toBe('run_js result cannot be returned as JSON (function () { return "<redacted>"; })');
+  });
 });

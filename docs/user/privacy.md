@@ -44,8 +44,10 @@ This step does not send the value to the agent, the helper or the agent's thread
 `run_js` call or a screenshot can still see it. The agent's reply says only `e8 filled by the
 owner.` (with its own reference for the field). After that, reads of that page show the field as `value=<redacted>`,
 whatever kind of field it is. Until you close the browser, a value of four characters or more that you entered this
-way is also taken out of what any tab shows the agent, and the agent's key presses that would copy, cut or select it
-(Control+C, Control+X, Control+A and the like) are refused.
+way is also taken out of what any tab shows the agent, including the error of a failed step, and the agent's key presses
+that would copy, cut or select it (Control+C, Control+X, Control+A and the like) are refused. If the browser fails to
+save or read back these values when the extension's background worker restarts, the values from before the restart are
+no longer hidden.
 
 The card waits like a permission prompt, also with the panel closed, and is declined after 60 seconds.
 
