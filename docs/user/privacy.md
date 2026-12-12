@@ -43,7 +43,9 @@ Type the value into the card's masked box and press **Fill** (or **Decline**). T
 This step does not send the value to the agent, the helper or the agent's thread, but once it is in the page, a later
 `run_js` call or a screenshot can still see it. The agent's reply says only `e8 filled by the
 owner.` (with its own reference for the field). After that, reads of that page show the field as `value=<redacted>`,
-whatever kind of field it is.
+whatever kind of field it is. Until you close the browser, a value of four characters or more that you entered this
+way is also taken out of what any tab shows the agent, and the agent's key presses that would copy, cut or select it
+(Control+C, Control+X, Control+A and the like) are refused.
 
 The card waits like a permission prompt, also with the panel closed, and is declined after 60 seconds.
 
@@ -64,7 +66,8 @@ Redaction is best effort over what pages commonly do. It does not catch:
 - secret fields past the limits of one read (3,000 values, 5,000 fields, 200,000 elements) or inside a part of the page
   that its scripts keep closed to outside code (a closed shadow root) when nothing on the page is named after it;
 - a tab's secrets after 30 minutes, or after the extension's background worker restarted: Backseat Browser remembers
-  the values it saw in a tab for that long, so a later page in that tab that shows them again can still hide them;
+  the values it saw in a tab for that long (the last 400 of them), so a later page in that tab that shows them again
+  can still hide them. Values you typed into a card in the side panel are kept until you close the browser;
 - `run_js` and screenshots, as above.
 
 Removing a value shorter than four characters from the rest of the page would hide ordinary words too, so a short

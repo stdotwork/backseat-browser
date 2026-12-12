@@ -3,6 +3,7 @@ import type { BrowserMethods } from '@backseat-browser/protocol';
 import { assertStillWanted } from './cancel';
 import { ensureAttached, mainWorldContext, sendCommand, setRecoveryOrigin } from './cdp';
 import { originOf, restrictedPageError } from './permissions';
+import { scrubOwnerValues } from './secret-text';
 import type { StoredSession } from './sessions';
 import { resolveSessionTab } from './tabs';
 
@@ -76,12 +77,13 @@ export async function evaluatePage(
     }
     throw error;
   }
+  // A value the owner entered is taken out of what the script returns or throws, where it is written out whole.
   if (evaluated.exceptionDetails !== undefined) {
     const message = evaluated.exceptionDetails.exception?.description ?? evaluated.exceptionDetails.text ?? 'JavaScript failed';
-    throw new Error(`run_js failed: ${message}`);
+    throw new Error(`run_js failed: ${String(scrubOwnerValues(message))}`);
   }
   if (evaluated.result === undefined) return { value: null };
-  if (evaluated.result.value !== undefined) return { value: evaluated.result.value };
+  if (evaluated.result.value !== undefined) return { value: scrubOwnerValues(evaluated.result.value) };
   if (evaluated.result.type === 'undefined') return { value: null };
   throw new Error(`run_js result cannot be returned as JSON (${evaluated.result.description ?? evaluated.result.type ?? 'unknown'})`);
 }

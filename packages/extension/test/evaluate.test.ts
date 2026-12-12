@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { initCdp } from '../src/cdp';
 import { evaluatePage } from '../src/evaluate';
+import { rememberOwnerSecret } from '../src/secret-text';
 import type { StoredSession } from '../src/sessions';
 import { FakeBrowser } from './fake-browser';
 
@@ -76,5 +77,14 @@ describe('run_js in a verified context', () => {
       chrome.tabs.get = original;
     }
     expect(browser.evaluated).toEqual([]);
+  });
+});
+
+describe('run_js and the values the owner entered', () => {
+  it('takes a value the owner entered out of what the script returns, in any tab', async () => {
+    rememberOwnerSecret('Owner-Code-58K2Q9');
+    const tab = browser.addTab({ id: tabCounter, groupId: 5, url: `${A}/page`, text: 'hello', title: 'Got owner-code-58k2q9 here' });
+    expect(await evaluatePage(session, tab.id, 'document.title', A, reload)).toEqual({ value: 'Got <redacted> here' });
+    expect(await evaluatePage(session, tab.id, '({ [document.title]: [document.title] })', A, reload)).toEqual({ value: { 'Got <redacted> here': ['Got <redacted> here'] } });
   });
 });

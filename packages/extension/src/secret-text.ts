@@ -267,6 +267,11 @@ export function shortScrubber(needles: Iterable<string>): (text: string) => stri
 // kept once more for the tree, apart from the tabs' own: a tab's tree values are taken out of its title and address only,
 // in the forms an address holds them, so a short value does not blank the text of the other tabs. A tree value its address
 // holds becomes one of its own, since its page can echo what its address carries.
+//
+// A value the owner entered from the side panel (a `fill` with `secret`) is none of these: it is kept in a set of its own
+// and taken out of what every tab reports, since a copy of it can reach any tab (a page that echoes it elsewhere, or the
+// clipboard). That set lives for the browser session, in session storage too, so a worker that restarts gets it back; the
+// values pages held never push it out, and only the owner adds to it.
 const REMEMBER_MS = 30 * 60_000;
 const MAX_TABS = 200;
 const MAX_PER_TAB = 400;
@@ -284,6 +289,8 @@ interface Remembered {
 const remembered = new Map<number, Remembered>();
 const byTree = new Map<number, Remembered>();
 onTreeClosed((tree) => byTree.delete(tree));
+/** The values the owner entered from the side panel, for the browser session; never dropped for a page's values. */
+const owner: Remembered = { at: 0, needles: new Set<string>() };
 
 /** Each of the entry's values in its address forms, lower-cased, kept until the values change. */
 function formsOf(entry: Remembered): Array<[string, string]> {
@@ -315,12 +322,24 @@ function live(entries: Map<number, Remembered>, key: number | undefined, now: nu
   return entry;
 }
 
-/** Adds `texts` to the entry under `key` and makes it the newest, dropping the oldest past `max`; other maps are untouched. */
+/**
+ * Adds `texts` to the entry under `key` and makes it the newest, dropping the oldest entry past `max`; other maps are
+ * untouched. Within the entry a value seen again becomes its newest, and past `MAX_PER_TAB` its oldest values go, so a
+ * page that shows many new values cannot keep a later one out.
+ */
 function store(entries: Map<number, Remembered>, key: number, texts: Set<string>, now: number, max: number): void {
   const entry = live(entries, key, now) ?? { at: now, needles: new Set<string>() };
-  const size = entry.needles.size;
-  for (const text of texts) if (entry.needles.size < MAX_PER_TAB) entry.needles.add(text);
-  if (entry.needles.size !== size) {
+  let changed = false;
+  for (const text of texts) {
+    if (!entry.needles.delete(text)) changed = true;
+    entry.needles.add(text);
+  }
+  for (const oldest of entry.needles) {
+    if (entry.needles.size <= MAX_PER_TAB) break;
+    entry.needles.delete(oldest);
+    changed = true;
+  }
+  if (changed) {
     delete entry.plain;
     delete entry.address;
     delete entry.forms;
@@ -343,6 +362,8 @@ export function rememberSecrets(tabId: number, needles: Iterable<string>, now = 
   for (const [id, entry] of remembered) if (now - entry.at > REMEMBER_MS) remembered.delete(id);
   for (const [tree, entry] of byTree) if (now - entry.at > REMEMBER_MS) byTree.delete(tree);
   const texts = needlesOf(needles);
+  // The owner's values are kept apart, so they never count against a tab's or a tree's cap.
+  for (const text of owner.needles) texts.delete(text);
   if (texts.size === 0) {
     const entry = remembered.get(tabId);
     if (entry !== undefined) store(remembered, tabId, texts, now, MAX_TABS);
@@ -353,10 +374,10 @@ export function rememberSecrets(tabId: number, needles: Iterable<string>, now = 
   if (tree !== undefined) store(byTree, tree, texts, now, MAX_TREES);
 }
 
-/** The tab's own values: what a read of it takes out of its whole page. */
+/** The tab's own values and the owner's: what a read of it takes out of its whole page. */
 export function knownSecrets(tabId: number, now = Date.now()): string[] {
   const entry = live(remembered, tabId, now);
-  return entry === undefined ? [] : [...entry.needles];
+  return [...new Set([...(entry?.needles ?? []), ...owner.needles])];
 }
 
 export function forgetSecrets(tabId: number): void {
@@ -399,18 +420,23 @@ export function replaceSecretsTab(addedTabId: number, removedTabId: number): voi
   remembered.set(addedTabId, entry);
 }
 
-/** Text the page wrote (a dialog's message), with the tab's own values taken out. */
+/** Text the page wrote (a dialog's message), with the tab's own values and the owner's taken out. */
 export function scrubKnown(tabId: number, text: string): string {
+  if (text === '') return text;
   const own = live(remembered, tabId, Date.now());
-  return own === undefined || text === '' ? text : (matcherOf(own, false).scrub(text) ?? text);
+  const out = own === undefined ? text : (matcherOf(own, false).scrub(text) ?? text);
+  return owner.needles.size === 0 ? out : (matcherOf(owner, false).scrub(out) ?? out);
 }
 
 /**
  * A tab's title or address as the agent may see it: its own values taken out (in their address forms in an address), then
- * its tree's values in their address forms. The matcher leaves the first pass's markers alone.
+ * its tree's values in their address forms, then the owner's, as its own. The matcher leaves the earlier passes' markers
+ * alone.
  */
 export function scrubReported(tabId: number | undefined, text: string, address: boolean): string {
-  if (tabId === undefined || text === '') return text;
+  if (text === '') return text;
+  const withoutOwner = (out: string): string => (owner.needles.size === 0 ? out : (matcherOf(owner, address).scrub(out) ?? out));
+  if (tabId === undefined) return withoutOwner(text);
   const now = Date.now();
   if (address) promoteAddressSecrets(tabId, text, now);
   let out = text;
@@ -418,5 +444,86 @@ export function scrubReported(tabId: number | undefined, text: string, address: 
   if (own !== undefined) out = matcherOf(own, address).scrub(out) ?? out;
   const tree = live(byTree, treeOfTab(tabId), now);
   if (tree !== undefined) out = matcherOf(tree, true).scrub(out) ?? out;
-  return out;
+  return withoutOwner(out);
+}
+
+const OWNER_KEY = 'backseatbrowser.ownerSecrets';
+let ownerLoad: Promise<void> = Promise.resolve();
+let ownerSave: Promise<void> = Promise.resolve();
+
+function sessionStorage(): chrome.storage.StorageArea | undefined {
+  return (globalThis as { chrome?: { storage?: { session?: chrome.storage.StorageArea } } }).chrome?.storage?.session;
+}
+
+/**
+ * Remembers a value the owner entered (of `MIN_SUBSTRING` characters or more) for every tab, from now until the browser
+ * closes: what any read, title, address, dialog message or `run_js` result reports has it taken out. Written to session
+ * storage once the stored values were loaded, so a save never drops what an earlier worker kept.
+ */
+export function rememberOwnerSecret(value: string): void {
+  let added = false;
+  for (const text of needlesOf([value])) {
+    if (owner.needles.has(text)) continue;
+    owner.needles.add(text);
+    added = true;
+  }
+  if (!added) return;
+  delete owner.plain;
+  delete owner.address;
+  delete owner.forms;
+  ownerSave = ownerSave
+    .then(async () => await ownerLoad)
+    .then(async () => await sessionStorage()?.set({ [OWNER_KEY]: [...owner.needles] }))
+    .catch(() => undefined);
+}
+
+/** The values the owner entered, as they are matched. */
+export function ownerSecrets(): string[] {
+  return [...owner.needles];
+}
+
+/**
+ * Loads the owner's values a worker kept before it restarted, from session storage, adding to any entered since this one
+ * started. `ownerSecretsLoaded` waits for it.
+ */
+export function loadOwnerSecrets(stored: () => Promise<unknown> = async () => (await sessionStorage()?.get(OWNER_KEY))?.[OWNER_KEY]): Promise<void> {
+  ownerLoad = (async () => {
+    let values: unknown;
+    try {
+      values = await stored();
+    } catch {
+      return;
+    }
+    if (!Array.isArray(values)) return;
+    const before = owner.needles.size;
+    for (const text of needlesOf(values.filter((value): value is string => typeof value === 'string'))) owner.needles.add(text);
+    if (owner.needles.size === before) return;
+    delete owner.plain;
+    delete owner.address;
+    delete owner.forms;
+  })();
+  return ownerLoad;
+}
+
+/** Resolves once the owner's values kept before a worker restart are back; requests from the agent wait for it. */
+export async function ownerSecretsLoaded(): Promise<void> {
+  await ownerLoad;
+}
+
+/**
+ * A `run_js` result with the owner's values taken out of every string and key in it, as they are or in an address form.
+ * Only a value written out whole is found: the agent's own script can still change it on the way.
+ */
+export function scrubOwnerValues(value: unknown): unknown {
+  if (owner.needles.size === 0) return value;
+  const match = matcherOf(owner, true);
+  const walk = (item: unknown): unknown => {
+    if (typeof item === 'string') return match.scrub(item) ?? item;
+    if (Array.isArray(item)) return item.map(walk);
+    if (item !== null && typeof item === 'object') {
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [match.scrub(key) ?? key, walk(inner)]));
+    }
+    return item;
+  };
+  return walk(value);
 }

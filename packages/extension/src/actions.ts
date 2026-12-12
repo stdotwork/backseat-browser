@@ -23,7 +23,8 @@ import { CANCELLED_TYPING_WAIT_MS, formatChecks, formatError, SET_VALUE_IN, setF
 import { noteOwnerFilled, readPage, rememberPageSecrets } from './page';
 import { originOf } from './permissions';
 import { scrollWithWheel } from './scroll';
-import { rememberSecrets, scrubKnown, scrubReported } from './secret-text';
+import { assertNoOwnerCopy, copiesText } from './owner-copy';
+import { rememberOwnerSecret, scrubKnown, scrubReported } from './secret-text';
 import type { StoredSession } from './sessions';
 import { assertNotOwnerUsing, OwnerUsingError } from './owner-use';
 import { isHttp, loadFailure, resolveSessionTab } from './tabs';
@@ -183,8 +184,8 @@ export async function actOnPage(
         secretValue = await askSecret(index);
         // A value entered as the batch was given up is never typed.
         assertStillWanted(signal);
-        // Remembered before it is typed, so the page's reads, title and address hide it whatever happens next.
-        rememberSecrets(tabId, [secretValue]);
+        // Remembered before it is typed, for every tab, so reads, titles and addresses hide it whatever happens next.
+        rememberOwnerSecret(secretValue);
         const filledId = backendIds[index];
         if (filledId !== undefined && filledId !== null) noteOwnerFilled(tabId, filledId);
         run = { fill: { ref: step.fill.ref, value: secretValue } };
@@ -767,6 +768,9 @@ async function pressKey(tabId: number, value: string): Promise<void> {
     params.unmodifiedText = stroke.text;
   }
   const commands = editingCommands(stroke, modifiers);
+  // A copy or a cut would carry a value the owner entered out of its field, to the clipboard and from there into a page
+  // the agent reads; a select-all is the step before one. Refused while the focus or the selection is on such a value.
+  if (copiesText(stroke.keyCode, modifiers, commands)) await assertNoOwnerCopy(tabId);
   await sendCommand(tabId, 'Input.dispatchKeyEvent', {
     type: sendText ? 'keyDown' : 'rawKeyDown',
     ...params,

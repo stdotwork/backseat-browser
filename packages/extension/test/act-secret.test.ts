@@ -8,7 +8,7 @@ import { SET_VALUE_IN } from '../src/field-values';
 import { ownerUsingMessage } from '@backseat-browser/protocol';
 
 import { setOwnerUsing } from '../src/owner-use';
-import { knownSecrets } from '../src/secret-text';
+import { knownSecrets, scrubKnown, scrubOwnerValues, scrubReported } from '../src/secret-text';
 import type { StoredSession } from '../src/sessions';
 import { FakeBrowser } from './fake-browser';
 
@@ -118,6 +118,23 @@ describe('a fill whose value the owner enters', () => {
     expect(knownSecrets(tabId)).toContain('Owner-Secret-42');
     // The field itself is redacted on later reads of this document, whatever kind of field it is.
     expect(ownerFilled).toEqual([[tabId, 41]]);
+  });
+
+  it('takes the value out of what any other tab reports, one outside the tree of openers too', async () => {
+    const result = await run([{ fill: { ref: 'e2', secret: true } }], async () => 'Owner-OTP 482913');
+    expect(result.failure).toBeUndefined();
+    // A tab the extension never saw a secret in, and that no page opened.
+    const other = tabId + 5;
+    expect(knownSecrets(other)).toContain('Owner-OTP 482913');
+    expect(scrubReported(other, 'Pasted owner-otp 482913 here', false)).toBe('Pasted <redacted> here');
+    expect(scrubReported(other, 'http://b.test/?q=Owner-OTP%20482913&x=1', true)).toBe('http://b.test/?q=<redacted>&x=1');
+    expect(scrubReported(undefined, 'http://b.test/?q=Owner-OTP+482913', true)).toBe('http://b.test/?q=<redacted>');
+    expect(scrubKnown(other, 'Saved Owner-OTP 482913')).toBe('Saved <redacted>');
+    expect(scrubOwnerValues({ value: 'Owner-OTP 482913', list: ['x Owner-OTP 482913'], 'Owner-OTP 482913': 1 })).toEqual({
+      value: '<redacted>',
+      list: ['x <redacted>'],
+      '<redacted>': 1,
+    });
   });
 
   it('fails the step in one line and types nothing when the owner declines', async () => {

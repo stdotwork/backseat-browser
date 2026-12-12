@@ -31,16 +31,16 @@ How the card is drawn and answered is in [side panel](./08_side-panel.md#approva
 The panel sends the value to the service worker (`panel.secretFill`), which types it as `fill` does, after the step's
 own checks run on the page as it is then: in two page calls, one that focuses the field and selects what it holds, then
 one, with `userGesture`, that focuses it again and inserts the value only while the field holds the focus and the
-document's selection, or through the setter of a drawn input. It is never sent as browser
-input, which a frame of another site that took the focus would get; when the field lost the focus, nothing is typed and
-the step fails ([typing text](./05_actions.md#typing-text)). When the page does not answer that call in time, the step
-fails saying the value may or may not have gone in, and the error does not hold the value. Before typing it, the value
-is remembered as a secret of the tab (`rememberSecrets`) and the field's
-node as one the owner filled (`noteOwnerFilled` in `page.ts`), which a read of that document redacts whatever kind of
-field it is, so a value of under four characters in a plain text field is hidden on that field's line too. Anywhere
-else (another node, a title, an address, a dialog's message) only a value of four characters or more is taken out, as
-for any secret. A failed step's error has the value taken out. The owner is asked only while the step's ref still
-holds: when an earlier step of the batch replaced the page, the step fails as stale without a card.
+document's selection, or through the setter of a drawn input. It is never sent as browser input, which a frame of
+another site that took the focus would get; when the field lost the focus, nothing is typed and the step fails ([typing
+text](./05_actions.md#typing-text)). When the page does not answer that call in time, the step fails saying the value
+may or may not have gone in, and the error does not hold the value. Before typing it, the value is remembered for every
+tab ([the owner's values](#the-owners-values)) and the field's node as one the owner filled (`noteOwnerFilled` in
+`page.ts`), which a read of that document redacts whatever kind of field it is, so a value of under four characters in a
+plain text field is hidden on that field's line too. Anywhere else (another node, a title, an address, a dialog's
+message, in this tab or any other) only a value of four characters or more is taken out, as for any secret. A failed
+step's error has the value taken out. The owner is asked only while the step's ref still holds: when an earlier step of
+the batch replaced the page, the step fails as stale without a card.
 
 ### Declining and the reply
 
@@ -50,11 +50,73 @@ Decline, the timeout, the end of the session or the daemon no longer waiting for
 `e8 filled by the owner.`, and a line that only went to `value=<redacted>` is no change. The request never goes to the
 daemon, so the agent's thread is not asked; it is the same in T3 threads and direct runs.
 
+### The owner's values
+
+A value the owner entered is kept in a set of its own (`rememberOwnerSecret` in `secret-text.ts`), not as a value of
+the tab, because a copy of it can reach any tab: pasted there, or echoed by a page. Every value of four characters or
+more in that set is taken out of what every tab reports, as a tab's own values are: its page in a read, `find`, diffs
+and the `act` reply; its title and address, in their address forms (`scrubReported`: `tabs list`, `open`, `switch`
+and the header of every reply); a dialog's message and a failed step's error (`scrubKnown`); the HTML of a picked
+element; and the result and error of `run_js` (`scrubOwnerValues`: every string and key of the returned value, in the
+address forms too, but only where the value is written out whole). A tab outside the tree of openers of the one the
+owner filled is covered the same way.
+
+The set lasts until the browser closes: it has no 30-minute limit, and closing the tab the owner filled does not drop
+it. It is also written to `chrome.storage.session`, which the browser keeps in memory, not on disk, and only the
+extension's own pages and worker can read. A worker that starts again loads it (`loadOwnerSecrets`) before it answers
+any request from the agent (`ownerSecretsLoaded` in `requests.ts`), so a worker restart does not lose it, where it
+loses a tab's own values. Reloading, updating or turning off the extension empties it, as does closing the browser.
+
+The values pages hold never push an owner's value out: they are kept apart and not counted in a tab's or a tree's 400
+([which values](#which-values)). The set has no limit of its own, because only the owner adds to it, one value each
+time they press Fill, of at most 5,000 characters (`MAX_SECRET_LENGTH` in `secret-fill.ts`), and the matcher follows
+each value by its first 256 characters. A value of fewer than four characters is not in the set; it is hidden only on
+the line of the field the owner filled, as above.
+
+An owner's value also hides the same text everywhere else for the rest of the browser session (a four-digit code hides
+those four digits on every page): a false positive, on purpose.
+
+### Copying the value
+
+A `press` of a key that copies, cuts or selects all is refused while the focus or the selection is on a value the owner
+entered. The keys are Control or Meta with A, C, X or Insert (with any other modifiers too), Shift with Delete, and any
+key sent with the `copy`, `cut` or `selectAll` editing command (the commands a Meta shortcut carries for macOS). Before
+such a key, one call in Backseat Browser's own world of the page (`OWNER_VALUE_IN_FOCUS` in `owner-copy.ts`) checks
+whether:
+
+- the focused element, followed through open shadow roots and frames of the same site, is a field the owner filled on
+  this document, or holds one (the page's body does, so a select-all with nothing else focused is refused on that
+  page);
+- the selection of a document the focus is in covers such a field;
+- or the focused field's value, the focused element's text or the selection holds one of the owner's values of four
+  characters or more, from any tab, with whitespace and case left aside. This also covers a field the page replaced
+  after the owner filled it, and a field after a worker restart, which forgets which node the owner filled.
+
+When one holds, no key is sent and the step fails with `Copy, cut and select-all keys are refused while the focus or the
+selection is on a value the owner entered, so the key was not pressed.`, which names no value. When the check cannot be
+made (the page does not answer, or a field the owner filled cannot be found in that world), the key is refused too, and
+the line says so. While the owner has entered no value in the browser, nothing is checked. A password field already
+refuses copy and cut in the browser.
+
+`act` has no other way to select text and copy it: a click is one press and release with a click count of 1, so no
+step double-clicks, triple-clicks or drags, and only these keys carry an editing command.
+
 ### What it does not cover
 
-Not covered: `run_js`, which runs the agent's own code in the page and can read the field while it holds the value,
-and a screenshot of a field that shows it. A dialog open when the step comes takes the step as it does any fill, and
-nobody is asked.
+Not covered:
+
+- `run_js`, which runs the agent's own code in the page: it can read the field, change the value on the way out (encode
+  it, split it), which the scrub of its result does not find, and put it on the clipboard with
+  `document.execCommand('copy')` or `navigator.clipboard.writeText` (it runs with a user gesture). A copy pasted into a
+  page is then taken out of what that tab reports, as above, but it stays on the operating system's clipboard;
+- a screenshot of a field that shows it;
+- the value in a form other than the one entered (reformatted or encoded otherwise), and a value of fewer than four
+  characters anywhere but its field's line;
+- keys that only move the selection (Shift with an arrow, Home or End), which copy nothing, and the context menu that
+  Shift+F10 opens: whether key events sent through the debugger can choose its Copy was not checked;
+- the owner's values after the browser restarts or the extension is reloaded or updated: the set is empty then.
+
+A dialog open when the step comes takes the step as it does any fill, and nobody is asked.
 
 ## Redacted fields
 
@@ -107,7 +169,10 @@ document, open shadow roots and same-origin frames, **hidden fields included whe
 them** (up to 3,000 values, at most 5,000 fields asked about their style, 200,000 elements). A failed call leaves that
 list empty and the read goes on. The values seen in a tab are also remembered for it (`rememberSecrets` in
 `secret-text.ts`, memory of the extension's worker: 400 values a tab, 30 minutes, dropped when the tab closes or the
-worker restarts), so a later read of the same tab, whose form is gone, still hides them. A tab with no such value gets
+worker restarts), so a later read of the same tab, whose form is gone, still hides them. Past 400 the oldest go, and a
+value seen again counts as new, so a page that shows hundreds of new values cannot keep a later one out; it can push an
+older one out. The values the owner entered are kept apart, for every tab, and never counted here
+([the owner's values](#the-owners-values)). A tab with no such value gets
 no entry, so tabs without secrets do not push out those of one.
 
 ### Where a name came from
@@ -167,18 +232,19 @@ for, not only its own field's).
 The tab's title and address come from the browser, not the tree, and a form that sends a password in its address (a
 GET login) puts it in both, in the header of every later reply and in `tabs list`. `scrubReported` takes the tab's
 remembered values out of the title and address (in their address forms) in `readPage`, `tabInfo` (`tabs list`, `open`,
-`switch`) and the dialog branch of `act`, whose dialog message also loses the tab's own values (`scrubKnown`).
+`switch`) and the dialog branch of `act`, whose dialog message also loses the tab's own values (`scrubKnown`). Both
+also take out the values the owner entered, in any tab ([the owner's values](#the-owners-values)).
 
-A form can also be sent into another tab, a new one or one it names (`target="results"`), which puts the values in
-that tab's title and address. So the extension keeps each open tab's tree of openers (`opened-tabs.ts`: from
+A form can also be sent into another tab, a new one or one it names (`target="results"`), which puts the values in that
+tab's title and address. So the extension keeps each open tab's tree of openers (`opened-tabs.ts`: from
 `onCreatedNavigationTarget`, written to `chrome.storage.session` and loaded again when the worker starts, for the tabs
-the browser still lists; the browser's `openerTabId` is the tab strip's opener, which it reassigns and clears, so it
-is not used) and remembers every value of a tree's tabs once more for the tree (400 values, 200 trees, dropped when
-the tree's last tab closes, apart from the tabs' own entries, which a tree never pushes out). A tab's tree values are
-taken out of its title and address only, in the address forms above, never out of its page. One its address holds
-becomes one of its own (`promoteAddressSecrets`), and a top-frame commit the browser reports as `form_submit` makes
-all of the tree's values the tab's own (`noteCommitted`), since a page a form was sent into, by GET or POST, can echo
-them.
+the browser still lists; the browser's `openerTabId` is the tab strip's opener, which it reassigns and clears, so it is
+not used) and remembers every value of a tree's tabs once more for the tree (400 values, the oldest going first, 200
+trees, dropped when the tree's last tab closes, apart from the tabs' own entries, which a tree never pushes out). A
+tab's tree values are taken out of its title and address only, in the address forms above, never out of its page. One
+its address holds becomes one of its own (`promoteAddressSecrets`), and a top-frame commit the browser reports as
+`form_submit` makes all of the tree's values the tab's own (`noteCommitted`), since a page a form was sent into, by GET
+or POST, can echo them.
 
 When `tabs.onReplaced` reports a tab swapped for another (a prerendered page), the new tab joins the old one's tree
 before the old one leaves and takes over its own values; if the browser reports the old tab's removal first, its own
@@ -226,10 +292,11 @@ Redaction does not cover:
 - a secret field inside a closed shadow root that no name was built from (the page's list cannot reach it; the checks
   above reach it only through the tree) and fields past the caps above;
 - secrets of a tab after the extension's worker restarted or 30 minutes passed (the memory is gone; the tab's address
-  from before then shows as the browser reports it);
+  from before then shows as the browser reports it), and a tab's or a tree's older values once 400 newer ones came in;
+  the values the owner entered are kept apart and last longer ([the owner's values](#the-owners-values));
 - a form sent by name into a tab the extension did not see opened (one opened before the extension was running, or
   after the browser restarted, which empties session storage);
-- `run_js`, which is the agent's own code;
+- `run_js`, which is the agent's own code (a value the owner entered is taken out of its result only where written whole);
 - and a screenshot, which shows what the page draws.
 
 A short value of one tab also hides the same text in the titles and addresses of the other tabs of its tree (a false

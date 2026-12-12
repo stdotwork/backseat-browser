@@ -23,6 +23,7 @@ import { originOf, promptAddress, restrictedPageError, type AuthorizeResult, typ
 import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
 import { captureViewport } from './screenshot';
 import { pageTextLength, settleSnapshot, sleep, type SettleSnapshot } from './settle';
+import { ownerSecretsLoaded } from './secret-text';
 import { canSessionUseTab, type StoredSession } from './sessions';
 import {
   closeSessionTab,
@@ -73,6 +74,8 @@ async function recordApproval(pass: AuthorizeResult, sessionId: string, tabId: n
  * aborts when the background program stops waiting for the request: a prompt still waiting for it is withdrawn.
  */
 export async function handleRequest(request: BrowserRequestMessage, signal?: AbortSignal): Promise<unknown> {
+  // What a worker that restarted kept of the owner's values is back before anything is reported.
+  await ownerSecretsLoaded();
   const requester: PromptRequester | undefined = signal === undefined ? undefined : { requestId: request.requestId, signal };
   if (request.method === 'session.register') {
     await sessionStore.register(request.session, request.params.t3ThreadId);
