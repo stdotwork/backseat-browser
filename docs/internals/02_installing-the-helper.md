@@ -69,7 +69,8 @@ bundler):
   Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and T3 Code) unless `--no-agents` is passed (`--agents` is still
   accepted and changes nothing); the panel's Add buttons do the same one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
   The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed file on Windows, never a checkout path
-  or the npx cache. `--print` describes without writing. T3 Code's entry goes in `mcpServers` of
+  or the npx cache. If one client's entry cannot be written, `setup` prints `<Name>: could not add Backseat Browser (<error>)`, still
+  tries the others and finishes the helper and the browser link, then exits 1. `--print` describes without writing. T3 Code's entry goes in `mcpServers` of
   `<T3 home>/userdata/settings.json`, the list T3 Code gives every agent it runs (Settings → Tools in T3 Code 0.1.14 and
   later; earlier versions ignore it). That is the only way an agent T3 Code starts with a config folder of its own, such
   as Antigravity, gets the tools; Claude Code and Codex threads also read their user configs.
