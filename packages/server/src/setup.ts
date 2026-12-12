@@ -8,6 +8,41 @@ import { homeDirectoryOf } from './helper-layout.js';
 import { agentConfigPath, agentEntry, installAgent, isAgentFound, type Agent } from './install.js';
 import type { McpCommand } from './install-config.js';
 
+export interface AgentRowsOptions {
+  env: NodeJS.ProcessEnv;
+  /** Where the agent CLIs are looked for; tests pass their own. */
+  find?: (name: string, env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+  /** Override platform for detection in tests. */
+  platform?: NodeJS.Platform;
+  /** When each agent last connected; without it the rows say nothing about connections. */
+  connections?: Pick<AgentConnections, 'lastConnected'>;
+}
+
+/**
+ * One row per setup agent: found on this machine, has the entry, whether the entry names its agent, and when a session
+ * from it last connected. It reads config files and looks up executables; it starts no agent command and needs no daemon.
+ */
+export async function agentRows(options: AgentRowsOptions): Promise<SetupStatus['agents']> {
+  const { env, platform, connections } = options;
+  const home = homeDirectoryOf(env);
+  const detectOptions = { find: options.find ?? findExecutable, ...(platform === undefined ? {} : { platform }) };
+  const connected = (await connections?.lastConnected().catch(() => undefined)) ?? {};
+  return await Promise.all(
+    SETUP_AGENTS.map(async (id) => {
+      const lastConnectedAt = connected[id];
+      // A config that cannot be read or parsed has no entry Backseat Browser could rely on.
+      const entry = await agentEntry(id, agentConfigPath(id, home, env, platform)).catch(() => undefined);
+      return {
+        id,
+        found: await isAgentFound(id, home, env, detectOptions),
+        registered: entry !== undefined,
+        ...(entry === undefined ? {} : { tagged: entry.tagged }),
+        ...(lastConnectedAt === undefined ? {} : { lastConnectedAt }),
+      };
+    }),
+  );
+}
+
 export interface SetupOptions {
   env: NodeJS.ProcessEnv;
   /** The `backseat-browser mcp` command an agent is told to start. */
@@ -34,26 +69,9 @@ export class Setup {
   }
 
   async status(refresh = false): Promise<SetupStatus> {
-    const { env, platform } = this.options;
-    const home = homeDirectoryOf(env);
-    const detectOptions = { find: this.find, ...(platform === undefined ? {} : { platform }) };
-    const { connections } = this.options;
-    const connected = (await connections?.lastConnected().catch(() => undefined)) ?? {};
+    const { env, platform, connections } = this.options;
     const [agents, t3] = await Promise.all([
-      Promise.all(
-        SETUP_AGENTS.map(async (id) => {
-          const lastConnectedAt = connected[id];
-          // A config that cannot be read or parsed has no entry Backseat Browser could rely on.
-          const entry = await agentEntry(id, agentConfigPath(id, home, env, platform)).catch(() => undefined);
-          return {
-            id,
-            found: await isAgentFound(id, home, env, detectOptions),
-            registered: entry !== undefined,
-            ...(entry === undefined ? {} : { tagged: entry.tagged }),
-            ...(lastConnectedAt === undefined ? {} : { lastConnectedAt }),
-          };
-        }),
-      ),
+      agentRows({ env, find: this.find, ...(connections === undefined ? {} : { connections }), ...(platform === undefined ? {} : { platform }) }),
       this.options.agents.status(refresh).then(async ({ t3: state }): Promise<SetupStatus['t3']> => {
         if (state.state !== 'running') return { state: state.state };
         const environment = await findT3Environment(env);

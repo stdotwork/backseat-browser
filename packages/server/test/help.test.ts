@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { helpFor } from '../src/help.js';
 
-const COMMANDS = ['setup', 'uninstall', 'install', 'daemon', 'native-host', 'mcp', 'version'];
+const COMMANDS = ['setup', 'status', 'uninstall', 'install', 'daemon', 'native-host', 'mcp', 'version'];
 
 describe('backseat-browser --help', () => {
   it('prints the command list for --help, -h and help, and for none of the other top-level words', () => {
