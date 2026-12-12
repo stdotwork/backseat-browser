@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { ToolContent, ToolMethod } from '@backseat-browser/protocol';
+import type { SetupAgent, ToolContent, ToolMethod } from '@backseat-browser/protocol';
 import type { ZodRawShape } from 'zod';
 
 import { claimFileNotice, takeClaimFile } from './agents/claim-file.js';
@@ -45,14 +45,14 @@ export function listedTools(): Array<{ name: string; description: string; inputS
 export const SESSION_RESTARTED_NOTICE =
   'Backseat Browser: your earlier browser session ended (the background program restarted or the connection dropped). This is a new session: its tabs and approvals are gone, so open tabs again or ask the owner to share one.';
 
-export async function runMcpServer(options: { claimFile?: string } = {}): Promise<void> {
+export async function runMcpServer(options: { claimFile?: string; agent?: SetupAgent } = {}): Promise<void> {
   // A direct run from the side panel names a private file with its claim code; it is read once and deleted.
   const taken = options.claimFile === undefined ? undefined : await takeClaimFile(options.claimFile);
   const claim = taken !== undefined && 'code' in taken ? taken.code : undefined;
   const problem =
     options.claimFile !== undefined && taken !== undefined && 'problem' in taken ? { file: options.claimFile, problem: taken.problem } : undefined;
   // This process is one agent's session and owns its tabs and read baselines.
-  const control = new DaemonSession(process.env, claim, problem);
+  const control = new DaemonSession(process.env, claim, problem, options.agent);
   // The agent was meant to have the owner's tabs and does not: its first browser tool reply says so.
   let notice = problem === undefined ? undefined : claimFileNotice(problem.problem);
   const takeNotice = (): ToolContent[] => {

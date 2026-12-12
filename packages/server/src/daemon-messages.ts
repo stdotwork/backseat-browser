@@ -56,6 +56,7 @@ export function isControlRequest(value: unknown): value is {
   claim?: unknown;
   claimFileProblem?: unknown;
   pid?: unknown;
+  agent?: unknown;
   session?: unknown;
   params?: unknown;
   promptId?: unknown;
@@ -72,14 +73,19 @@ export function isControlRequest(value: unknown): value is {
 }
 
 export function makeSessionName(clientName: string, id: string): string {
+  const base = visibleClientName(clientName) || 'MCP client';
+  return `${base} · ${id.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'session'}`;
+}
+
+/** An MCP client's self-reported name, safe to show and store: control characters become spaces, at most 80 characters, '' when nothing is left. */
+export function visibleClientName(clientName: string): string {
   const visible = [...clientName]
     .map((character) => {
       const code = character.codePointAt(0) ?? 0;
       return code < 32 || code === 127 ? ' ' : character;
     })
     .join('');
-  const base = visible.replace(/\s+/g, ' ').trim().slice(0, 80) || 'MCP client';
-  return `${base} · ${id.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'session'}`;
+  return visible.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
 export function validSession(value: unknown): ToolSession | undefined {

@@ -92,7 +92,8 @@ export async function clearExtensionState(directory: string, token: string): Pro
   }
 }
 
-async function writePrivateJson(directory: string, target: string, pid: number, value: unknown): Promise<void> {
+/** Writes `value` as JSON to `target` through a temporary file, so a reader never sees half a file; owner-only (0600). */
+export async function writePrivateJson(directory: string, target: string, pid: number, value: unknown): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = `${target}.${pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {

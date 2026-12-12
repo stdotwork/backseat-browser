@@ -68,8 +68,15 @@ bundler):
 - It adds Backseat Browser to every supported MCP client found on this machine (Claude Code, Codex, Claude Desktop,
   Cursor, Windsurf, VS Code, OpenCode, Gemini CLI, Antigravity and T3 Code) unless `--no-agents` is passed (`--agents` is still
   accepted and changes nothing); the panel's Add buttons do the same one client at a time (`Setup.addAgent`). Detection checks both CLI executables and each client's app or config folder.
-  The entry is the launcher with `mcp` (`mcpCommand`), or Node and the installed file on Windows, never a checkout path
-  or the npx cache. If one client's entry cannot be written, `setup` prints `<Name>: could not add Backseat Browser (<error>)`, still
+  The entry is the launcher with `mcp --agent <id>` (`mcpCommand`, then `agentServer` in `install.ts`), or Node and
+  the installed file on Windows, never a checkout path or the npx cache. `--agent` names the client the entry is for, so
+  the daemon can record when that client last connected ([agent connections](./01_architecture.md#agent-connections)).
+  An entry without it, from an older `setup` or written by hand, still counts as added (the panel offers no Add for it),
+  and running `setup` again replaces it with the new one; there is only ever one `backseat-browser` entry per config. Claude Code and Codex keep one server per
+  name, so in a T3 Code thread T3's entry (`--agent t3`) takes the place of the thread's own entry of the same name
+  instead of adding a second server (checked with Claude Code 2.1.339 through `--mcp-config` and the SDK's
+  `mcp_set_servers`, which T3 Code uses, and Codex 0.174.0 through a `-c mcp_servers.backseat-browser=...` override, each
+  with a stand-in server in a temporary `HOME`; Codex's per-thread config, which T3 Code uses, was not run). If one client's entry cannot be written, `setup` prints `<Name>: could not add Backseat Browser (<error>)`, still
   tries the others and finishes the helper and the browser link, then exits 1. `--print` describes without writing. T3 Code's entry goes in `mcpServers` of
   `<T3 home>/userdata/settings.json`, the list T3 Code gives every agent it runs (Settings → Tools in T3 Code 0.1.14 and
   later; earlier versions ignore it). That is the only way an agent T3 Code starts with a config folder of its own, such

@@ -1,3 +1,5 @@
+import { parse as parseToml } from 'smol-toml';
+
 import { tomlString } from './toml.js';
 
 export interface McpCommand {
@@ -93,6 +95,21 @@ export function hasJsonServer(
   return isRecord(container) && Object.hasOwn(container, SERVER_NAME);
 }
 
+/**
+ * The arguments the `backseat-browser` entry passes to its command, or `undefined` when there is no entry or its
+ * arguments cannot be read. OpenCode keeps the command and its arguments in one list; the others keep `args`.
+ */
+export function jsonServerArgs(source: string, format: JsonConfigFormat, clientLabel = 'Agent'): string[] | undefined {
+  const spec = JSON_FORMATS[format];
+  const container = parseJsonConfig(source, clientLabel)[spec.containerKey];
+  if (!isRecord(container) || !Object.hasOwn(container, SERVER_NAME)) return undefined;
+  const entry = container[SERVER_NAME];
+  if (!isRecord(entry)) return undefined;
+  const list = format === 'opencode' ? entry.command : entry.args;
+  if (!Array.isArray(list) || !list.every((item): item is string => typeof item === 'string')) return undefined;
+  return format === 'opencode' ? list.slice(1) : list;
+}
+
 export function addClaudeServer(source: string, server: McpCommand): string {
   return addJsonServer(source, server, 'claude', 'Claude Code');
 }
@@ -162,6 +179,20 @@ export function ensureCodexToolTimeout(source: string): string {
   const before = source.slice(0, insertAt);
   const prefix = before.endsWith('\n') ? '' : eol;
   return `${before}${prefix}tool_timeout_sec = ${CODEX_TOOL_TIMEOUT_SEC}${eol}${source.slice(insertAt)}`;
+}
+
+/** The `args` of the `[mcp_servers.backseat-browser]` table, or `undefined` when there is none or the table cannot be read. */
+export function codexServerArgs(source: string): string[] | undefined {
+  const range = findCodexServerRange(source);
+  if (range === undefined) return undefined;
+  try {
+    const servers = (parseToml(source.slice(range.start, range.end)) as Record<string, unknown>).mcp_servers;
+    const entry = isRecord(servers) ? servers[CODEX_SERVER_NAME] : undefined;
+    const args = isRecord(entry) ? entry.args : undefined;
+    return Array.isArray(args) && args.every((item): item is string => typeof item === 'string') ? args : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function removeCodexServer(source: string): string {

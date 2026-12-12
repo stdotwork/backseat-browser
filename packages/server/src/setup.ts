@@ -1,10 +1,11 @@
 import { SETUP_AGENTS, isSetupAgent, type SetupStatus } from '@backseat-browser/protocol';
 
+import type { AgentConnections } from './agent-connections.js';
 import type { Agents } from './agents/conversations.js';
 import { findExecutable } from './agents/locate.js';
 import { findT3Environment } from './agents/t3-environment.js';
 import { homeDirectoryOf } from './helper-layout.js';
-import { agentConfigPath, hasAgentServer, installAgent, isAgentFound, type Agent } from './install.js';
+import { agentConfigPath, agentEntry, installAgent, isAgentFound, type Agent } from './install.js';
 import type { McpCommand } from './install-config.js';
 
 export interface SetupOptions {
@@ -13,6 +14,8 @@ export interface SetupOptions {
   server: McpCommand;
   /** T3's state comes from the agents' own probe, which is cached. */
   agents: Pick<Agents, 'status'>;
+  /** When each agent last connected; without it the status says nothing about connections. */
+  connections?: Pick<AgentConnections, 'lastConnected'>;
   /** Where the agent CLIs are looked for; tests pass their own. */
   find?: (name: string, env: NodeJS.ProcessEnv) => Promise<string | undefined>;
   /** Override platform for detection in tests. */
@@ -34,14 +37,22 @@ export class Setup {
     const { env, platform } = this.options;
     const home = homeDirectoryOf(env);
     const detectOptions = { find: this.find, ...(platform === undefined ? {} : { platform }) };
+    const { connections } = this.options;
+    const connected = (await connections?.lastConnected().catch(() => undefined)) ?? {};
     const [agents, t3] = await Promise.all([
       Promise.all(
-        SETUP_AGENTS.map(async (id) => ({
-          id,
-          found: await isAgentFound(id, home, env, detectOptions),
+        SETUP_AGENTS.map(async (id) => {
+          const lastConnectedAt = connected[id];
           // A config that cannot be read or parsed has no entry Backseat Browser could rely on.
-          registered: await hasAgentServer(id, agentConfigPath(id, home, env, platform)).catch(() => false),
-        })),
+          const entry = await agentEntry(id, agentConfigPath(id, home, env, platform)).catch(() => undefined);
+          return {
+            id,
+            found: await isAgentFound(id, home, env, detectOptions),
+            registered: entry !== undefined,
+            ...(entry === undefined ? {} : { tagged: entry.tagged }),
+            ...(lastConnectedAt === undefined ? {} : { lastConnectedAt }),
+          };
+        }),
       ),
       this.options.agents.status(refresh).then(async ({ t3: state }): Promise<SetupStatus['t3']> => {
         if (state.state !== 'running') return { state: state.state };
@@ -49,7 +60,7 @@ export class Setup {
         return 'origin' in environment ? { state: state.state, origin: environment.origin } : { state: state.state };
       }),
     ]);
-    return { agents, t3, server: this.options.server };
+    return { agents, t3, server: this.options.server, ...(connections === undefined ? {} : { recordsConnections: true }) };
   }
 
   /** Registers Backseat Browser in one agent's user config, as `backseat-browser install --<agent>` does; the browser link is left alone. */
