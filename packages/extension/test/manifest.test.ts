@@ -29,6 +29,13 @@ describe('extension manifest', () => {
     expect(EXTENSION_MANIFEST.permissions).toContain('debugger');
   });
 
+  it('asks for exactly these permissions: each one changes what Chrome warns about on install', () => {
+    // `notifications` shows "Display notifications"; a permission added here needs its warning written down in the docs.
+    expect([...EXTENSION_MANIFEST.permissions].sort()).toEqual(
+      ['alarms', 'debugger', 'nativeMessaging', 'notifications', 'scripting', 'sidePanel', 'storage', 'tabGroups', 'tabs', 'webNavigation'],
+    );
+  });
+
   it('derives the fixed extension id shared with the daemon', () => {
     const digest = createHash('sha256').update(Buffer.from(EXTENSION_KEY, 'base64')).digest().subarray(0, 16);
     const derived = [...digest]

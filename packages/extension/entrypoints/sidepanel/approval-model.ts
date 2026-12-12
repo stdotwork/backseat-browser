@@ -47,6 +47,19 @@ const plain = (text: string): string => [...text].filter((character) => (charact
  */
 const plainTitle = (text: string): string => plain(text.replace(/\p{Cf}/gu, '')).replace(/[\p{Pi}\p{Pf}"＂＇„‚〝〞〟❛❜❝❞❮❯「」『』﹁﹂﹃﹄]/gu, "'");
 
+const CLIENT_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', t3code: 'T3 Code' };
+
+/** The name a well-known MCP client's id maps to (`claude-code · 1e2fb543` is Claude Code), else undefined. */
+export function mappedClientName(sessionName: string): string | undefined {
+  const client = sessionName.split(' · ')[0]?.trim() ?? sessionName;
+  return Object.hasOwn(CLIENT_NAMES, client) ? CLIENT_NAMES[client] : undefined;
+}
+
+/** An MCP client's name for people: `claude-code · 1e2fb543` is Claude Code. */
+export function clientName(sessionName: string): string {
+  return mappedClientName(sessionName) ?? sessionName.split(' · ')[0]?.trim() ?? sessionName;
+}
+
 const VERB: Record<PermissionPrompt['tool'], string> = {
   read: 'wants to read',
   open: 'wants to open',

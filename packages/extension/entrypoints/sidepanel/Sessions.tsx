@@ -6,7 +6,8 @@
 import { Globe } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { askerName, clientName, type Screen } from './Frame';
+import { clientName } from './approval-model';
+import { askerName, type Screen } from './Frame';
 import { errorText, panel } from './lib/api';
 import { canShareTab, refreshPanel, type LiveState } from './lib/store';
 import type { T3State } from './lib/t3-client';

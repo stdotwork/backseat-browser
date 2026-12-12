@@ -4,6 +4,7 @@ import { chatAnswersAllowed } from './chat-answers';
 import { ClaimStore } from './claims';
 import { askDaemon, sendPromptNotice } from './daemon-link';
 import { ChromeSitePermissionStore, PermissionPrompts } from './permissions';
+import { syncWaitingNotifications } from './prompt-notify';
 import { SecretRequests } from './secret-fill';
 import { SessionStore } from './sessions';
 import { t3FullAccess } from './t3-full-access';
@@ -22,6 +23,8 @@ const permissionTimeout = async (): Promise<number> => {
 
 const promptsChanged = (): void => {
   void updatePermissionBadge(permissionPrompts.list().length + secretRequests.list().length).catch(() => undefined);
+  // The owner may not be looking at a panel: a new prompt gets a system notification, one that ended loses its own.
+  void syncWaitingNotifications(permissionPrompts.list(), secretRequests.list());
   // Open panels show a new prompt at once instead of on their next poll. No receiver is normal, so its error is ignored.
   void Promise.resolve(chrome.runtime?.sendMessage?.({ type: 'panel.changed' })).catch(() => undefined);
 };

@@ -203,6 +203,7 @@ Then remove the extension on the browser's extensions page.
 | `tabs` and `tabGroups` | Lists and opens tabs, and keeps each agent's tabs in its own tab group. |
 | `webNavigation` | Sees when a page loads, changes site or opens another tab, so approvals follow the site a tab is really on. |
 | `storage` | Keeps your site settings, theme and drafts. |
+| `notifications` | Tells you when an agent is waiting for your answer and no side panel is in view. Chrome lists it as "Display notifications". |
 | `scripting` and access to all sites | Only to clear another extension's frame (a password manager's autofill menu, say) from a page, because the browser drops the debugger from a tab that has one. It runs only while a tool call you approved is on that site. |
 
 Access to all sites does not let an agent read or act on a site. That still needs your approval, site by site; see
