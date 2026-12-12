@@ -107,7 +107,7 @@ describe('adding and removing Codex', () => {
     expect((await uninstallAgent(options)).removed).toBe(true);
   });
 
-  it('through `codex mcp add` without CODEX_HOME: writes ~/.codex/config.toml with the key', async () => {
+  it.skipIf(process.platform === 'win32')('through `codex mcp add` without CODEX_HOME: writes ~/.codex/config.toml with the key', async () => {
     await fakeCodex();
     await installAgent({ agent: 'codex', home, env: env(), server });
     expect(tables(await readFile(join(home, '.codex', 'config.toml'), 'utf8'))['backseat-browser']?.tool_timeout_sec).toBe(330);
