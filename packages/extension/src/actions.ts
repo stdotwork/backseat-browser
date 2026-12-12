@@ -569,9 +569,9 @@ async function focusElement(tabId: number, backendId: number, ref: string): Prom
 /**
  * Sets the value of an input the browser draws as its own control (`field-values.ts`); on any other element, focuses it
  * (`prepare` `'select'` also selects what it holds, in a call before the one that types) and, when `typeText` is set,
- * types `value` into it in the same call that focuses it, only while it holds the focus of its page. Fails with the
- * format the input takes when the value does not fit it, and when the text could not be typed into the element; the
- * error never quotes the text.
+ * types `value` into it in the same call that focuses it, only while it holds the focus and the selection of its page.
+ * Fails with the format the input takes when the value does not fit it, and when the text could not be typed into the
+ * element; the error never quotes the text.
  */
 async function setFieldValue(
   tabId: number,
@@ -591,7 +591,7 @@ async function setFieldValue(
   const objectId = resolved.object?.objectId;
   if (objectId === undefined) throw staleRef(ref, 'the element has no JavaScript object');
   const wanted = value.trim();
-  const callSetValue = async (how: 'select' | 'focus', text?: string) => {
+  const callSetValue = async (how: 'select' | 'focus' | 'selected', text?: string) => {
     before();
     const answer = await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', {
       objectId,
@@ -599,8 +599,9 @@ async function setFieldValue(
       arguments: [{ value: formatChecks(wanted) }, { value: wanted }, { value: how }, ...(text === undefined ? [] : [{ value: text }])],
       returnByValue: true,
       // Typing is a person's input: the page gets the user activation it would (a form it then sends into a new tab
-      // opens one), in the frame of the field and the frames around it only.
-      ...(text === undefined ? {} : { userGesture: true }),
+      // opens one), in the frame of the field and the frames around it only. When the page cancels the typing, the
+      // answer is a promise that settles once the field changed or did not (`SET_VALUE_IN`).
+      ...(text === undefined ? {} : { userGesture: true, awaitPromise: true }),
     });
     return setValueOutcome(answer, ref, wanted);
   };
@@ -610,18 +611,21 @@ async function setFieldValue(
   // same call went in at the editor's old caret instead of over what was selected (Draft.js, CKEditor 5).
   const selectFirst = typeText && prepare === 'select';
   let outcome = await callSetValue(prepare, typeText && !selectFirst ? value : undefined);
-  if (selectFirst && outcome === 'text') outcome = await callSetValue('focus', value);
+  if (selectFirst && outcome === 'text') outcome = await callSetValue('selected', value);
   if (outcome === 'set' || outcome === 'typed') return outcome;
   if (!typeText) return 'text';
   throw new Error(notTypedError(ref, outcome));
 }
 
 /** Why the text of a `fill` or a `type` with a ref was not typed, in one line that does not quote it. */
-function notTypedError(ref: string, why: 'field' | 'focus' | 'browser' | 'text'): string {
+function notTypedError(ref: string, why: 'field' | 'focus' | 'browser' | 'cancelled' | 'text'): string {
   if (why === 'focus') {
     return `${ref} lost the focus before the text went in, so nothing was typed: the page or a frame in it moved the focus. Read the page and try again.`;
   }
   if (why === 'field') return `${ref} does not take typed text (it is not a text field, or it is read-only or disabled), so nothing was typed.`;
+  if (why === 'cancelled') {
+    return `The page cancelled the typing in ${ref} and the field did not change, so the text did not go in. Read the page before trying again.`;
+  }
   return `The browser did not take the text for ${ref}, so nothing was typed.`;
 }
 
@@ -635,7 +639,7 @@ async function setFocusedValue(tabId: number, value: string, name: string): Prom
   return setValueOutcome(answer, name, wanted) === 'set' ? 'set' : 'text';
 }
 
-function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' | 'typed' | 'field' | 'focus' | 'browser' {
+function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' | 'typed' | 'field' | 'focus' | 'browser' | 'cancelled' {
   if (answer.exceptionDetails !== undefined) {
     throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text ?? 'JavaScript failed');
   }

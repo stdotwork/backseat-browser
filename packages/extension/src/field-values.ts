@@ -43,16 +43,20 @@ export function formatError(ref: string, type: string, value: string): string {
 
 /**
  * What `SET_VALUE_IN` did: set the value, found an input of another kind, refused the value for this type, typed the
- * text it was given (or the page's own handler of the typing took it), or typed nothing, and why: the element does not
- * take text (`field`), it did not hold the focus when the text was to go in (`focus`), or the browser did not insert it
- * (`browser`).
+ * text it was given (or the page's own handler of the typing took it and the field changed), or typed nothing, and why:
+ * the element does not take text (`field`), it did not hold the focus and the document's selection when the text was to
+ * go in (`focus`), the browser did not insert it (`browser`), or the page cancelled the typing and the field did not
+ * change (`cancelled`).
  */
 export type SetValueResult =
   | { set: true }
   | { text: true }
   | { refused: string }
   | { typed: true }
-  | { notTyped: 'field' | 'focus' | 'browser' };
+  | { notTyped: 'field' | 'focus' | 'browser' | 'cancelled' };
+
+/** How long the page function waits for the field to change after the page cancelled the typing, in milliseconds. */
+export const CANCELLED_TYPING_WAIT_MS = 500;
 
 /** Input types that take typed text; the ones above take their value whole. */
 const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'];
@@ -63,7 +67,8 @@ const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', '
  * `formatChecks`) or that the browser then empties (an hour of 25, say: the value it had is put back), else sets it through the input's own setter,
  * which a page's framework cannot have wrapped on the element, and sends `input` and `change`; it answers `{ set: true }`
  * or `{ refused: <type> }`. Any other element: `prepare` `'select'` focuses it and selects what it holds, as a fill does
- * before its text goes in, and `'focus'` only focuses it; without `text` it answers `{ text: true }`.
+ * before its text goes in, `'focus'` only focuses it (a type, at the caret), and `'selected'` only focuses it, for the
+ * text of a fill whose call before selected what the field holds; without `text` it answers `{ text: true }`.
  *
  * An element that does not take text itself (a wrapper that hands the focus to a field inside it) is replaced, for the
  * selecting and the typing, by the element that holds the focus after its `focus()`, when that one takes text and is
@@ -73,9 +78,19 @@ const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'tel', 'email', 'password', '
  * With `text`, it types the text in the same call, so nothing can take the focus between the focus and the typing:
  * `Input.insertText` goes to whichever frame holds the focus when it arrives, and a frame of another site, which runs on
  * its own, can take the focus in between. The element must take text (a text input, a textarea or editable content, not
- * read-only or disabled) and hold the focus of its document, through any shadow roots, right then. It then gets the
- * `beforeinput` and `textInput` events typing sends, and when the page's handlers leave the text to the browser,
- * `execCommand('insertText')`, which inserts into this document only and sends a trusted `input` event.
+ * read-only or disabled) and hold the focus of its document, through any shadow roots, right then. It must also hold the
+ * document's selection, where `execCommand('insertText')` inserts: in a document without the focus (a window the owner
+ * has not focused) the selection need not follow the focused element. When it does not, a type puts the caret at the end
+ * of the field, and a fill (`'selected'`), whose selection of what the field holds is gone, types nothing. The field then
+ * gets the `beforeinput` and `textInput` events typing sends, and when the page's handlers leave the text to the
+ * browser and the field still holds the focus and the selection, `execCommand('insertText')`, which inserts into this
+ * document only and sends a trusted `input` event.
+ *
+ * When a handler cancels one of those events, the page took the typing: nothing more is inserted, so the text never goes
+ * in twice. The answer is `{ typed: true }` only when the field's text (its value, or the text of editable content) then
+ * changes, or, for a fill, already is the text. An editor may change it after the handler returns (Lexical and Draft.js a
+ * microtask later, Slate a task later), so the function then answers with a promise that checks again until the field
+ * changes or `CANCELLED_TYPING_WAIT_MS` pass, and then answers `{ notTyped: 'cancelled' }`: the caller awaits it.
  */
 export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
   const input = this instanceof HTMLInputElement ? this : undefined;
@@ -136,8 +151,73 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
       }
     };
     if (!holdsFocus()) return { notTyped: 'focus' };
+    // execCommand('insertText') inserts at the document's selection, not into the focused element. In a document with
+    // the focus the two move together; in one without it (a window the owner has not focused) the selection can stay in
+    // another field, or a handler can move it there, while this one still shows as focused. A text field that holds the
+    // selection shows in the selection as itself, between its index and the next in its parent; editable content holds
+    // it when both ends are inside it. The ranges are read through the shadow roots the field is in, open or closed.
+    const textControl = !field.isContentEditable;
+    const roots = [];
+    for (let root = field.getRootNode(); root !== doc && root.host; root = root.host.getRootNode()) roots.push(root);
+    const selection = doc.getSelection();
+    const inField = (node) => {
+      for (let at = node; at; at = at.parentNode || at.host) if (at === field) return true;
+      return false;
+    };
+    const holdsSelection = () => {
+      if (selection === null || selection.rangeCount === 0) return false;
+      // A browser without composed ranges (Chromium before 137) is not checked: it types as it did before this check.
+      if (typeof selection.getComposedRanges !== 'function') return true;
+      const range = selection.getComposedRanges({ shadowRoots: roots })[0];
+      if (range === undefined) return false;
+      if (!textControl) return inField(range.startContainer) && inField(range.endContainer);
+      const parent = field.parentNode;
+      const index = parent === null ? -1 : Array.prototype.indexOf.call(parent.childNodes, field);
+      return index >= 0 && range.startContainer === parent && range.startOffset === index && range.endContainer === parent && range.endOffset === index + 1;
+    };
+    if (!holdsSelection()) {
+      // A fill's selection of what the field holds is gone, and selecting it again here would leave an editor that reads
+      // its selection on selectionchange typing at its old caret: nothing is typed. A type goes in at the end of the field.
+      if (prepare !== 'focus') return { notTyped: 'focus' };
+      try {
+        if (textControl) field.setSelectionRange(field.value.length, field.value.length);
+        else {
+          const range = doc.createRange();
+          range.selectNodeContents(field);
+          range.collapse(false);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      } catch {
+        return { notTyped: 'focus' };
+      }
+      if (!holdsFocus() || !holdsSelection()) return { notTyped: 'focus' };
+    }
+    const fieldText = () => (textControl ? field.value : field.textContent);
+    const was = fieldText();
+    // A handler cancelled the typing: the page took it, and nothing more goes in. It counts as typed only when the field
+    // changed, or a fill's field already holds the text.
+    const tookIt = () => {
+      const now = fieldText();
+      return now !== was || (prepare !== 'focus' && now === text);
+    };
+    const cancelled = () => {
+      if (tookIt()) return { typed: true };
+      const until = Date.now() + ${CANCELLED_TYPING_WAIT_MS};
+      return new Promise((resolve) => {
+        const check = () => {
+          if (tookIt()) resolve({ typed: true });
+          else if (Date.now() >= until) resolve({ notTyped: 'cancelled' });
+          else setTimeout(check, 10);
+        };
+        Promise.resolve().then(() => {
+          if (tookIt()) resolve({ typed: true });
+          else setTimeout(check, 0);
+        });
+      });
+    };
     const before = new InputEvent('beforeinput', { inputType: 'insertText', data: text, bubbles: true, cancelable: true, composed: true });
-    if (!field.dispatchEvent(before)) return { typed: true };
+    if (!field.dispatchEvent(before)) return cancelled();
     let textEvent;
     try {
       textEvent = doc.createEvent('TextEvent');
@@ -145,9 +225,9 @@ export const SET_VALUE_IN = `function (fits, wanted, prepare, text) {
     } catch {
       textEvent = undefined;
     }
-    if (textEvent !== undefined && !field.dispatchEvent(textEvent)) return { typed: true };
-    // The page's handlers of those events may have moved the focus.
-    if (!holdsFocus()) return { notTyped: 'focus' };
+    if (textEvent !== undefined && !field.dispatchEvent(textEvent)) return cancelled();
+    // The page's handlers of those events may have moved the focus or the selection.
+    if (!holdsFocus() || !holdsSelection()) return { notTyped: 'focus' };
     return doc.execCommand('insertText', false, text) ? { typed: true } : { notTyped: 'browser' };
   }
   if (fits[type] !== true) return { refused: type };

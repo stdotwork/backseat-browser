@@ -96,30 +96,94 @@ class FakeElement {
 /** What the page function's `HTMLTextAreaElement` is in these tests: the stand-ins for a text field below. */
 class AnyTextArea {
   static [Symbol.hasInstance](value: unknown): boolean {
-    return value instanceof FakeTextArea || (value instanceof TreeNode && value.kind === 'text');
+    return (value instanceof FakeTextArea && !value.isContentEditable) || (value instanceof TreeNode && value.kind === 'text');
   }
 }
 
-/** A stand-in for a textarea and its document: `execCommand('insertText')` records the text it would insert. */
+/** Where a stand-in document's selection is, as the browser shows it: a text field as itself in its parent, else a node. */
+interface Selectable {
+  parentNode: unknown;
+  textControl?: boolean;
+}
+
+/**
+ * The selection of a stand-in document: the element it is in. `execCommand('insertText')` inserts there, as Chromium's
+ * does, whichever element is focused; focusing an element that was not focused moves it there.
+ */
+class FakeSelection {
+  in: Selectable | null = null;
+  get rangeCount(): number {
+    return this.in === null ? 0 : 1;
+  }
+  getComposedRanges(): Array<{ startContainer: unknown; startOffset: number; endContainer: unknown; endOffset: number }> {
+    const holder = this.in;
+    if (holder === null) return [];
+    if (holder.textControl !== true) return [{ startContainer: holder, startOffset: 0, endContainer: holder, endOffset: 0 }];
+    const parent = holder.parentNode as { childNodes: unknown[] };
+    const index = parent.childNodes.indexOf(holder);
+    return [{ startContainer: parent, startOffset: index, endContainer: parent, endOffset: index + 1 }];
+  }
+  removeAllRanges(): void {
+    this.in = null;
+  }
+  addRange(range: { startContainer: Selectable }): void {
+    this.in = range.startContainer;
+  }
+}
+
+/** A node of the page outside the field under test: where a page's handler, or a stale selection, puts the caret. */
+const elsewhere: Selectable = { parentNode: null };
+
+/**
+ * A stand-in for a textarea, or editable content (`editable`), and its document: `execCommand('insertText')` inserts the
+ * text where the document's selection is, and records it.
+ */
 class FakeTextArea {
   readOnly = false;
   disabled = false;
-  isContentEditable = false;
   keepsFocus = true;
   cancels: string | undefined;
   losesFocusOn: string | undefined;
+  /** The event on which the page's handler moves the selection out of the field, the focus staying on it. */
+  losesSelectionOn: string | undefined;
+  /** What the page's handler of each event does, as the page's own code: after the event, before the browser's insert. */
+  onEvent: ((type: string, field: FakeTextArea) => void) | undefined;
   events: string[] = [];
+  value = '';
+  readonly selection = new FakeSelection();
   readonly document = {
     activeElement: null as unknown,
     inserted: [] as string[],
+    /** Text the browser inserted outside this field, where the selection was. */
+    insertedElsewhere: [] as string[],
     defaultView: {},
+    childNodes: [this] as unknown[],
+    host: null,
     createEvent: () => ({ type: 'textInput', initTextEvent: () => undefined }),
+    createRange: () => {
+      const range = { startContainer: null as unknown, selectNodeContents: (node: unknown) => (range.startContainer = node), collapse: () => undefined };
+      return range;
+    },
+    getSelection: () => this.selection,
     execCommand: (command: string, _ui: boolean, text: string): boolean => {
-      if (command !== 'insertText' || this.document.activeElement !== this) return false;
+      if (command !== 'insertText' || this.selection.in === null) return false;
+      if (this.selection.in !== this) {
+        this.document.insertedElsewhere.push(text);
+        return true;
+      }
       this.document.inserted.push(text);
+      this.value += text;
       return true;
     },
   };
+  readonly parentNode = this.document;
+  constructor(readonly isContentEditable = false) {}
+  get textControl(): boolean {
+    return !this.isContentEditable;
+  }
+  get textContent(): string {
+    return this.value;
+  }
   get ownerDocument(): FakeTextArea['document'] {
     return this.document;
   }
@@ -127,12 +191,22 @@ class FakeTextArea {
     return this.document;
   }
   focus(): void {
-    this.document.activeElement = this.keepsFocus ? this : { tagName: 'IFRAME' };
+    if (!this.keepsFocus) {
+      this.document.activeElement = { tagName: 'IFRAME' };
+      return;
+    }
+    if (this.document.activeElement !== this) this.selection.in = this;
+    this.document.activeElement = this;
   }
   select(): void {}
+  setSelectionRange(): void {
+    this.selection.in = this;
+  }
   dispatchEvent(event: { type: string }): boolean {
     this.events.push(event.type);
     if (this.losesFocusOn === event.type) this.document.activeElement = { tagName: 'IFRAME' };
+    if (this.losesSelectionOn === event.type) this.selection.in = elsewhere;
+    this.onEvent?.(event.type, this);
     return this.cancels !== event.type;
   }
 }
@@ -142,7 +216,12 @@ class FakeTextArea {
 class TreeRoot {
   activeElement: TreeNode | undefined;
   parentNode = null;
+  readonly childNodes: TreeNode[] = [];
+  readonly selection = new FakeSelection();
   constructor(readonly host: TreeNode | null = null) {}
+  getSelection(): FakeSelection {
+    return this.selection;
+  }
   /** The text a call of `execCommand('insertText')` put into each element, in order. */
   readonly inserted: Array<[TreeNode, string]> = [];
   readonly defaultView = {};
@@ -151,8 +230,9 @@ class TreeRoot {
     return { type: 'textInput', initTextEvent: () => undefined };
   }
   execCommand(command: string, _ui: boolean, text: string): boolean {
-    if (command !== 'insertText' || this.focused === undefined || this.focused.kind !== 'text') return false;
-    this.inserted.push([this.focused, text]);
+    const into = this.selection.in;
+    if (command !== 'insertText' || !(into instanceof TreeNode) || into.kind !== 'text') return false;
+    this.inserted.push([into, text]);
     return true;
   }
 }
@@ -160,7 +240,9 @@ class TreeRoot {
 /** A tree of stand-ins: a document, divs, text fields, a frame, and shadow roots (open ones show as `shadowRoot`). */
 class TreeNode {
   parentNode: TreeNode | TreeRoot | null = null;
+  readonly childNodes: TreeNode[] = [];
   shadowRoot: TreeRoot | null = null;
+  value = '';
   readOnly = false;
   disabled = false;
   isContentEditable = false;
@@ -174,6 +256,10 @@ class TreeNode {
     parent: TreeNode | TreeRoot | null,
   ) {
     this.parentNode = parent;
+    parent?.childNodes.push(this);
+  }
+  get textControl(): boolean {
+    return this.kind === 'text';
   }
   get ownerDocument(): TreeRoot {
     return this.document;
@@ -195,6 +281,7 @@ class TreeNode {
     this.focusCalls += 1;
     const target = this.hands ?? this;
     this.document.focused = target;
+    this.document.selection.in = target;
     // Each root on the way up focuses the element, or the host that holds it, as the browser retargets it.
     let node: TreeNode = target;
     for (;;) {
@@ -227,7 +314,13 @@ describe('setting a drawn input\'s value in the page', () => {
     inputEvent: globals.InputEvent,
     getSelection: globals.getSelection,
   };
-  let run: (element: object, fits: Record<string, boolean>, wanted: string, prepare: 'select' | 'focus' | false, text?: string) => SetValueResult;
+  let run: (
+    element: object,
+    fits: Record<string, boolean>,
+    wanted: string,
+    prepare: 'select' | 'focus' | 'selected' | false,
+    text?: string,
+  ) => SetValueResult | Promise<SetValueResult>;
   beforeAll(() => {
     globals.HTMLInputElement = FakeInput;
     globals.HTMLTextAreaElement = AnyTextArea;
@@ -237,7 +330,7 @@ describe('setting a drawn input\'s value in the page', () => {
     globals.InputEvent = globals.Event;
     globals.getSelection = () => null;
     // eslint-disable-next-line @typescript-eslint/no-implied-eval -- the page function is a string, as CDP takes it
-    const declared = new Function(`return (${SET_VALUE_IN})`)() as (this: object, ...args: unknown[]) => SetValueResult;
+    const declared = new Function(`return (${SET_VALUE_IN})`)() as (this: object, ...args: unknown[]) => SetValueResult | Promise<SetValueResult>;
     run = (element, fits, wanted, prepare, text) => declared.call(element, fits, wanted, prepare, text);
   });
   afterAll(() => {
@@ -282,11 +375,6 @@ describe('setting a drawn input\'s value in the page', () => {
     expect(run(area, formatChecks('Ada'), 'Ada', 'select', 'Ada')).toEqual({ typed: true });
     expect(area.document.inserted).toEqual(['Ada']);
     expect(area.events).toEqual(['beforeinput', 'textInput']);
-    // The page's own handler takes the typing (it cancels beforeinput): the browser inserts nothing.
-    const handled = new FakeTextArea();
-    handled.cancels = 'beforeinput';
-    expect(run(handled, formatChecks('Ada'), 'Ada', 'select', 'Ada')).toEqual({ typed: true });
-    expect(handled.document.inserted).toEqual([]);
     // Focus elsewhere once focused (the page handed it to a frame): nothing is sent or inserted.
     const lost = new FakeTextArea();
     lost.keepsFocus = false;
@@ -306,8 +394,98 @@ describe('setting a drawn input\'s value in the page', () => {
     expect(readOnly.document.inserted).toEqual([]);
   });
 
+  describe('a page that cancels the typing', () => {
+    const typeInto = (area: FakeTextArea, how: 'focus' | 'selected' = 'focus', text = 'Ada') => run(area, formatChecks(text), text, how, text);
+
+    it('counts it as typed when its handler changes the field, at once, a microtask later or a task later, and inserts nothing more', async () => {
+      const changes: Array<[string, (apply: () => void) => void]> = [
+        ['beforeinput', (apply) => apply()],
+        ['beforeinput', (apply) => queueMicrotask(apply)],
+        ['beforeinput', (apply) => setTimeout(apply, 0)],
+        ['textInput', (apply) => queueMicrotask(apply)],
+      ];
+      for (const [type, when] of changes) {
+        const area = new FakeTextArea();
+        area.cancels = type;
+        area.onEvent = (event, field) => {
+          if (event === type) when(() => (field.value += 'Ada'));
+        };
+        expect(await typeInto(area), `${type}`).toEqual({ typed: true });
+        expect(area.value).toBe('Ada');
+        expect(area.document.inserted).toEqual([]);
+      }
+    });
+
+    it('answers that the page cancelled it, and types nothing, when the field does not change', async () => {
+      for (const type of ['beforeinput', 'textInput']) {
+        const area = new FakeTextArea();
+        area.value = 'old';
+        area.cancels = type;
+        expect(await typeInto(area), type).toEqual({ notTyped: 'cancelled' });
+        expect(area.value).toBe('old');
+        expect(area.document.inserted).toEqual([]);
+      }
+      const editable = new FakeTextArea(true);
+      editable.cancels = 'beforeinput';
+      expect(await typeInto(editable)).toEqual({ notTyped: 'cancelled' });
+      expect(editable.document.inserted).toEqual([]);
+    });
+
+    it('counts a fill as typed when its field already holds the text, and a type only when it changed the field', async () => {
+      const fill = new FakeTextArea();
+      fill.value = 'Ada';
+      fill.cancels = 'beforeinput';
+      expect(await typeInto(fill, 'selected')).toEqual({ typed: true });
+      const type = new FakeTextArea();
+      type.value = 'Ada';
+      type.cancels = 'beforeinput';
+      expect(await typeInto(type, 'focus')).toEqual({ notTyped: 'cancelled' });
+    });
+  });
+
+  describe('the document\'s selection, where the browser inserts the text', () => {
+    /** The field is focused already, as the step's focus left it, and the selection is elsewhere in the page. */
+    const focusedWithSelectionElsewhere = (editable = false): FakeTextArea => {
+      const area = new FakeTextArea(editable);
+      area.value = 'old';
+      area.focus();
+      area.selection.in = elsewhere;
+      return area;
+    };
+
+    it('puts a type\'s text at the end of its field when the selection is elsewhere, in a text field and in editable content', async () => {
+      for (const editable of [false, true]) {
+        const area = focusedWithSelectionElsewhere(editable);
+        expect(await run(area, formatChecks('Ada'), 'Ada', 'focus', 'Ada')).toEqual({ typed: true });
+        expect(area.value).toBe('oldAda');
+        expect(area.document.insertedElsewhere).toEqual([]);
+      }
+    });
+
+    it('types nothing for a fill whose selection of the field is gone', async () => {
+      for (const editable of [false, true]) {
+        const area = focusedWithSelectionElsewhere(editable);
+        expect(await run(area, formatChecks('Ada'), 'Ada', 'selected', 'Ada')).toEqual({ notTyped: 'focus' });
+        expect(area.events).toEqual([]);
+        expect(area.value).toBe('old');
+        expect(area.document.insertedElsewhere).toEqual([]);
+      }
+    });
+
+    it('types nothing when the page\'s handler of the typing moves the selection out of the field', async () => {
+      for (const type of ['beforeinput', 'textInput']) {
+        const area = new FakeTextArea();
+        area.losesSelectionOn = type;
+        expect(await run(area, formatChecks('Ada'), 'Ada', 'focus', 'Ada'), type).toEqual({ notTyped: 'focus' });
+        expect(area.value).toBe('');
+        expect(area.document.insertedElsewhere).toEqual([]);
+      }
+    });
+  });
+
   describe('a wrapper that takes no text itself', () => {
-    const typeInto = (wrapper: TreeNode, how: 'select' | 'focus' = 'select'): SetValueResult => run(wrapper, formatChecks('Hello'), 'Hello', how, 'Hello');
+    const typeInto = (wrapper: TreeNode, how: 'select' | 'focus' = 'select'): SetValueResult | Promise<SetValueResult> =>
+      run(wrapper, formatChecks('Hello'), 'Hello', how, 'Hello');
 
     it('types into the field inside it that takes the focus, whether it is a child, in an open shadow root, or the wrapper is in a closed one', () => {
       const light = new TreeRoot();

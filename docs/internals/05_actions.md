@@ -80,10 +80,22 @@ The call, with `userGesture` set:
    holds the focus after the focus call, if that one takes text and is a descendant of the ref'd element in the same
    document (found through open shadow roots, and from inside a closed one, but not into a closed root of the ref'd
    element, which the page cannot see into), and any other focus, a sibling or a frame, fails the step;
-3. checks that the field is the focused element of its document, through any shadow roots, open or closed;
-4. sends `beforeinput` and `textInput`, as typing does, and stops there when a handler of the page cancels one, because
-   the page put the text in itself;
-5. checks the focus again, since those handlers may have moved it, and inserts the text with
+3. checks that the field is the focused element of its document, through any shadow roots, open or closed, and that it
+   holds the document's selection, where `execCommand` inserts: a text field shows in the selection as itself in its
+   parent, and editable content holds both ends of it, read through the shadow roots the field is in
+   (`getComposedRanges`). In a window without the focus the selection can stay in another field while this one shows
+   as focused, and focusing a field that already shows as focused does not move it; the text then went into the other
+   field. When the field does not hold the selection, a `type` puts the caret at the end of the field, and a `fill`,
+   whose selection of what the field held is gone, fails the step: selecting again in this call would leave Draft.js or
+   CKEditor 5 typing at their old caret. A browser without `getComposedRanges` (Chromium before 137) skips this check;
+4. sends `beforeinput` and `textInput`, as typing does: Chromium's `Input.insertText` sends both, trusted, and
+   `execCommand` sends neither. When a handler of the page cancels one, the page took the typing, and nothing more is
+   inserted, so the text never goes in twice. The step counts as typed only when the field's text (its value, or the
+   text of editable content) changed, or, for a `fill`, already is the text. Editors change it after their handler
+   returns (in headless Chromium 159, Lexical and Draft.js a microtask later and Slate a task later), so the call then
+   answers with a promise that checks again until the field changes or 500 ms pass (`CANCELLED_TYPING_WAIT_MS`), and
+   the extension awaits it (`awaitPromise`). A field that did not change fails the step;
+5. checks the focus and the selection again, since those handlers may have moved them, and inserts the text with
    `document.execCommand('insertText')`, which sends a trusted `input` event, so a framework such as React takes the
    change as typing.
 
@@ -92,9 +104,10 @@ the change still opens one. `execCommand` alone gives none, and the browser bloc
 
 When a check fails or the browser does not take the text, nothing is typed and the step fails with one of these lines,
 none of which quotes the text: `e8 lost the focus before the text went in, so nothing was typed: the page or a frame in
-it moved the focus. Read the page and try again.`, `e8 does not take typed text (it is not a text field, or it is
-read-only or disabled), so nothing was typed.` or `The browser did not take the text for e8, so nothing was typed.`
-The step is not tried again.
+it moved the focus. Read the page and try again.` (also when the selection left the field), `e8 does not take typed
+text (it is not a text field, or it is read-only or disabled), so nothing was typed.`, `The page cancelled the typing
+in e8 and the field did not change, so the text did not go in. Read the page before trying again.` or `The browser did
+not take the text for e8, so nothing was typed.` The step is not tried again.
 
 A `fill` with empty text selects what the field holds in that call, then sends Backspace as a key press. A `type`
 without a ref and a `press` go to whatever holds the focus, by design, as `Input.insertText` and key events. A value
@@ -105,15 +118,33 @@ only the owner enters never goes that way: `convertStep` takes `secret` only on 
 - The Backspace of an empty `fill`, a `type` without a ref and a `press` are browser input: a frame of another site
   that took the focus gets them.
 - `beforeinput` and `textInput` are sent from script, so their `isTrusted` is false; a page that ignores untrusted
-  events gets the text from the insert alone. No key events are sent, as `Input.insertText` sent none.
-- An element that does not take text (a checkbox, a `div` with `tabindex`) fails the step unless the page cancels
-  `beforeinput` or `textInput` on it, or it hands the focus to a field inside it (step 2). `Input.insertText` used to type wherever the document's selection was, which in
+  events gets the text from the insert alone, and a page that cancels them without putting the text in fails the step
+  (step 4), where `Input.insertText` typed. No key events are sent, as `Input.insertText` sent none. A handler of
+  `textInput` that adds the event's text itself without cancelling it gets the text twice, as it does from
+  `Input.insertText`, whose `textInput` it also handles.
+- A page that cancels the typing and puts the text in more than 500 ms later fails the step, and the text still goes
+  in. A `fill` of the text the field already holds counts as typed when the page cancels the typing, whether or not
+  the page handled it.
+- An element that does not take text (a checkbox, a `div` with `tabindex`) fails the step unless it hands the focus
+  to a field inside it (step 2). `Input.insertText` used to type wherever the document's selection was, which in
   headless Chromium was another field.
-- Not checked: a browser window that is not in focus (headless Chromium reports every page as focused), and rich-text
-  editors such as Lexical, ProseMirror, Slate or Draft.js. Checked in headless Chromium with the shipped page function:
-  text, password, `maxlength` and React 19 controlled inputs, a textarea, editable content, a field whose
-  `beforeinput` handler inserts the text itself, and fields in a closed shadow root and in a same-origin frame.
-  `pnpm e2e` checks the focus-taking frame through the real tools (`e2e/checks-real-use.mjs`).
+- A visible tab in a window without the focus: `holdInputFocus` turns on focus emulation only for a hidden tab, so
+  there `document.hasFocus()` is false. In headless Chromium 159 a tab opened in the foreground reports true, and the
+  first tab of a new browser and a tab in a new window opened in the background report false while visible, until
+  `Emulation.setFocusEmulationEnabled` is on. In such a window, with the shipped page function, a `focus` event does not
+  reach the page, so a wrapper that hands the focus to its field on `focus` fails the step (step 2), and Draft.js
+  0.11.7 and CodeMirror 6 (view 6.44.3) put a `fill`'s text before what they held (`WorldHello` for `World` over
+  `Hello`) and report it typed; the text stays in the field. The same happens with the page function before the
+  selection check.
+- Checked in headless Chromium 159 with the shipped page function, one `fill` and one `type` each, in a foreground
+  tab and in a visible window without the focus: text, email and number inputs, a React 19 controlled input, a
+  textarea, editable content, fields in open, closed and nested shadow roots and in a same-origin frame, a wrapper that
+  hands the focus to its input, and Lexical 0.54.0, ProseMirror (prosemirror-view 1.44.3), Slate 0.147.8, Draft.js
+  0.11.7, CKEditor 5 49.2.1, Quill 2.0.3, TipTap 3.35.2 and CodeMirror 6 (view 6.44.3): no text typed twice or lost,
+  apart from the window without the focus above. Also checked there: pages that cancel the untrusted events and put
+  the text in at once, a microtask later or a task later, or not at all, and handlers that move the selection into
+  another field. Checked in an earlier round: password and `maxlength` inputs. `pnpm e2e` checks the focus-taking
+  frame through the real tools (`e2e/checks-real-use.mjs`).
 
 ## `run_js`
 

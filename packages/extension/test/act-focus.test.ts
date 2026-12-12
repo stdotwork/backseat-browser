@@ -26,7 +26,7 @@ vi.mock('../src/page', () => ({
  * A page with one text field and a frame of another origin, as the browser routes text to them. `Input.insertText`
  * goes to the frame that holds the focus when it arrives. Script the page runs (`Runtime.callFunctionOn`) really runs,
  * against stand-ins for the field and its document; `execCommand('insertText')` there inserts into the field the
- * document's focus is on, as Chromium's does, so it cannot reach the other frame.
+ * document's selection is in, which focusing a field moves there, as Chromium's does, so it cannot reach the other frame.
  */
 class Page {
   /** The frame the browser sends typed text to: the page's or the other origin's. */
@@ -36,6 +36,10 @@ class Page {
   stealAfterEachCommand = false;
   /** The page's own focus handler on the field hands the focus to the other frame, as it runs. */
   handsFocusToFrame = false;
+  /** The page's handler of `beforeinput` cancels typing it did not get from the browser, and puts nothing in. */
+  cancelsUntrustedTyping = false;
+  /** The page's body: the parent of its fields. */
+  readonly body = { childNodes: [] as unknown[] };
   readonly frameElement = { tagName: 'IFRAME' };
   /** A field of the page outside the wrapper: it gets the focus when the wrapper hands it there. */
   readonly outside = new FakeField(this, 'text');
@@ -47,18 +51,25 @@ class Page {
   constructor(type = 'text') {
     this.document = new FakeDocument(this);
     this.field = new FakeField(this, type);
+    this.field.parentNode = this.body;
+    this.outside.parentNode = this.body;
+    this.body.childNodes.push(this.field, this.outside);
     this.target = this.field;
   }
 
   /** The ref names a wrapper (a `div` with a role and a tabindex) that hands the focus to `goesTo` when it gets it. */
   wrap(goesTo: 'field' | 'outside' | 'frame'): FakeWrapper {
     const wrapper = new FakeWrapper(this, goesTo);
-    if (goesTo === 'field') this.field.parentNode = wrapper;
+    if (goesTo === 'field') {
+      this.field.parentNode = wrapper;
+      wrapper.childNodes.push(this.field);
+    }
     this.target = wrapper;
     return wrapper;
   }
 
   focusField(): void {
+    if (this.document.activeElement !== this.field) this.document.selectionIn = this.field;
     this.document.activeElement = this.field;
     this.focusedFrame = 'page';
     if (this.handsFocusToFrame) this.steal();
@@ -78,10 +89,24 @@ class Page {
 
 class FakeDocument {
   activeElement: unknown = null;
+  /** The field the document's selection is in, shown as the field in its parent, where typed text goes. */
+  selectionIn: FakeField | null = null;
   readonly defaultView = {};
   constructor(private readonly page: Page) {}
+  getSelection(): unknown {
+    const holder = this.selectionIn;
+    return {
+      rangeCount: holder === null ? 0 : 1,
+      getComposedRanges: () => {
+        if (holder === null) return [];
+        const parent = holder.parentNode as { childNodes: unknown[] };
+        const index = parent.childNodes.indexOf(holder);
+        return [{ startContainer: parent, startOffset: index, endContainer: parent, endOffset: index + 1 }];
+      },
+    };
+  }
   insertIntoActive(text: string): boolean {
-    const active = this.activeElement;
+    const active = this.selectionIn;
     if (!(active instanceof FakeField)) return false;
     active.value = active.selectedAll ? text : active.value + text;
     active.selectedAll = false;
@@ -104,6 +129,7 @@ class FakeWrapper {
   disabled = false;
   isContentEditable = false;
   parentNode = null;
+  readonly childNodes: unknown[] = [];
   events: string[] = [];
   constructor(
     private readonly page: Page,
@@ -120,6 +146,7 @@ class FakeWrapper {
     else if (this.goesTo === 'frame') this.page.steal();
     else {
       this.page.document.activeElement = this.page.outside;
+      this.page.document.selectionIn = this.page.outside;
       this.page.focusedFrame = 'page';
     }
   }
@@ -152,8 +179,8 @@ class FakeField {
   select(): void {
     this.selectedAll = true;
   }
-  dispatchEvent(): boolean {
-    return true;
+  dispatchEvent(event: { type: string }): boolean {
+    return !(this.page.cancelsUntrustedTyping && event.type === 'beforeinput');
   }
 }
 
@@ -205,10 +232,16 @@ function pageAnswer(method: string, params: Record<string, unknown> | undefined)
         },
         getSelection: () => null,
         document: page.document,
+        setTimeout,
       };
       const run = vm.runInNewContext(`(${String(params?.functionDeclaration)})`, sandbox) as (...args: unknown[]) => unknown;
       const args = ((params?.arguments as Array<{ value?: unknown }> | undefined) ?? []).map((argument) => argument.value);
-      return { result: { value: run.apply(page.target, args) } };
+      const value = run.apply(page.target, args);
+      // As the browser answers: a promise is awaited only when the call asks for it, and is otherwise an empty object.
+      if (typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function') {
+        return params?.awaitPromise === true ? Promise.resolve(value).then((settled) => ({ result: { value: settled } })) : { result: { value: {} } };
+      }
+      return { result: { value } };
     }
     case 'Input.insertText':
       page.deliver(String(params?.text));
@@ -231,11 +264,15 @@ describe('selecting what a fill replaces', () => {
     expect(page.field.value).toBe('Ada Lovelace');
     const calls = browser.commands
       .filter((command) => command.tabId === tabId && command.method === 'Runtime.callFunctionOn')
-      .map((command) => ({ args: ((command.params?.arguments ?? []) as Array<{ value?: unknown }>).map((argument) => argument.value), userGesture: command.params?.userGesture }));
-    // The first call selects (no text argument); the second focuses again and types.
-    expect(calls.map((call) => [call.args[2], call.args.length, call.userGesture])).toEqual([
-      ['select', 3, undefined],
-      ['focus', 4, true],
+      .map((command) => ({
+        args: ((command.params?.arguments ?? []) as Array<{ value?: unknown }>).map((argument) => argument.value),
+        userGesture: command.params?.userGesture,
+        awaitPromise: command.params?.awaitPromise,
+      }));
+    // The first call selects (no text argument); the second focuses again and types over what the first selected.
+    expect(calls.map((call) => [call.args[2], call.args.length, call.userGesture, call.awaitPromise])).toEqual([
+      ['select', 3, undefined, undefined],
+      ['selected', 4, true, true],
     ]);
     expect(calls[1]?.args[3]).toBe('Ada Lovelace');
   });
@@ -310,6 +347,17 @@ describe('text a step types while a frame of another origin takes the focus', ()
     expect(page.field.value).toBe('old value');
     expect(result.failure).toMatchObject({ step: 1, action: 'fill' });
     expect(result.failure?.error).toBe('e2 lost the focus before the text went in, so nothing was typed: the page or a frame in it moved the focus. Read the page and try again.');
+    expect(browser.commands.some((command) => command.method === 'Input.dispatchMouseEvent')).toBe(false);
+  });
+});
+
+describe('a page that cancels the typing and puts nothing in', () => {
+  it('fails the step, saying the page cancelled it and the field did not change, and types nothing', async () => {
+    page.cancelsUntrustedTyping = true;
+    const result = await run([{ fill: { ref: 'e2', value: 'Ada Lovelace' } }, { click: { ref: 'e3' } }]);
+    expect(result.failure).toMatchObject({ step: 1, action: 'fill' });
+    expect(result.failure?.error).toBe('The page cancelled the typing in e2 and the field did not change, so the text did not go in. Read the page before trying again.');
+    expect(page.field.value).toBe('old value');
     expect(browser.commands.some((command) => command.method === 'Input.dispatchMouseEvent')).toBe(false);
   });
 });
