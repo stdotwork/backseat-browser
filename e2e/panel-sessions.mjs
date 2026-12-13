@@ -152,6 +152,45 @@ export async function checkPanelSessions({ browserContext, serviceWorker, panelP
   assert(JSON.stringify(showCall?.args) === JSON.stringify(['thread', 'show', '--json', '--messages', '20', thread.threadId]), `t3 thread show: ${JSON.stringify(showCall?.args)}`);
   console.log('Panel T3 thread: continued with t3 thread send; the same session read the tab again');
 
+  // That thread was started through the daemon's CLI route, so its grant's conversation is the daemon's own id and the
+  // thread is kept beside it: its session still gets the thread's Full access after the claim.
+  const fullAccessSite = createServer((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<!doctype html><title>CLI route Full access</title><h1>CLI route Full access</h1>');
+  });
+  await listen(fullAccessSite);
+  const fullAccessUrl = `http://127.0.0.1:${fullAccessSite.address().port}/`;
+  try {
+    const threadFile = join(fakes.fakeDir, `${thread.threadId}.json`);
+    await writeFile(threadFile, JSON.stringify({ ...JSON.parse(await readFile(threadFile, 'utf8')), runtimeMode: 'full-access' }));
+    const allowedBefore = (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).autoAllowed.length;
+    await panelRequest(serviceWorker, { type: 'panel.agentSend', id: t3Id, message: `Open it [open:${fullAccessUrl}]` });
+    let opened;
+    for (let attempt = 0; attempt < 200 && opened === undefined; attempt += 1) {
+      const { pending } = await panelRequest(serviceWorker, { type: 'panel.state', tabId });
+      const asked = pending.find((prompt) => prompt.origin === new URL(fullAccessUrl).origin);
+      if (asked !== undefined) {
+        await panelRequest(serviceWorker, { type: 'panel.decide', promptId: asked.id, decision: 'decline' });
+        throw new Error(`The CLI-route thread's session was asked to open a site in Full access: ${JSON.stringify(asked)}`);
+      }
+      const { conversations } = await panelRequest(serviceWorker, { type: 'panel.agents' });
+      const latest = conversations.find((conversation) => conversation.id === t3Id);
+      if (latest?.status === 'idle' && latest.messages.length >= 6) opened = latest.messages[5].text;
+      else await sleep(100);
+    }
+    assert(opened?.includes('opened: Opened tab'), `The CLI-route thread's open did not go through: ${opened}`);
+    const allowedAfter = (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).autoAllowed.length;
+    assert(allowedAfter > allowedBefore, 'The CLI-route thread\'s open was not let through by Full access');
+    console.log(`Panel T3 thread: after its claim, the CLI-route thread's session opened ${fullAccessUrl} through the thread's Full access`);
+  } finally {
+    await serviceWorker.evaluate(async (url) => {
+      const tabs = await chrome.tabs.query({});
+      await chrome.tabs.remove(tabs.filter((entry) => entry.url?.startsWith(url) || entry.pendingUrl?.startsWith(url)).map((entry) => entry.id));
+    }, fullAccessUrl);
+    fullAccessSite.closeAllConnections();
+    await closeServer(fullAccessSite);
+  }
+
   // A session not proven to run in a T3 thread gets no thread's code, before the code is even looked at.
   const bogus = await mcpClient.callTool({ name: 'tabs', arguments: { claim: 'not-a-real-claim-code-0000' } });
   assert(bogus.isError === true && text(bogus).includes('could not confirm'), `An unproven session's claim was not refused: ${text(bogus)}`);

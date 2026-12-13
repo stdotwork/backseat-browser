@@ -133,7 +133,8 @@ It then checks side-panel sessions (`e2e/panel-sessions.mjs`) with fake `t3`, `c
 server. As T3's server does, the test process (recorded as the fake T3 server) starts each thread's agent with the
 thread's `T3CODE_THREAD_ID`, so the daemon proves the agent's session runs in that thread. A T3 thread started with
 project, provider and model claims the owner's tab and reads it, is continued with `t3 thread send` and polled with
-`t3 thread show`; a session with no proven thread is refused the thread's code, and a made-up code and a used one are
+`t3 thread show`, and, its thread switched to Full access, opens a page with no prompt (the thread was started through
+the daemon's CLI route, so this checks that its claim keeps the thread's Full access); a session with no proven thread is refused the thread's code, and a made-up code and a used one are
 refused to a session of the thread; T3 stopped and T3
 missing are reported; direct Claude Code and Codex runs start with their isolating flags, read the tab, and are
 resumed with the session id they printed and a new claim code; a direct run that opens a tab gets an expanded group,
@@ -187,8 +188,8 @@ thread waiting on an approval (at its work-log row and above the composer), a ru
 the size of the icons beside it), three browser prompts on the new-thread screen (one a `goto` on another tab), two
 cards asking the owner for a value (`fill` with `secret`; one with a long field name, one on another tab), two
 cards asking whether a session is a T3 thread (one from a well-known client, one whose name holds a right-to-left
-override; each must read exactly "Is Claude Code the T3 thread thread-layout?" and "Is “elpmaxe.knab” the T3 thread
-thread-other?", with the client's name in a `<bdi>`), the
+override; each must read exactly "Is “claude-code” (session 1e2fb543) the T3 thread thread-layout?" and "Is
+“elpmaxe.knab” (session 2b3c4d5e) the T3 thread thread-other?", with the client's name in a `<bdi>`), the
 new-thread screen's setup card (helper missing) and Connect row (T3 Code running, not connected) drawn on the headless
 panel, the new-thread screen with a picked element's chip (one 24 px line, its crop and words on one centre line,
 inside the row), the new-thread screen on a tab an agent holds with "I'm using this tab" and then "Hand back" beside a

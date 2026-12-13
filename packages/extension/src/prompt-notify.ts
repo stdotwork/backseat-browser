@@ -64,8 +64,8 @@ export function notificationText(model: ApprovalModel): { title: string; message
 
 /**
  * The text of a question whether a session is the T3 thread whose claim code it presented: who presented it, named as the
- * card names it (`askerText`, in an isolate inside the quotes). The service worker does not know the thread's title, and
- * the card in the panel names the thread.
+ * card names it (`askerText`: the client's name in an isolate inside the quotes, then the session's short id). The
+ * service worker does not know the thread's title, and the card in the panel names the thread.
  */
 export function threadConfirmText(model: ApprovalModel): { title: string; message: string } {
   return { title: `Which T3 thread? — ${TITLE}`, message: `${askerText(model.ask, true)} presented a T3 thread's claim code` };
@@ -140,7 +140,7 @@ export function syncWaitingNotifications(
   }
   // Named by the session's own client name, as its card is: the question is which thread it is. No tab of its own.
   for (const confirm of confirms) {
-    waiting.set(confirmKey(confirm.id), () => ({ text: threadConfirmText(threadConfirmApproval(confirm, askerOf(confirm.session.name), undefined)), tabId: undefined }));
+    waiting.set(confirmKey(confirm.id), () => ({ text: threadConfirmText(threadConfirmApproval(confirm, undefined)), tabId: undefined }));
   }
   // Marked at once, before any clear is awaited: a click while a clear is still running is on a prompt that is over.
   for (const [id, shown] of known) {

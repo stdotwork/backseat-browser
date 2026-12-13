@@ -257,7 +257,7 @@ describe('Full access, as T3 confirms it for each request', () => {
     const claim = (await handlePanelRequest({ type: 'panel.t3Claim', tabId: 5 })) as { code: string };
     await handlePanelRequest({ type: 'panel.t3ClaimBind', code: claim.code, threadId: 'th1' });
     await sessionStore.register(alice);
-    await expect(claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message', async () => 'no')).rejects.toThrow('not the T3 thread');
+    await expect(claimTabs(claimStore, sessionStore, alice.id, claim.code, 'message', { timeoutMs: async () => 60_000, ask: async () => 'no' as const })).rejects.toThrow('not the T3 thread');
     await expectPrompt(permissionPrompts.authorize('https://shop.test', 'act', alice, tab), permissionPrompts, alice.id);
     // T3 was not even asked: nothing ties the session to a thread.
     expect(modeAsks()).toEqual([]);
@@ -410,9 +410,10 @@ describe("a T3 thread's code presented by another session (A2)", () => {
   });
 
   it('binds a code of a T3 thread started through the daemon to that thread', async () => {
-    const { handlePanelRequest, claimStore, sessionStore, claimTabs } = await load();
+    const { handlePanelRequest, claimStore, sessionStore, claimTabs, permissionPrompts } = await load();
     let code = '';
-    daemon.askDaemon.mockImplementation(async (method: string, params: { claim?: string }) => {
+    daemon.askDaemon.mockImplementation(async (method: string, params: { claim?: string; threadId?: string }) => {
+      if (method === 't3.threadMode') return { runtimeMode: threadModes[params.threadId ?? ''] };
       if (method !== 'agents.start') throw new Error(`unexpected ${method}`);
       code = params.claim ?? '';
       return { conversation: { id: 'conversation-1', via: 't3', threadId: 'thY', title: 'T', status: 'running', messages: [], updatedAt: 1 } };
@@ -423,6 +424,9 @@ describe("a T3 thread's code presented by another session (A2)", () => {
     await expect(claimTabs(claimStore, sessionStore, bob.id, code, 'message')).rejects.toThrow('another T3 thread');
     await sessionStore.register(alice, 'thY');
     expect(await claimTabs(claimStore, sessionStore, alice.id, code, 'message')).toEqual([5]);
+    // The grant's conversation is the daemon's own id, not `t3:thY`: the session still keeps the thread's Full access.
+    expect(await claimStore.t3ThreadsOf(alice.id, 'thY')).toEqual(['thY']);
+    await expect(permissionPrompts.authorize('https://shop.test', 'act', alice, tab)).resolves.toBe('full-access');
   });
 
   describe('where no thread can be proven (Windows)', () => {
@@ -516,6 +520,45 @@ describe("a T3 thread's code presented by another session (A2)", () => {
       await loaded.handleRequest({ type: 'browser.request', protocolVersion: PROTOCOL_VERSION, requestId: 'end', method: 'session.unregister', session: bob, params: {} } as never);
       await expect(ended).rejects.toThrow('The session ended before the owner answered');
       expect(((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: unknown[] }).confirms).toEqual([]);
+    });
+
+    it('holds the code for the first session asked about: another session presenting it gets no question, and Full access never moves', async () => {
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(alice);
+      await loaded.sessionStore.register(bob);
+      const fromAlice = present(loaded, alice, loaded.claim.code);
+      const question = await waitingQuestion(loaded);
+      expect(question.session).toEqual(alice);
+      const confirms = async () => ((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: Array<{ id: string; session: ToolSession }> }).confirms;
+      const fromBob = present(loaded, bob, loaded.claim.code).then(
+        () => 'shared',
+        (error: Error) => error.message,
+      );
+      // Refused at once, rather than a second question in the panel.
+      const outcome = await Promise.race([fromBob, vi.waitFor(async () => expect(await confirms()).toHaveLength(2)).then(() => 'a second question')]);
+      expect(outcome).toContain('The owner is being asked whether another session is the T3 thread this claim code was sent to');
+      expect(await confirms()).toEqual([question]);
+      await answer(loaded, question.id, 'yes');
+      await expect(fromAlice).resolves.toEqual({ shared: [5] });
+      // The code is used: bob gets no question for it, and alice keeps the thread.
+      await expect(present(loaded, bob, loaded.claim.code)).rejects.toThrow('Unknown claim code');
+      expect(await confirms()).toEqual([]);
+      expect((await loaded.sessionStore.get(alice.id))?.confirmedT3Thread).toBe('thY');
+      expect((await loaded.sessionStore.get(bob.id))?.confirmedT3Thread).toBeUndefined();
+      await expect(loaded.permissionPrompts.authorize('https://shop.test', 'act', alice, tab)).resolves.toBe('full-access');
+      await expectPrompt(loaded.permissionPrompts.authorize('https://shop.test', 'act', bob, tab), loaded.permissionPrompts, bob.id);
+    });
+
+    it('withdraws the question when the panel withdraws the code, and confirms nobody', async () => {
+      const loaded = await codeForY(true);
+      await loaded.sessionStore.register(bob);
+      const claimed = present(loaded, bob, loaded.claim.code);
+      await waitingQuestion(loaded);
+      await loaded.handlePanelRequest({ type: 'panel.t3ClaimRevoke', code: loaded.claim.code });
+      await expect(claimed).rejects.toThrow('The claim code expired or was withdrawn while the owner was being asked');
+      expect(((await loaded.handlePanelRequest({ type: 'panel.state' })) as { confirms: unknown[] }).confirms).toEqual([]);
+      expect((await loaded.sessionStore.get(bob.id))?.confirmedT3Thread).toBeUndefined();
+      expect((await loaded.sessionStore.get(bob.id))?.sharedTabIds).toEqual([]);
     });
 
     it('asks again for a second session of the same thread, and confirms one session per thread', async () => {

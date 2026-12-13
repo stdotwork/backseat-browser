@@ -13,7 +13,7 @@ import { summaryForSteps } from '@backseat-browser/protocol';
 import { actOnPage } from './actions';
 import { assertStillWanted, RequestCancelledError } from './cancel';
 import { CHAT_ANSWERS_OFF, chatAnswersAllowed } from './chat-answers';
-import { claimTabs } from './claims';
+import { claimTabs, type ConfirmThread } from './claims';
 import { ensureAttached, setRecoveryOrigin } from './cdp';
 import { evaluatePage } from './evaluate';
 import { openedMark, openedSince, type OpenedTab } from './opened-tabs';
@@ -103,7 +103,10 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
   switch (request.method) {
     case 'session.claim': {
       // Where no thread can be proven, the owner says in the side panel whether this session is the code's thread.
-      const confirm = async (threadId: string) => await threadConfirms.ask(session, threadId, requester);
+      const confirm: ConfirmThread = {
+        timeoutMs: async () => await threadConfirms.timeout(),
+        ask: async (threadId, gone) => await threadConfirms.ask(session, threadId, requester, gone),
+      };
       const shared = await claimTabs(claimStore, sessionStore, session.id, request.params.code, request.params.route, confirm);
       // A session whose claim arrives after its first tab was taken for self-started: its group opens now.
       await expandStartedCollapsedGroup(session.id, sessionStore).catch(() => undefined);

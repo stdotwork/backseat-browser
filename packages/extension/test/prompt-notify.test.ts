@@ -305,12 +305,12 @@ describe('a notification for a value only the owner enters', () => {
 });
 
 describe('a notification for the question whether a session is a T3 thread', () => {
-  it('names the session by its own client name, and is cleared when the owner answers in the panel', async () => {
+  it('names the session by its own client name and short id, and is cleared when the owner answers in the panel', async () => {
     const { threadConfirms, handlePanelRequest } = await load();
     browser.windowFocused = false;
-    const asked = threadConfirms.ask({ id: 'session-bob', name: 'Bob\u202E · 2' }, 'thread-1');
+    const asked = threadConfirms.ask({ id: 'b0b0b0b0-0000-4000-8000-000000000000', name: 'Bob\u202E · b0b0b0b0' }, 'thread-1');
     const [notification] = await shown(1);
-    expect(notification).toMatchObject({ title: 'Which T3 thread? — Backseat Browser', message: '“\u2068Bob\u2069” presented a T3 thread\'s claim code' });
+    expect(notification).toMatchObject({ title: 'Which T3 thread? — Backseat Browser', message: '“\u2068Bob\u2069” (session b0b0b0b0) presented a T3 thread\'s claim code' });
     const [question] = threadConfirms.list();
     await handlePanelRequest({ type: 'panel.confirmThread', id: question?.id, decision: 'no' });
     await expect(asked).resolves.toBe('no');

@@ -134,8 +134,10 @@ export function parseWindowsParentPid(output: string): number | undefined {
  * Windows process view. Socket ownership, parent pid and start time use `netstat.exe` and PowerShell.
  *
  * Windows does not expose another process's environment block without native memory reading (`ReadProcessMemory` on
- * the target's PEB), so `environ` fails closed: no session is proven to run for a T3 thread, so T3's Full access never
- * answers a prompt there, and a panel-started thread's claim gives its tabs without their origins approved.
+ * the target's PEB), so `environ` fails closed: no session is proven to run for a T3 thread. Instead, when a session
+ * presents a panel-started thread's claim code, the extension asks the owner in the side panel, once, whether that
+ * session is the thread; only a session the owner confirms gets the tabs with their origins approved and the thread's
+ * Full access.
  */
 export function win32ProcessView(runCommand: CommandRunner = execCommand): ProcessView {
   const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

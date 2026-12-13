@@ -106,26 +106,45 @@ that can read T3's data may find the code before the thread uses it. So a code a
   the thread.
 - **Where no thread can be proven (Windows, and any platform other than Linux and macOS, as
   `chrome.runtime.getPlatformInfo` reports it).** The owner confirms the session once, in the side panel
-  (`messageRedeemer` in `claims.ts`, `ThreadConfirms` in `thread-confirm.ts`). A session with no proven thread that
-  presents a code gets a card: "Is “<client>” the T3 thread “<title>”?" ([the card](./08_side-panel.md#approval-cards)).
-  The card appears only for a code the session could redeem now (known, not expired, issued for this route, not being
-  redeemed by another session) that the panel has tied to a thread, after waiting up to 10 seconds for the tie as
-  above. Any other code is refused without a card ("Unknown claim code…", or "…the side panel has not tied it to a
-  thread yet…").
-  - **Yes.** The session is bound to that thread for the rest of its life (`confirmedT3Thread` on its session record,
-    `SessionStore.confirmThread`). It redeems the code as a proven session does: its tabs are shared with their
-    origins approved, and the thread's [Full access](./09_t3-code.md#full-access) applies to it. Its later codes for
-    that thread are redeemed without a card. Only one session is confirmed per thread: a Yes for another session moves
-    the thread to that session, and the first one stops counting as the thread (it keeps the tabs it already holds).
-  - **No.** The claim fails with "The owner said this session is not the T3 thread this claim code was sent to…". The
-    code stays valid for the thread. The No is remembered for the session's life (`notT3Threads`), so its later codes
-    for that thread are refused without a card.
-  - **No answer.** The card times out with the permission timeout (60 seconds by default), or is withdrawn when the
-    daemon stops waiting for the call or the session ends. The claim fails, the code stays valid, nothing is
-    remembered, and a later try asks again.
+  (`confirmedReservation` in `claims.ts`, `ThreadConfirms` in `thread-confirm.ts`). A session with no proven thread that
+  presents a code gets a card: "Is “<client>” (session <id>) the T3 thread “<title>”?"
+  ([the card](./08_side-panel.md#approval-cards)). The card appears only for a code the session could redeem now
+  (known, not expired, issued for this route, not held for another session) that the panel has tied to a thread, after
+  waiting up to 10 seconds for the tie as above. Any other code is refused without a card ("Unknown claim code…", or
+  "…the side panel has not tied it to a thread yet…").
 
-  A session has at most one card waiting. A session proven, or confirmed, to run in another thread is refused without
-  a card. When the browser cannot say which platform it is on, the Linux and macOS rule applies.
+  Before the card shows, the code is held for that session, in the same step that checks it
+  (`ClaimStore.holdForConfirm`). While the card waits, no other session can redeem the code or get a card for it:
+  another session that presents it is refused at once with "The owner is being asked whether another session is the T3
+  thread this claim code was sent to. Try again once they have answered." The hold lasts the permission timeout plus 30
+  seconds, never past the code's expiry, so it lapses on its own if the service worker stops while the card waits. If
+  the code expires, or the panel withdraws it (`panel.t3ClaimRevoke`), while the card waits, the card is withdrawn and
+  the claim fails with "The claim code expired or was withdrawn while the owner was being asked…".
+  - **Yes.** The hold becomes the reservation for sharing the tabs (`ClaimStore.takeHold`); only then is the session
+    bound to that thread for the rest of its life (`confirmedT3Thread` on its session record,
+    `SessionStore.confirmThread`). If the hold is gone by then, the claim fails and nobody is bound. The session redeems
+    the code as a proven session does: its tabs are shared with their origins approved, and the thread's
+    [Full access](./09_t3-code.md#full-access) applies to it. Its later codes for that thread are redeemed without a
+    card. Only one session is confirmed per thread: a Yes for another session moves the thread to that session, and the
+    first one stops counting as the thread (it keeps the tabs it already holds). A confirmed session whose code was
+    not tied yet reads its thread again once it holds the code: if the owner confirmed another session for the thread
+    during the wait, it is refused ("The owner confirmed another session as the T3 thread…") and the code stays valid.
+  - **No.** The hold is given back and the claim fails with "The owner said this session is not the T3 thread this
+    claim code was sent to…". The code stays valid for the thread. The No is remembered for the session's life
+    (`notT3Threads`), so its later codes for that thread are refused without a card.
+  - **No answer.** The card times out with the permission timeout (60 seconds by default), or is withdrawn when the
+    daemon stops waiting for the call or the session ends. The hold is given back, the claim fails, the code stays
+    valid, nothing is remembered, and a later try asks again.
+
+  A session has at most one card waiting, and a code has at most one. So the cards need no cap of their own: there are
+  never more than the live T3 codes the owner issued from the panel, of which at most 30 are kept. A session proven,
+  or confirmed, to run in another thread is refused without a card. When the browser cannot say which platform it is
+  on, the Linux and macOS rule applies.
+
+  The platform is the browser's, not the daemon's. On ChromeOS (`cros`) the browser takes the card path, while the
+  daemon there, if it runs in the Linux container, reports Node's `linux` and may prove threads: a session it proves
+  still redeems as a proven one, but a session it does not prove gets a card instead of the refusal it would get on
+  Linux. The daemon does not tell the extension whether it can prove threads.
 
   The card is the owner's alone. It is never sent to the daemon, so no agent's chat is asked it, whatever
   **Answer prompts in the agent's chat** says. `prompt.decide`, the request an answer in the chat becomes, looks only
@@ -136,11 +155,11 @@ that can read T3's data may find the code before the thread uses it. So a code a
   300 seconds of its own, as it gives `page.act` ([timeouts](./07_sessions-and-permissions.md#prompts)). A daemon
   without this change ends the claim after 30 seconds, which withdraws the card.
 
-Not covered: on Windows, a session that reads the code before the thread redeems it gets a card too, named by its own
-MCP client. If the owner answers Yes, that session gets the tabs with their origins approved and the thread's Full
-access, and the thread's own claim then gets "Unknown claim code". The card shows the client's name, not the session's
-short id, so two sessions of the same client (two Claude Code sessions, say) look the same on it. Until the thread
-redeems the code or it expires, each new session that reads the code can ask again. On Linux and macOS, a program
+Not covered: on Windows, a session that reads the code and presents it before the thread does gets the card, named by
+its own MCP client and short id. If the owner answers Yes, that session gets the tabs with their origins approved and
+the thread's Full access, and the thread's own claim then gets "Unknown claim code". While that card waits, the
+thread's own claim is refused; it can try again once the owner answers No. After a No, the next session that reads the
+code can be asked about it, one at a time, until the thread redeems the code or it expires. On Linux and macOS, a program
 running as the owner that starts a process under T3's server with the thread's `T3CODE_THREAD_ID` passes as that
 thread, which is outside the [trust model](./06_secrets-and-redaction.md#trust-model).
 

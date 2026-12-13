@@ -178,10 +178,13 @@ answers' row before Decline and Fill, and no More; Fill waits until the input ho
 browser prompts in the same list and lock list.
 
 A card asking whether a session is a T3 thread (`threadConfirmApproval`; asked only where no thread can be proven, see
-[a T3 thread's code](./10_direct-runs-and-claims.md#a-t3-threads-code)) reads "Is “<client>” the T3 thread
-“<title>”?". The client's name is the session's own MCP client name (`askerOf` of the session's name, never a thread's
-title), cleaned, cut to 32 characters, in “ ” unless the panel's own mapping made it, and in a `<bdi>`, as on every
-card. The title is the thread's as the panel knows it from T3, cleaned and cut to 32 characters (`plainName`), in “ ”
+[a T3 thread's code](./10_direct-runs-and-claims.md#a-t3-threads-code)) reads "Is “<client>” (session <id>) the T3
+thread “<title>”?" (`confirmAsker`). The client's name is the session's own MCP client name as the client sent it
+(the session's name without its short id, never a thread's title), cleaned, cut to 32 characters, and always in “ ”:
+unlike every other card, it never uses the panel's mapping of a well-known client id, since the question is whether to
+trust the session, and any client can send `claude-code`. The id is the session's short id, the first 8 letters and
+digits of its id, as the server ends the session's name with them, so two sessions of one client can be told apart.
+Both are in a `<bdi>`, as on every card. The title is the thread's as the panel knows it from T3, cleaned and cut to 32 characters (`plainName`), in “ ”
 and its own `<bdi>`; when the panel does not know the thread, its id stands in, in mono and cleaned the same way. Under
 the question: "It presented that thread's claim code. Yes gives it the thread's shared tabs and Full access." Then No
 and Yes, and no More. It sits after the requests for a value, in the same list and lock list, and on the same screens.

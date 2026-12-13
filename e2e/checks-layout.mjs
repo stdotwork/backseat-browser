@@ -847,10 +847,11 @@ async function checkOverlayScenario(page, shotsDir, scenario) {
     { id: 'layout-secret-other', origin: 'http://127.0.0.1:41889', session, tab: { id: 4343, title: 'Checkout' }, field: { role: 'textbox', name: 'Password' } },
   ];
   const confirms = [
-    { id: 'layout-confirm', session: { id: 'layout-session', name: 'claude-code · 1e2fb543' }, threadId: 'thread-layout' },
-    { id: 'layout-confirm-named', session: { id: 'layout-other', name: '\u202Eelpmaxe.knab · 2b3c4d5e' }, threadId: 'thread-other' },
+    { id: 'layout-confirm', session: { id: '1e2fb543-0c1d-4e5f-8a9b-0123456789ab', name: 'claude-code · 1e2fb543' }, threadId: 'thread-layout' },
+    { id: 'layout-confirm-named', session: { id: '2b3c4d5e-0000-4000-8000-000000000000', name: '\u202Eelpmaxe.knab · 2b3c4d5e' }, threadId: 'thread-other' },
   ];
-  const confirmSays = ['Is Claude Code the T3 thread thread-layout?', 'Is “elpmaxe.knab” the T3 thread thread-other?'];
+  // Never the panel's mapping on this card: a client that sends `claude-code` is named as it is, with its short id.
+  const confirmSays = ['Is “claude-code” (session 1e2fb543) the T3 thread thread-layout?', 'Is “elpmaxe.knab” (session 2b3c4d5e) the T3 thread thread-other?'];
   const cards = scenario === 'secrets' ? secrets : scenario === 'confirms' ? confirms : pending;
   const show = async (shown) =>
     await page.evaluate((next) => globalThis.__backseatBrowserRenderPanelState(next), {

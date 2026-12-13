@@ -101,9 +101,12 @@ behind. Settings → Sites lists the last requests it let through.
 
 On Linux and macOS this works for any agent that Backseat Browser can trace to a T3 Code thread. An agent started in a
 T3 Code terminal counts as that thread. On Windows it works only for threads started from the side panel: when such a
-thread's agent first asks for the tab you shared, the side panel asks "Is “<agent>” the T3 thread “<title>”?". Answer
-Yes only if you started that agent from that thread; Yes holds until the agent disconnects. No refuses it, and the
-thread can still take the tab. A T3 thread started outside the panel gets the normal prompts. Threads that the panel runs directly, and every other agent, get the
+thread's agent first asks for the tab you shared, the side panel asks "Is “<agent>” (session <id>) the T3 thread
+“<title>”?". The agent is named as it named itself, always in quotes, so a program calling itself `claude-code` reads
+“claude-code”, and the session id (eight letters and digits) tells two agents of the same name apart. Answer Yes only
+if you started that agent from that thread; Yes holds until the agent disconnects. No refuses it, and the thread can
+still take the tab. While you are asked, any other agent that presents the same thread's code is refused, so you are
+asked about one agent at a time. A T3 thread started outside the panel gets the normal prompts. Threads that the panel runs directly, and every other agent, get the
 normal prompts.
 
 How these checks work is in [sessions and permissions](../internals/07_sessions-and-permissions.md) and

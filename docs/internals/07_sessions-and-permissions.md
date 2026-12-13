@@ -262,8 +262,8 @@ mirror them to a phone), and an address can carry a token in its query and a tit
 its MCP client (`clientName`); unlike the card, it is never a T3 thread's title, which only the panel knows. A request
 for a value names the field and the site; the value does not exist until the owner types it in the panel, and never
 reaches a notification. A question whether a session is a T3 thread has no site and no tab: its title is
-`Which T3 thread? — Backseat Browser` and its text names the session's client as the card does, `“Bob” presented a T3
-thread's claim code` (`threadConfirmText`). Clicking it brings forward the front tab of the window last used, as for a
+`Which T3 thread? — Backseat Browser` and its text names the session as the card does, by its client's name and short id,
+`“Bob” (session b0b0b0b0) presented a T3 thread's claim code` (`threadConfirmText`). Clicking it brings forward the front tab of the window last used, as for a
 page being opened.
 
 It is cleared when its prompt ends, however it ends (answered, declined, timed out, withdrawn, its session ended), when

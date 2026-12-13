@@ -100,8 +100,9 @@ export function PromptCards({
         <li key={confirm.id} className="prompt-card" data-confirm-id={confirm.id}>
           <ApprovalCard
             id={confirmCardId(confirm.id)}
-            // The session's own client name: the question is whether it is the thread, so no thread's title names it.
-            model={threadConfirmApproval(confirm, askerOf(confirm.session.name), threadTitle?.(confirm.threadId))}
+            // The session's own client name and short id: the question is whether it is the thread, so no thread's title
+            // names it, and no mapping makes a client that calls itself `claude-code` look like the panel vouches for it.
+            model={threadConfirmApproval(confirm, threadTitle?.(confirm.threadId))}
             presentation="dock"
             onDecide={async (decision) => {
               await panel({ type: 'panel.confirmThread', id: confirm.id, decision });

@@ -132,7 +132,9 @@ card, writes no site setting and is listed in `autoAllowed`.
 A session with no proven thread never counts, whatever claims it holds: a claim names the thread its code was sent
 to, not the session that presented it. Where no thread can be proven, a thread the owner confirmed for the session in
 the side panel takes the proven thread's place, and only one session at a time is confirmed per thread. A session holding a direct run's grant never counts either, and a claim not
-bound yet adds no thread.
+bound yet adds no thread. A claim of a thread started through the daemon's older CLI route adds the thread its code was
+sent to: its grant's conversation is the daemon's own id, and the thread is stored beside it (`threadOf` in
+`claims.ts`).
 
 A yes counts for two seconds on a monotonic clock from when its read started, and a request is allowed only at a
 moment when every thread the session holds has such a yes; a thread that lapsed while another answered is read again.
