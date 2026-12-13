@@ -72,8 +72,14 @@ whole. Every error that quotes the notice is covered by that, including the one 
 fails with when a dialog is open. The error of a request that fails goes through `scrubReported` with no tab, in
 `background.ts`, as a last pass: it knows no tab, so it takes out the owner's values only, as written, not in their address
 forms and not the values a tab remembered. The messages that quote page text and have a tab are cleaned where they are built
-(the places above); the other errors say fixed words, repeat what the agent sent, or name an origin (a page's host name, which is not
-cleaned). That was found by reading the extension's `throw` sites that put text into a message, not proven.
+(the places above); the other errors say fixed words or name an origin (a page's host name, which is not
+cleaned). None quotes what the agent sent (an option, a field's text, a key's name, an address, a tab id, a scheme):
+the pass above would take a value out of it, and the `<redacted>` would tell the agent that its guess is a secret, as a
+`wait` for text did before ([what a failed step does not quote](./05_actions.md#what-a-failed-step-does-not-quote)).
+That was found by reading the extension's `throw` sites that put text into a message, not proven. Not covered: the
+address of a tab the agent moved to an address that holds a secret, shown in the reply header and in `tabs list` with the
+value taken out, and the address of an `open` or `goto` in a prompt's notice to the agent's side, with the value taken out
+(an agent that guesses a secret as part of an address learns from both whether it is one); and `run_js`, below.
 
 The set lasts until the browser closes: it has no 30-minute limit, and closing the tab the owner filled does not drop
 it. It is also written to `chrome.storage.session`, which the browser keeps in memory, not on disk, and only the

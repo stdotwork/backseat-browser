@@ -62,14 +62,48 @@ hides only on its own field's line, so a wait matches it in the page's text as a
 
 A navigation invalidates refs held from before it.
 
+### What a failed step does not quote
+
+The error of a failed step has the values the tab and the owner hold as secrets taken out (`stepError`;
+[secrets and redaction](./06_secrets-and-redaction.md#the-owners-values)). An error that quoted what the agent sent would
+therefore show `<redacted>` for a guess that is a secret, and so confirm the guess, which is what a `wait` for text did
+before [it was fixed](#waiting-for-text). No error of a step quotes a value the agent sent: it says what went wrong, with
+the ref when there is one, so a guess at a secret and any other value fail with the same text. The agent knows what it
+sent.
+
+- `select`: `e5 has no option whose value, label or text is the one given, so nothing was selected.`, `e5 is not a select,
+  so nothing was selected.` or, for any other answer, `Could not select an option in e5.` The page function answers
+  with one of three words and never puts the value in a message (`selectOption` in `actions.ts`).
+- `fill` and `type` into an input the browser draws: the line [above](#inputs-the-browser-draws), which names the
+  format and not the value (`formatError` in `field-values.ts`).
+- `press`: `Unknown key name. Use a character or a name such as Enter, Escape, Tab, ArrowDown or F5.`, whatever the
+  name was (`parseKey`).
+- `wait` for text: the one line [above](#waiting-for-text).
+
+The same holds for other tools, whose errors have the owner's values taken out on their way to the agent
+(`background.ts`): `tabs open` and `goto` fail with `Could not load the address: <reason>` and no address
+(`loadAddress` in `tabs.ts`; a `back`, `forward`, `reload` or a followed link, whose address is the page's, still
+names it, with the values taken out), a tab that does not exist is `No tab with that id`, one outside the session is
+`That tab is not available to this session.` and an address with a made-up scheme says `its scheme is not supported`
+(`restrictedPageReason` in `permissions.ts`). `step-errors-no-echo.test.ts` sends a guess that is a secret and a value
+that is not for each of these and compares the two errors.
+
+Not changed, because the text cannot be left out or is not the agent's to guess at: the tab's title and address in the
+reply header, `tabs list` and `switch` (a tab the agent sent to an address that holds a secret shows it as
+`<redacted>`, as does one a form put it in), the address of an `open` or `goto` in the notice a permission prompt sends
+to the agent's side ([prompts](./07_sessions-and-permissions.md#prompts)), and `run_js`, whose code the agent wrote
+([what redaction does not cover](./06_secrets-and-redaction.md#what-it-does-not-cover)).
+
 ## Inputs the browser draws
 
 An input the browser draws as its own control (`time`, `date`, `datetime-local`, `month`, `week`, `color`, `range`)
 takes no inserted text, so `fill`, and `type` into one (with its ref, or after a click on it has focused one of its
 parts), sets its value whole in the format its `value` uses (`19:30`, `2026-12-01`, `2026-12-01T19:30`, `2026-12`,
 `2026-W49`, `#ff8800`, `70`) through the input's own setter and sends `input` and `change` (`field-values.ts`). A
-value in another format, or one the browser empties (`25:00`), fails the step in one line that says the format, and
-leaves the field as it was. `read` prints such an input as one field with its value,
+value in another format, or one the browser empties (`25:00`), fails the step in one line that says the format and
+does not quote the value (`e14 is a time input and takes a time as HH:MM, 24-hour, such as 19:30; the value given is not
+one it accepts`; [what a failed step does not quote](#what-a-failed-step-does-not-quote)), and leaves the field as it
+was. `read` prints such an input as one field with its value,
 `e14 inputtime "Delivery time" value="19:30"`, without the hour, day or year spinbuttons and the picker button the
 browser draws inside it (`VALUE_ONLY_CHILDREN` in `format.ts`).
 

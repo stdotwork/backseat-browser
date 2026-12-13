@@ -60,7 +60,7 @@ export async function checkBrowserTools({ mcpClient, page, siteUrl }) {
   assert(text(closed) === `Closed tab ${aboutId}.`, `tabs close: ${text(closed)}`);
   assert(!new RegExp(`^${aboutId}\\b`, 'm').test(text(await call(mcpClient, 'tabs', {}))), 'The closed tab is still listed');
   const missingTab = await call(mcpClient, 'tabs', { action: 'close', tab: aboutId });
-  assert(missingTab.isError === true && /No tab with id/.test(text(missingTab)), `closing a closed tab: ${text(missingTab)}`);
+  assert(missingTab.isError === true && /No tab with that id/.test(text(missingTab)), `closing a closed tab: ${text(missingTab)}`);
 
   // read: the first read of the page is the full text, with refs.
   const first = await call(mcpClient, 'read', {});

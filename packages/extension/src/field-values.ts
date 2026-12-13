@@ -35,10 +35,14 @@ export function formatChecks(value: string): Record<string, boolean> {
   return Object.fromEntries(SET_VALUE_TYPES.map((type) => [type, fitsFormat(type, value)]));
 }
 
-/** The one-line error of a value an input of `type` does not take. */
-export function formatError(ref: string, type: string, value: string): string {
+/**
+ * The one-line error of a value an input of `type` does not take. It does not quote the value: the agent knows what it
+ * sent, and an error that quoted it would have the secrets taken out of it (`stepError`), and so say which guesses were
+ * secrets.
+ */
+export function formatError(ref: string, type: string): string {
   const says = FORMATS[type]?.says ?? 'another format';
-  return `${ref} is a ${type} input and takes ${says}; ${JSON.stringify(value)} is not one it accepts`;
+  return `${ref} is a ${type} input and takes ${says}; the value given is not one it accepts`;
 }
 
 /**

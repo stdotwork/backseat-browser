@@ -1011,6 +1011,16 @@ export async function checkRealUse() {
       await call('tabs', { action: 'close', tab: opened });
     });
 
+    await check('a select with no option for the value fails in one line that does not quote the value', async () => {
+      const tab = await open('/select-new-tab');
+      const first = await read(tab);
+      const ref = refFor(first.text, 'combobox "Plan"');
+      const wrong = await act(tab, { action: 'select', ref, text: 'No-Such-Plan-7' });
+      assert(wrong.error && wrong.text.includes(`Step 1 (select) failed: ${ref} has no option whose value, label or text is the one given, so nothing was selected.`), `a select with no option: ${wrong.text}`);
+      assert(!wrong.text.includes('No-Such-Plan-7'), `the error quotes the value: ${wrong.text}`);
+      await call('tabs', { action: 'close', tab });
+    });
+
     await check('a page of 3,000 masked fields and 200 buttons named from them is read in bounded time with no value in it', async () => {
       const tab = await open('/hostile');
       const view = await read(tab, { all: true });
@@ -1030,7 +1040,7 @@ export async function checkRealUse() {
 
     await check('data: URLs stay refused', async () => {
       const refused = await call('tabs', { action: 'open', url: 'data:text/html,hi' });
-      assert(refused.error && /data: scheme/.test(refused.text), refused.text);
+      assert(refused.error && /its scheme is not supported/.test(refused.text) && !refused.text.includes('data:'), refused.text);
     });
   } finally {
     await mcp?.client.close().catch(() => undefined);

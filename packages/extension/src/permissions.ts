@@ -432,7 +432,7 @@ export function restrictedPageReason(value: string): string | undefined {
     return 'the URL is not valid';
   }
   if (RESTRICTED_PROTOCOLS.has(url.protocol)) return `the ${url.protocol.slice(0, -1)} scheme is restricted`;
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return `the ${url.protocol} scheme is not supported`;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'its scheme is not supported';
   const host = url.hostname.toLowerCase();
   if (host === 'chromewebstore.google.com' || host.endsWith('.chromewebstore.google.com')) {
     return 'the Chrome Web Store is restricted';

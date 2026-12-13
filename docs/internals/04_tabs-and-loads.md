@@ -72,7 +72,9 @@ Chromium upgrades an `http:` address to `https:` before it sends anything, and w
 within about 5 s or resets the connection the load fails as `net::ERR_BLOCKED_BY_CLIENT` and the tab is left on its
 error page, which reads as if something blocked it. A load of an `http:` address that fails that way (`open`, `goto`,
 `back`, `forward`, `reload`, and an `act` step that followed a link) says so in one sentence: `Could not load
-<address>: the browser upgraded the address to https and the https site did not answer.` (`loadFailure` in `tabs.ts`).
+<address>: the browser upgraded the address to https and the https site did not answer.` (`loadFailure` in `tabs.ts`). For
+`open` and `goto`, whose address the agent sent, it says `the address` where the others name it, so an error does not
+confirm a guess at a secret ([what a failed step does not quote](./05_actions.md#what-a-failed-step-does-not-quote)).
 `goto` and `open` read it from `Page.navigate`'s reply; the others have no reply that carries it, so `cdp.ts` notes a
 top frame that ended on the browser's error page after a document request failed as blocked (`blockedLoadSince`). An
 extension that blocks requests gives the same error and gets the same sentence, because the browser does not tell them

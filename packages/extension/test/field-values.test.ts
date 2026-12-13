@@ -43,8 +43,8 @@ describe('the value formats of inputs the browser draws', () => {
   });
 
   it('says the format in one line', () => {
-    const error = formatError('e14', 'time', '7:30 pm');
-    expect(error).toBe('e14 is a time input and takes a time as HH:MM, 24-hour, such as 19:30; "7:30 pm" is not one it accepts');
+    const error = formatError('e14', 'time');
+    expect(error).toBe('e14 is a time input and takes a time as HH:MM, 24-hour, such as 19:30; the value given is not one it accepts');
     expect(error).not.toContain('\n');
   });
 });

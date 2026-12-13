@@ -39,6 +39,6 @@ describe('keyboard steps', () => {
   });
 
   it('rejects an unknown key name', () => {
-    expect(() => parseKey('F13')).toThrow('Unknown key: F13');
+    expect(() => parseKey('F13')).toThrow('Unknown key name. Use a character or a name such as Enter, Escape, Tab, ArrowDown or F5.');
   });
 });
