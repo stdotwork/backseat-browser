@@ -74,6 +74,27 @@ describe('one approval card for both kinds of ask', () => {
     expect(title('Shop\u202Eelpmaxe.knab\u202C\u200B')).toBe('“Shopelpmaxe.knab”');
   });
 
+  it('drops the blank fillers a page pads its title with, as an agent\'s name does', () => {
+    const title = (text: string) => promptApproval(prompt('read', { tab: { id: 7, title: text } }), 'Codex').tab;
+    // Hangul fillers and U+2800 draw as blank space: a title padded with them reads as the words alone.
+    expect(title('\u3164\u3164\u3164Sign in\u3164\u3164\u3164')).toBe('“Sign in”');
+    expect(title('\u115F\u1160Sign\uFFA0in\u2800\u2800')).toBe('“Signin”');
+    expect(title('\u3164'.repeat(60))).toBe('“(untitled)”');
+    expect(title('\u2800\u2800')).toBe('“(untitled)”');
+    const request = { id: 'r1', origin: 'https://bank.test', session, tab: { id: 7, title: '\u3164\u3164Sign in\u3164' }, field: { role: 'textbox', name: 'Password' } };
+    expect(secretApproval(request, 'Codex').tab).toBe('“Sign in”');
+  });
+
+  it('turns a look-alike of a closing quote in a tab\'s title into \', as an agent\'s name does', () => {
+    const title = (text: string) => promptApproval(prompt('read', { tab: { id: 7, title: text } }), 'Codex').tab;
+    // A double prime ends the quotes as well as ” does, so it is turned into ' like the rest.
+    expect(title('Shop\u2033 on bank.example \u2033x')).toBe("“Shop' on bank.example 'x”");
+    for (const mark of ['\u2033', '\u2036', '\u2057', '\u275F', '\u2760', '\u05F4', '\u02BA']) expect(title(`a${mark}b`)).toBe("“a'b”");
+    // The request for a value shows the tab the same way.
+    const request = { id: 'r1', origin: 'https://bank.test', session, tab: { id: 7, title: 'Sign in\u2033 now' }, field: { role: 'textbox', name: 'Password' } };
+    expect(secretApproval(request, 'Codex').tab).toBe("“Sign in' now”");
+  });
+
   it('names the address for a page not opened yet', () => {
     const model = promptApproval(prompt('open', { tab: null, url: 'http://127.0.0.1:41889/cart?id=1' }), 'Codex');
     expect(model.detail).toEqual({ text: 'http://127.0.0.1:41889/cart?id=1', mono: true });
@@ -99,7 +120,8 @@ describe('one approval card for both kinds of ask', () => {
 
   it('strips control characters a page or an agent put in a title', () => {
     const model = promptApproval(prompt('act', { tab: { id: 7, title: 'Shop\u0007\u001b[2J' } }), 'Claude\u0000 Code');
-    expect(model.tab).toBe('“Shop[2J”');
+    // A control character is a line break or a blank, as in a name, so it becomes a space and not nothing.
+    expect(model.tab).toBe('“Shop [2J”');
     expect(model.ask.who).toBe('Claude Code');
   });
 });

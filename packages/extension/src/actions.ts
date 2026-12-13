@@ -24,7 +24,7 @@ import { noteOwnerFilled, readPage, rememberPageSecrets } from './page';
 import { originOf } from './permissions';
 import { scrollWithWheel } from './scroll';
 import { assertNoOwnerCopy, copiesText } from './owner-copy';
-import { rememberOwnerSecret, scrubKnown, scrubReported } from './secret-text';
+import { collapse, rememberOwnerSecret, scrubKnown, scrubReported } from './secret-text';
 import type { StoredSession } from './sessions';
 import { assertNotOwnerUsing, OwnerUsingError } from './owner-use';
 import { isHttp, loadFailure, resolveSessionTab } from './tabs';
@@ -33,6 +33,11 @@ import { settlePage, sleep } from './settle';
 const MAX_WAIT_MS = 10_000;
 const MAX_FOR_TEXT_MS = 10_000;
 const TEXT_POLL_MS = 100;
+/**
+ * Said when a wait's text did not show in time. It quotes no text: an error that quoted it would have the tab's secrets
+ * taken out (`stepError`), and so say which guesses were secrets.
+ */
+export const TEXT_DID_NOT_APPEAR = `The text did not appear within ${MAX_FOR_TEXT_MS / 1_000} seconds.`;
 
 interface BoxModel {
   model?: { border?: number[] };
@@ -896,8 +901,15 @@ function modifierMask(value: string): number {
   return mask;
 }
 
+/**
+ * Waits for `wanted` in the page's text as a read shows it: whitespace collapsed on both sides, and every value the tab and
+ * the owner hold as a secret taken out of the page's text first (`scrubKnown`), with the page's secret fields collected
+ * again at each look, as a read collects them. So a wait for a hidden value, for text that holds one, or for part of one
+ * never ends sooner than a wait for text that is not there: it cannot test guesses past redaction.
+ */
 async function waitForText(tabId: number, wanted: string, expectedOrigin: string, before: BeforeInput): Promise<void> {
   const deadline = Date.now() + MAX_FOR_TEXT_MS;
+  const target = collapse(wanted);
   while (Date.now() < deadline) {
     before();
     const tab = await chrome.tabs.get(tabId);
@@ -923,14 +935,16 @@ async function waitForText(tabId: number, wanted: string, expectedOrigin: string
       );
     }
     try {
-      const evaluated = await evaluate(tabId, `document.body?.innerText.includes(${JSON.stringify(wanted)}) === true`, context.uniqueId);
-      if (evaluated.result === true) return;
+      if (openDialog(tabId) === undefined) await rememberPageSecrets(tabId);
+      const evaluated = await evaluate(tabId, 'document.body ? document.body.innerText : ""', context.uniqueId);
+      const text = typeof evaluated.result === 'string' ? evaluated.result : '';
+      if (scrubKnown(tabId, collapse(text)).includes(target)) return;
     } catch (error) {
       if (!(error instanceof Error && /uniqueContextId not found|Cannot find context/i.test(error.message))) throw error;
     }
     await sleep(TEXT_POLL_MS);
   }
-  throw new Error(`Text ${JSON.stringify(wanted)} did not appear within ${MAX_FOR_TEXT_MS / 1_000} seconds`);
+  throw new Error(TEXT_DID_NOT_APPEAR);
 }
 
 async function evaluate(tabId: number, expression: string, uniqueContextId?: string): Promise<{ result?: unknown; exception?: string }> {

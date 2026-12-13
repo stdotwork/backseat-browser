@@ -202,7 +202,8 @@ For current behaviour, module paths and commands, see the [docs index](./README.
   `packages/extension/src/helper-command.ts`) chooses between the product command and a script that downloads
   the packed helper from a GitHub prerelease and runs the same `setup`. Plain `npx <tarball url>` was rejected for
   the test build because `npx` caches by address and would not fetch a refreshed file. Windows has its own
-  script, `scripts/install-test-build.ps1`, which does the same in PowerShell.
+  script, `scripts/install-test-build.ps1`, which does the same in PowerShell. A version tag fails the release
+  workflow's version check while the constant is not `'product'`, so a release cannot ship the test command.
 
 ## Permissions and trust model
 

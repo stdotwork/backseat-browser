@@ -128,7 +128,9 @@ owner's own (shared or not), is left alone.
 ## Prompts
 
 A prompt names its site and its tab's title, or, for a page being opened (which has no tab yet), the address it would
-load. That is what the side panel's card shows, and only the owner sees it there.
+load. That is what the side panel's card shows, and only the owner sees it there. The card cleans the title as it
+cleans an agent's name ([a session's name](#a-sessions-name); [side panel](08_side-panel.md#approval-cards)), because a
+site chooses it.
 
 The agent's side (the `browser.promptOpened` notice, which the daemon keeps and passes to the session's MCP server, and
 the question the agent's app asks; see [answers given in the agent's app](#answers-given-in-the-agents-app)) is told
@@ -145,7 +147,8 @@ less, from a notice built apart from the card (`promptNotice` in `permissions.ts
 The question in the agent's app then reads `Allow Backseat Browser to read https://bank.example? The Backseat Browser
 side panel names the tab. Allow covers this one request only.` for a tab the session may not read yet, and `Allow
 Backseat Browser to act on https://shop.example in tab “Cart”? Allow covers this one request only.` for one it may
-(`elicitationMessage` in `prompt-message.ts`). A prompt that is declined, times out or is withdrawn fails its request
+(`elicitationMessage` in `prompt-message.ts`; the title is cleaned as the card's is, with `plainName`, and cut to 80
+characters). A prompt that is declined, times out or is withdrawn fails its request
 with a line that names the origin only (`Permission declined for <origin>.`, `Permission for <origin> timed out and was
 declined.`). The daemon cuts a title to 300 characters (`parsePromptNotice`). `PROTOCOL_VERSION` was not raised: an
 older extension still sends the title and address the browser reports, and an older daemon or MCP server words an empty

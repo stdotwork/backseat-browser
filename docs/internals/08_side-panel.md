@@ -138,9 +138,15 @@ Code's anatomy: a line saying what is asked (who asks, the action and the site, 
 element, kept to three lines: its first part and "and more" when it is long, then its first step with a shorter name,
 and "act on" when even that is over 48 characters, so the site is never pushed off; or the command or path T3 asks
 about), then the address a prompt would load or T3's reason, then the tab it is about by its title in the curly quotes
-the action's names use, its own quote marks turned into `'` and its bidirectional and zero-width marks dropped
-(`in “<title>”` under an address, as for `goto`, `back`, `forward` and `reload`), then Decline, the primary answer
-(Allow once, or T3's Approve) and More, in T3's order on one row.
+the action's names use (`in “<title>”` under an address, as for `goto`, `back`, `forward` and `reload`). The site
+chooses the title, so the card cleans it exactly as it cleans an agent's name (`cleanName`, see
+[a session's name](./07_sessions-and-permissions.md#a-sessions-name)): one line, the bidirectional, zero-width and
+default-ignorable characters dropped (the Hangul fillers and U+2800, which draw as blank space, among them), every quote
+mark and look-alike of one turned into `'`, and runs of blanks made one. Unlike a name, the title is not cut to 32
+characters: the line holds one row and ends in `…`. The title line (with its `in`) is in a `<bdi>`, so right-to-left
+letters in a title cannot reorder the words next to it (`On another tab ·`). The request for a value (`fill` with
+`secret`) shows its tab the same way. A look-alike quote that is on none of the lists in `cleanName` is not caught. The last row is Decline, the primary
+answer (Allow once, or T3's Approve) and More, in T3's order.
 
 A browser prompt's ask line starts with who asks, and the agent chose that name
 ([a session's name](./07_sessions-and-permissions.md#a-sessions-name)). The card shows it cleaned and cut to 32

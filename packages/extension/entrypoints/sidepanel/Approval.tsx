@@ -221,7 +221,7 @@ export function ApprovalCard<D extends string>({ id, model, presentation, onDeci
           <div className="approval-where-row">
             <p className="approval-where approval-tab">
               {onGoToTab === undefined ? null : <span className="approval-elsewhere">{tab === undefined ? 'On another tab' : 'On another tab · '}</span>}
-              {tab}
+              {tab === undefined ? null : <bdi>{tab}</bdi>}
             </p>
             {onGoToTab === undefined ? null : (
               <button type="button" className="approval-goto" onClick={onGoToTab}>

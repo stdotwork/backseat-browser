@@ -1,4 +1,4 @@
-import { actStepsText, cleanActSummary, type PromptNotice } from '@backseat-browser/protocol';
+import { actStepsText, cleanActSummary, plainName, type PromptNotice } from '@backseat-browser/protocol';
 
 const MAX_TITLE_CHARS = 80;
 
@@ -27,7 +27,8 @@ const ACTIONS: Record<PromptNotice['tool'], string> = {
  */
 export function elicitationMessage(prompt: PromptNotice): string {
   const target = plainText(prompt.url ?? prompt.origin);
-  const title = prompt.tab === undefined ? undefined : plainText(prompt.tab.title);
+  // A tab's title is cleaned as the side panel's card cleans it (`plainName`: no blank fillers, no quote look-alikes).
+  const title = prompt.tab === undefined ? undefined : plainName(prompt.tab.title, MAX_TITLE_CHARS);
   const where = title === undefined || title === '' ? '' : ` in tab “${title}”`;
   const named = title === '' ? ' The Backseat Browser side panel names the tab.' : '';
   // An act names what it does (`click “Add to cart” on`), from the steps the server described, never the agent's text.

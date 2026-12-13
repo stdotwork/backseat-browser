@@ -4,7 +4,7 @@
  * (`ComposerPendingApprovalActions` in T3's web app): Decline and the primary answer on the row, every other answer
  * under More. A browser prompt's lasting choice is one of those others, so it is kept but never the dominant button.
  */
-import { actStepsText, AGENT_NAME_MAX, fieldWords, isolate, plainName, type ActStepSummary, type ToolSession } from '@backseat-browser/protocol';
+import { actStepsText, AGENT_NAME_MAX, cleanName, fieldWords, isolate, plainName, type ActStepSummary, type ToolSession } from '@backseat-browser/protocol';
 
 import type { PermissionDecision, PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
@@ -60,10 +60,11 @@ export interface ApprovalModel<D extends string = string> {
 
 const plain = (text: string): string => [...text].filter((character) => (character.codePointAt(0) ?? 0) >= 32).join('');
 /**
- * A tab's title as the card shows it, in the curly quotes the action's names use: the page chooses it, so its own quote
- * marks become ' and its bidirectional and zero-width marks are dropped, as `actStepsText` does for a name.
+ * A tab's title as the card shows it, in the curly quotes the action's names use: the page chooses it, so it is cleaned
+ * as an agent's name is (`cleanName`): one line, no hidden, blank-filler or reordering characters, and no quote mark of
+ * its own. It is not cut here: the card's line shows it on one row and ends it with an ellipsis.
  */
-const plainTitle = (text: string): string => plain(text.replace(/\p{Cf}/gu, '')).replace(/[\p{Pi}\p{Pf}"＂＇„‚〝〞〟❛❜❝❞❮❯「」『』﹁﹂﹃﹄]/gu, "'");
+const plainTitle = cleanName;
 
 const CLIENT_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', t3code: 'T3 Code' };
 

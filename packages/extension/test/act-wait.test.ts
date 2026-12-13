@@ -1,9 +1,10 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActStep, PageActionResult } from '@backseat-browser/protocol';
 
-import { actOnPage } from '../src/actions';
+import { actOnPage, TEXT_DID_NOT_APPEAR } from '../src/actions';
 import { documentEpoch, ensureAttached, initCdp } from '../src/cdp';
+import { rememberOwnerSecret, rememberSecrets } from '../src/secret-text';
 import type { StoredSession } from '../src/sessions';
 import { FakeBrowser } from './fake-browser';
 
@@ -156,5 +157,41 @@ describe('a wait for a time', () => {
     expect(result.failure).toBeUndefined();
     expect(result.dialog).toMatch(/waiting on a JavaScript alert: "Sure\?"/);
     expect(timeline).toEqual(['sleep 500', 'settle 0']);
+  });
+});
+
+describe('a wait for text', () => {
+  /** Each look at the clock moves it a second on, so a wait that never matches gives up after ten looks, not ten seconds. */
+  function fastClock(): void {
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1_000));
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('matches the page\'s text as a read shows it, so a secret the tab holds, text around it or part of it never matches', async () => {
+    browser.tabs.get(tabId)!.text = 'Your code is\nhunter2-secret today. Account owner-pass-77 Done';
+    rememberSecrets(tabId, ['hunter2-secret']);
+    await rememberOwnerSecret('owner-pass-77');
+    fastClock();
+    for (const guess of ['hunter2-secret', 'HUNTER2-SECRET', 'is hunter2-secret today', 'hunter2', 'is hunter', 'ter2-sec', 'owner-pass-77', 'Account owner-pass', 'pass-77 Done']) {
+      const result = await run([{ wait: { for: guess } }]);
+      expect(result.failure, guess).toEqual({ step: 1, action: 'wait', error: TEXT_DID_NOT_APPEAR });
+    }
+    // The text around the values still matches, across the line break the read collapses.
+    expect((await run([{ wait: { for: 'Done' } }])).failure).toBeUndefined();
+    expect((await run([{ wait: { for: 'Your code is <redacted> today' } }])).failure).toBeUndefined();
+  });
+
+  it('fails with one fixed line that names no text, the same for a secret and for text that is not there', async () => {
+    browser.tabs.get(tabId)!.text = 'Signed in as hunter2-secret';
+    rememberSecrets(tabId, ['hunter2-secret']);
+    fastClock();
+    const secret = await run([{ wait: { for: 'hunter2-secret' } }]);
+    const absent = await run([{ wait: { for: 'Nowhere on the page' } }]);
+    expect(secret.failure?.error).toBe('The text did not appear within 10 seconds.');
+    expect(absent.failure?.error).toBe(secret.failure?.error);
   });
 });
