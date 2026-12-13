@@ -180,6 +180,11 @@ describe('what the thread is asked', () => {
     expect(message.length).toBeLessThan(220);
   });
 
+  it('cleans a title as the side panel\'s card does: no blank fillers, no look-alike closing quotes', () => {
+    expect(elicitationMessage(prompt('x', { tab: { id: 1, title: '\u3164\u3164Sign in\u3164' } }))).toContain('in tab “Sign in”?');
+    expect(elicitationMessage(prompt('x', { tab: { id: 1, title: 'Shop\u2033 on bank.example' } }))).toContain("in tab “Shop' on bank.example”?");
+  });
+
   it('names only the site for a tab sent with no title, and sends the owner to the side panel for the tab', () => {
     // The extension sends '' for a tab the session may not read yet, as `tabs list` shows it; the panel's card has the title.
     const expected = 'Allow Backseat Browser to read https://example.com? The Backseat Browser side panel names the tab. Allow covers this one request only.';
