@@ -72,8 +72,9 @@ panel): its group is created collapsed with its first tab, one chip in the owner
 never collapses it again, so a group the owner expanded stays open.
 
 A session taken for self-started whose claim arrives after its first tab (a panel-launched T3 agent that opened a tab
-before claiming, or a thread that could not be proven, off Linux) has its group expanded once, when it redeems the
-code or when the panel binds the code to its proven thread (`expandStartedCollapsedGroup`). Only a group Backseat
+before claiming, or, where no thread can be proven, as on Windows, a panel-launched thread's agent until the owner
+confirms it is the thread) has its group expanded once, when it redeems the code or when the panel binds the code to its
+proven thread (`expandStartedCollapsedGroup`). Only a group Backseat
 Browser created collapsed is expanded that way; the owner's own groups are never collapsed or expanded.
 
 The tabs open in the background either way, and act, screenshots and scrolling work in a collapsed group's tab as in
@@ -167,8 +168,11 @@ same way (`parsePromptNotice`), so the question in the agent's thread names the 
 A prompt can time out (60 seconds by default, `permissionTimeoutMs` in `chrome.storage.local`, `runtime.ts`) or be
 declined, and one session may have at most three waiting prompts.
 
-The daemon gives a browser request 30 seconds of its own, 300 for `page.act` (`REQUEST_TIMEOUT_MS` in
-`browser-link.ts`), and does not count the time one of its prompts waits: the extension names the request in its
+The daemon gives a browser request 30 seconds of its own, 300 for `page.act` and `session.claim` (`REQUEST_TIMEOUT_MS`
+in `browser-link.ts`): those two can wait on a card the daemon is not told about, a
+[request for a value](./06_secrets-and-redaction.md#the-card) and the question whether a session is a T3 thread
+([a T3 thread's code](./10_direct-runs-and-claims.md#a-t3-threads-code)). It does not count the time one of its prompts
+waits: the extension names the request in its
 `browser.promptOpened` notice, and the request's own time starts again when its last prompt closes. No request
 waits more than 300 seconds in all, prompts included (`MAX_REQUEST_MS`), which is under the MCP server's 310
 (`TOOL_TIMEOUT_MS` in `client.ts`), so the daemon's error comes first.
@@ -204,7 +208,9 @@ it was hidden. A thread's T3 approval is in the same lock list as the browser pr
 answered above it locks it too.
 
 A permission prompt shows as a card in the side panel and, when the agent's client supports MCP form elicitation, in
-the thread the agent runs in. The first answer counts and closes the other. An accepted question allows that one
+the thread the agent runs in. The question whether a session is a T3 thread is not a permission prompt: only the side
+panel shows and answers it, whatever the setting below says
+([a T3 thread's code](./10_direct-runs-and-claims.md#a-t3-threads-code)). The first answer counts and closes the other. An accepted question allows that one
 request; site-wide grants are made only in the side panel. `claude -p` and `codex exec` cancel these questions, so a
 direct run asks in the side panel only.
 
@@ -235,8 +241,9 @@ T3 Code's Full access can answer a prompt instead of the owner; see [Full access
 
 ### Notifications for a prompt that waits
 
-A permission prompt or a [request for a value](./06_secrets-and-redaction.md#the-card) that starts waiting while the
-owner cannot see a side panel shows one system notification (`chrome.notifications`, `src/prompt-notify.ts`). The
+A permission prompt, a [request for a value](./06_secrets-and-redaction.md#the-card) or a question whether a session is
+a [T3 thread](./10_direct-runs-and-claims.md#a-t3-threads-code) that starts waiting while the owner cannot see a side
+panel shows one system notification (`chrome.notifications`, `src/prompt-notify.ts`). The
 owner counts as seeing a panel when a browser window has the focus (`chrome.windows.getLastFocused`) and a side panel
 (`chrome.runtime.getContexts`, type `SIDE_PANEL`) is open on that window's front tab; every panel shows every waiting
 prompt, so the window the prompt is about does not matter. When the browser cannot say, the owner counts as not
@@ -257,7 +264,10 @@ reads `“Claude Code wants to read bank.…” wants to read`, with the title s
 mirror them to a phone), and an address can carry a token in its query and a title a mail subject. The agent is named by
 its MCP client (`clientName`); unlike the card, it is never a T3 thread's title, which only the panel knows. A request
 for a value names the field and the site; the value does not exist until the owner types it in the panel, and never
-reaches a notification.
+reaches a notification. A question whether a session is a T3 thread has no site and no tab: its title is
+`Which T3 thread? — Backseat Browser` and its text names the session as the card does, by its client's name and short id,
+`“Bob” (session b0b0b0b0) presented a T3 thread's claim code` (`threadConfirmText`). Clicking it brings forward the front tab of the window last used, as for a
+page being opened.
 
 It is cleared when its prompt ends, however it ends (answered, declined, timed out, withdrawn, its session ended), when
 a panel comes on screen (`panel.seen`, sent when a panel opens and each time it is shown again), when the owner turns

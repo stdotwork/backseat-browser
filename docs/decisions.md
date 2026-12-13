@@ -440,7 +440,14 @@ For current behaviour, module paths and commands, see the [docs index](./README.
     `{"claim": "<code>"}` (hidden in the panel). Passing the code in the message was chosen over
     matching sessions by environment variables because T3 starts MCP servers from its own config
     with no cross-provider env-var hook. The code works once and expires after 10 minutes, so the
-    copy left in T3's transcript cannot share tabs again.
+    copy left in T3's transcript cannot share tabs again. Because another agent may read that transcript before the
+    thread uses the code, the code is also tied to the thread it was sent to: on Linux and macOS only a session the
+    daemon proved runs in that thread can redeem it. On Windows, where no thread can be proven, the owner confirms
+    once, in the side panel only, whether the session presenting the code is that thread: Yes binds the session to the
+    thread for its life (the tabs with their origins approved, and the thread's Full access), No refuses it and keeps
+    the code for the thread. This was chosen over sharing the tabs unapproved with whichever session redeems first,
+    which left panel-started threads on Windows without Full access, and over refusing the code there. The cost is that
+    the owner can say Yes to a session that read the code first; the card names that session's own client.
 - **The read-only OAuth sign-in to T3 `/mcp` is removed.** It existed to list projects and models before the panel had
   its own T3 session, and it was about a tenth of the helper's bundle. The daemon deletes the token an older version
   left. T3 provides no client self-revoke, so that grant stays in T3's Settings → Sharing & access until it expires,

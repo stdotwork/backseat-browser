@@ -107,11 +107,15 @@ since its own shell names the real one, and a direct run from the panel never co
   start time, and `/bin/ps eww -o command=` (stripping the command line from `ps ww -o command=`) for each process's
   environment; fails closed if any process's environment cannot be read.
 - **Windows**: Windows does not expose another process's environment block without native memory reading
-  (`ReadProcessMemory` on the target's PEB), so `t3ThreadOfPeer` fails closed and returns no proven thread. Panel-started
-  T3 threads still bind their claim directly to `threadId`, so Full access works for panel-started threads on Windows
-  (via `t3.pair` and `t3.threadMode`), while unlinked T3 threads started outside the panel fall back to normal prompts.
+  (`ReadProcessMemory` on the target's PEB), so `t3ThreadOfPeer` fails closed and returns no proven thread. Instead,
+  when a session presents a T3 thread's claim code, the owner confirms once in the side panel whether it is that
+  thread; a Yes binds the session to the thread for its life, and the thread then counts for it as a proven one does
+  (`sessionThread`; [a T3 thread's code](./10_direct-runs-and-claims.md#a-t3-threads-code)). So on Windows Full access
+  answers prompts for a thread the panel started, once the owner confirmed its session, and a T3 thread started outside
+  the panel, which has no claim code, gets the normal prompts.
 
-Anything else, and any platform outside Linux and macOS for unlinked threads, means no proven thread and normal prompts.
+Anything else, and any platform other than Linux and macOS, means no proven thread and normal prompts, unless the owner
+confirmed the session as above.
 
 This widens what Full access reaches. A process in a T3 terminal also carries that thread's id, so an agent the owner
 starts there counts as that thread. The check stops a mislabelled command, not a program running as the owner that
@@ -125,7 +129,12 @@ When a request needs a prompt, the extension asks the daemon, which runs
 to; that works with the side panel closed. If each of them reports `full-access`, the request goes through with no
 card, writes no site setting and is listed in `autoAllowed`.
 
-A session holding a direct run's grant never counts, and a claim not bound yet counts only alongside a proven thread.
+A session with no proven thread never counts, whatever claims it holds: a claim names the thread its code was sent
+to, not the session that presented it. Where no thread can be proven, a thread the owner confirmed for the session in
+the side panel takes the proven thread's place, and only one session at a time is confirmed per thread. A session holding a direct run's grant never counts either, and a claim not
+bound yet adds no thread. A claim of a thread started through the daemon's older CLI route adds the thread its code was
+sent to: its grant's conversation is the daemon's own id, and the thread is stored beside it (`threadOf` in
+`claims.ts`).
 
 A yes counts for two seconds on a monotonic clock from when its read started, and a request is allowed only at a
 moment when every thread the session holds has such a yes; a thread that lapsed while another answered is read again.
@@ -141,6 +150,7 @@ command after 30 seconds, so a hung T3 can hold about seven of them per thread w
 
 A pass from Full access records no origin approval, so reads, screenshots and the title in `tabs` follow the live mode
 too, and the tab shows `[needs approval]` again once the thread leaves it. An Allow once still records its approval
-for the tab. No proven thread and no bound claim, a direct run's claim, another mode, a stopped T3 or no answer within
-five seconds all mean a normal prompt. Every other check still runs. Withdrawing a claim no thread was bound to also
-takes back the tabs an agent got through it.
+for the tab. No proven or confirmed thread, a direct run's claim, another mode, a stopped T3 or no answer within five
+seconds all mean a normal prompt. Every other check still runs. Withdrawing a claim no thread was bound to also takes
+back the tabs an agent got through it (only a direct run's session can hold such a claim: a T3 thread's code is
+redeemed only once it is tied to its thread).

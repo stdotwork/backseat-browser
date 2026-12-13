@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { PermissionPrompt, StoredSitePermission } from '../../../src/permissions';
 import type { SecretRequest } from '../../../src/secret-fill';
+import type { ThreadConfirm } from '../../../src/thread-confirm';
 import type { PickState } from '../../../src/element-pick';
 import type { PanelTab, TabThread } from '../../../src/panel';
 import type { StoredSession } from '../../../src/sessions';
@@ -55,6 +56,8 @@ export interface LiveState {
   prompts: PermissionPrompt[];
   /** Values an agent asked the owner to enter (`fill` with `secret`). */
   secrets: SecretRequest[];
+  /** Sessions waiting for the owner to say whether each is the T3 thread whose code it presented. */
+  confirms: ThreadConfirm[];
   sites: StoredSitePermission[];
   sessions: StoredSession[];
   autoAllowed: AutoAllowed[];
@@ -69,7 +72,7 @@ export interface LiveState {
   changes: number;
 }
 
-let live: LiveState = { loaded: false, helper: { connected: false }, prompts: [], secrets: [], sites: [], sessions: [], autoAllowed: [], conversations: [], currentTabHeld: false, ownerUsing: [], pick: 'idle', changes: 0 };
+let live: LiveState = { loaded: false, helper: { connected: false }, prompts: [], secrets: [], confirms: [], sites: [], sessions: [], autoAllowed: [], conversations: [], currentTabHeld: false, ownerUsing: [], pick: 'idle', changes: 0 };
 const listeners = new Set<() => void>();
 
 const same = (left: unknown, right: unknown): boolean => left === right || JSON.stringify(left) === JSON.stringify(right);
@@ -93,6 +96,7 @@ interface PanelStateReply {
   currentTab?: PanelTab;
   pending: PermissionPrompt[];
   secrets?: SecretRequest[];
+  confirms?: ThreadConfirm[];
   sites: StoredSitePermission[];
   sessions?: StoredSession[];
   autoAllowed?: AutoAllowed[];
@@ -118,7 +122,7 @@ async function refreshPanelState(): Promise<void> {
       type: 'panel.state',
       ...(fixedTabId === undefined ? {} : { tabId: fixedTabId }),
     });
-    const next: Partial<LiveState> = { ...ownerUseOf(state), prompts: state.pending, secrets: state.secrets ?? [], sites: state.sites, sessions: state.sessions ?? [], autoAllowed: state.autoAllowed ?? [], tabLoaded: true };
+    const next: Partial<LiveState> = { ...ownerUseOf(state), prompts: state.pending, secrets: state.secrets ?? [], confirms: state.confirms ?? [], sites: state.sites, sessions: state.sessions ?? [], autoAllowed: state.autoAllowed ?? [], tabLoaded: true };
     if (state.currentTab !== undefined) next.currentTab = state.currentTab;
     if (state.tabThread !== undefined) next.tabThread = state.tabThread;
     merge(next);
@@ -348,7 +352,7 @@ export async function refreshRunsNow(): Promise<void> {
 }
 
 export function applyHeadlessState(state: PanelStateReply & { helper?: HelperState; setup?: SetupState | null }): void {
-  const next: Partial<LiveState> = { ...ownerUseOf(state), prompts: state.pending, secrets: state.secrets ?? [], sites: state.sites, sessions: state.sessions ?? [], autoAllowed: state.autoAllowed ?? [], loaded: true, tabLoaded: true };
+  const next: Partial<LiveState> = { ...ownerUseOf(state), prompts: state.pending, secrets: state.secrets ?? [], confirms: state.confirms ?? [], sites: state.sites, sessions: state.sessions ?? [], autoAllowed: state.autoAllowed ?? [], loaded: true, tabLoaded: true };
   if (state.currentTab !== undefined) next.currentTab = state.currentTab;
   // The harness reads this state from a worker that is linked to the helper, so the helper counts as connected unless the
   // state says otherwise (as it does to draw the setup card).

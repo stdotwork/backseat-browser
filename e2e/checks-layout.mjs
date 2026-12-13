@@ -134,6 +134,8 @@ async function measure(page) {
       result.approvals.push({
         kind: card.classList.contains('inline') ? 'inline' : 'dock',
         // A request for a value only the owner enters: its masked input's height and how far it runs past the card.
+        // A question whether a session is a T3 thread: No and Yes, and no More.
+        confirm: card.closest('[data-confirm-id]') !== null,
         secret: inputBox === null ? null : { height: Math.round(inputBox.height * 10) / 10, overflow: Math.max(inputBox.right - (box.right - Number.parseFloat(getComputedStyle(card).paddingRight)), (box.left + Number.parseFloat(getComputedStyle(card).paddingLeft)) - inputBox.left) },
         height: ink === null ? 0 : Math.round((ink.bottom - ink.top) * 10) / 10,
         buttons: buttons.length,
@@ -269,7 +271,8 @@ function problems(screen, found) {
   for (const [index, card] of found.approvals.entries()) {
     const where = `${screen}: ${card.kind} approval card ${index + 1}`;
     if (card.height > CARD_MAX) out.push(`${where}: ${fixed(card.height)} px tall, over ${CARD_MAX}`);
-    if (card.secret === null && card.buttons !== 3) out.push(`${where}: ${card.buttons} answer buttons, expected Decline, the primary answer and More`);
+    if (card.secret === null && !card.confirm && card.buttons !== 3) out.push(`${where}: ${card.buttons} answer buttons, expected Decline, the primary answer and More`);
+    if (card.confirm && card.buttons !== 2) out.push(`${where}: ${card.buttons} answer buttons, expected No and Yes`);
     if (card.secret !== null && card.buttons !== 2) out.push(`${where}: ${card.buttons} answer buttons, expected Decline and Fill`);
     if (card.secret !== null && Math.abs(card.secret.height - ANSWER_HEIGHT) > TOLERANCE) out.push(`${where}: its masked input is ${card.secret.height} px tall, not ${ANSWER_HEIGHT}`);
     if (card.secret !== null && card.secret.overflow > 0.5) out.push(`${where}: its masked input runs ${fixed(card.secret.overflow)} px past the card`);
@@ -714,7 +717,7 @@ async function checkScreen(page, screen, shotsDir, bars, expect, headings, codeC
 async function checkPromptOverlay(page, shotsDir) {
   const failures = [];
   let measured = 0;
-  for (const scenario of ['prompts', 'secrets']) {
+  for (const scenario of ['prompts', 'secrets', 'confirms']) {
     const found = await checkOverlayScenario(page, shotsDir, scenario);
     failures.push(...found.failures);
     measured += found.measured;
@@ -817,7 +820,9 @@ export async function checkNamedCards(page, shotsDir) {
 
 /**
  * One set of cards on the new-thread screen: `prompts`, the three browser prompts below; `secrets`, two requests for a
- * value only the owner enters, one on this tab with a long field name and one on another tab.
+ * value only the owner enters, one on this tab with a long field name and one on another tab; `confirms`, two questions
+ * whether a session is a T3 thread, one from a well-known client and one whose name holds a right-to-left override, each
+ * of a thread the panel does not know, so its id stands in for the title.
  */
 async function checkOverlayScenario(page, shotsDir, scenario) {
   const failures = [];
@@ -844,12 +849,19 @@ async function checkOverlayScenario(page, shotsDir, scenario) {
     { id: 'layout-secret', origin: 'https://accounts.example-bank.test', session, tab, field: { role: 'textbox', name: 'One-time code from your authenticator app' } },
     { id: 'layout-secret-other', origin: 'http://127.0.0.1:41889', session, tab: { id: 4343, title: 'Checkout' }, field: { role: 'textbox', name: 'Password' } },
   ];
-  const cards = scenario === 'secrets' ? secrets : pending;
+  const confirms = [
+    { id: 'layout-confirm', session: { id: '1e2fb543-0c1d-4e5f-8a9b-0123456789ab', name: 'claude-code · 1e2fb543' }, threadId: 'thread-layout' },
+    { id: 'layout-confirm-named', session: { id: '2b3c4d5e-0000-4000-8000-000000000000', name: '\u202Eelpmaxe.knab · 2b3c4d5e' }, threadId: 'thread-other' },
+  ];
+  // Never the panel's mapping on this card: a client that sends `claude-code` is named as it is, with its short id.
+  const confirmSays = ['Is “claude-code” (session 1e2fb543) the T3 thread thread-layout?', 'Is “elpmaxe.knab” (session 2b3c4d5e) the T3 thread thread-other?'];
+  const cards = scenario === 'secrets' ? secrets : scenario === 'confirms' ? confirms : pending;
   const show = async (shown) =>
     await page.evaluate((next) => globalThis.__backseatBrowserRenderPanelState(next), {
       currentTab: { id: 4242, title: tab.title, url: 'http://127.0.0.1:41889/' },
-      pending: scenario === 'secrets' ? [] : shown,
+      pending: scenario === 'prompts' ? shown : [],
       secrets: scenario === 'secrets' ? shown : [],
+      confirms: scenario === 'confirms' ? shown : [],
       sites: [],
     });
   const place = async () =>
@@ -883,6 +895,11 @@ async function checkOverlayScenario(page, shotsDir, scenario) {
       const found = await measure(page);
       if (found.approvals.length !== cards.length) failures.push(`${where}: ${found.approvals.length} cards drawn, expected ${cards.length}`);
       if (scenario === 'secrets' && found.approvals.some((card) => card.secret === null)) failures.push(`${where}: a card asking for a value has no masked input`);
+      if (scenario === 'confirms') {
+        const asks = await page.locator('.prompt-list .approval-ask').allTextContents();
+        if (JSON.stringify(asks) !== JSON.stringify(confirmSays)) failures.push(`${where}: the questions read ${JSON.stringify(asks)}, expected ${JSON.stringify(confirmSays)}`);
+        if ((await page.locator('.prompt-list .approval-who bdi').count()) !== confirms.length) failures.push(`${where}: a client's name is not in its own <bdi>`);
+      }
       measured += found.approvals.length;
       failures.push(...problems(where, { ...found, bars: [], composer: null, hero: null }));
       for (const [index, card] of found.approvals.entries()) if (card.askHidden > 1) failures.push(`${where}: card ${index + 1} hides ${card.askHidden} px of its ask line, the site among it`);
@@ -891,7 +908,7 @@ async function checkOverlayScenario(page, shotsDir, scenario) {
       const menus = await moreMenuProblems(page, where);
       failures.push(...menus.out);
       measured += menus.count;
-      const wanted = scenario === 'secrets' ? 0 : cards.length;
+      const wanted = scenario === 'prompts' ? cards.length : 0;
       if (menus.count !== wanted) failures.push(`${where}: ${menus.count} More menus opened, expected ${wanted}`);
     }
   }

@@ -28,6 +28,7 @@ import {
   hasApprovedOrigin,
   sessionColor,
   sessionForPopup,
+  sessionThread,
   tabInfo,
   usableSessionTabs,
   type SessionStore,
@@ -496,7 +497,7 @@ export async function attachToSessionGroup(
       created = true;
     }
     // Asked inside the serialized step, so a claim that arrives meanwhile is seen here or expands the group after.
-    const fromPanel = await claims.startedFromPanel(stored.id, stored.t3ThreadId);
+    const fromPanel = await claims.startedFromPanel(stored.id, sessionThread(stored));
     const details: chrome.tabGroups.UpdateProperties = { title: groupTitle(session.name), color: sessionColor(session.id) };
     if (created) {
       await store.rememberGroup(session.id, groupId, !fromPanel);

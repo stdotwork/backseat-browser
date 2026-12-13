@@ -6,8 +6,9 @@ import { askDaemon, sendPromptNotice } from './daemon-link';
 import { ChromeSitePermissionStore, PermissionPrompts } from './permissions';
 import { syncWaitingNotifications } from './prompt-notify';
 import { SecretRequests } from './secret-fill';
-import { SessionStore } from './sessions';
+import { sessionThread, SessionStore } from './sessions';
 import { t3FullAccess } from './t3-full-access';
+import { ThreadConfirms } from './thread-confirm';
 
 export const sessionStore = new SessionStore();
 export const siteStore = new ChromeSitePermissionStore();
@@ -22,15 +23,21 @@ const permissionTimeout = async (): Promise<number> => {
 };
 
 const promptsChanged = (): void => {
-  void updatePermissionBadge(permissionPrompts.list().length + secretRequests.list().length).catch(() => undefined);
+  void updatePermissionBadge(permissionPrompts.list().length + secretRequests.list().length + threadConfirms.list().length).catch(() => undefined);
   // The owner may not be looking at a panel: a new prompt gets a system notification, one that ended loses its own.
-  void syncWaitingNotifications(permissionPrompts.list(), secretRequests.list());
+  void syncWaitingNotifications(permissionPrompts.list(), secretRequests.list(), undefined, threadConfirms.list());
   // Open panels show a new prompt at once instead of on their next poll. No receiver is normal, so its error is ignored.
   void Promise.resolve(chrome.runtime?.sendMessage?.({ type: 'panel.changed' })).catch(() => undefined);
 };
 
 /** Values only the owner enters (`fill` with `secret`): they wait as prompts do, and never go to the daemon. */
 export const secretRequests = new SecretRequests({ timeoutMs: permissionTimeout, onChange: promptsChanged });
+
+/**
+ * Where no T3 thread can be proven, whether a session is the thread whose code it presented: the owner answers in the
+ * side panel only. Never sent to the daemon, so no agent's chat is asked, whatever `prompts.answerInChat` says.
+ */
+export const threadConfirms = new ThreadConfirms({ timeoutMs: permissionTimeout, onChange: promptsChanged });
 
 export const permissionPrompts = new PermissionPrompts(siteStore, {
   timeoutMs: permissionTimeout,
@@ -50,7 +57,7 @@ export const permissionPrompts = new PermissionPrompts(siteStore, {
     }),
   onClose: (promptId) => sendPromptNotice({ type: 'browser.promptClosed', protocolVersion: PROTOCOL_VERSION, promptId }),
   fullAccess: t3FullAccess(
-    async (sessionId) => await claimStore.t3ThreadsOf(sessionId, (await sessionStore.get(sessionId))?.t3ThreadId),
+    async (sessionId) => await claimStore.t3ThreadsOf(sessionId, sessionThread(await sessionStore.get(sessionId))),
     async (threadId) => (await askDaemon('t3.threadMode', { threadId })).runtimeMode,
   ),
 });

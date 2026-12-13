@@ -196,6 +196,7 @@ export function ApprovalCard<D extends string>({ id, model, presentation, onDeci
       <ShieldAlert size={ICON.sm} className="approval-icon" aria-hidden="true" />
       <div className="approval-main">
         <p className={ask.who === undefined ? 'approval-ask' : 'approval-ask named'} id={askId}>
+          {ask.lead === undefined ? null : `${ask.lead} `}
           {ask.who === undefined ? null : (
             <>
               <strong className="approval-who">
@@ -203,7 +204,17 @@ export function ApprovalCard<D extends string>({ id, model, presentation, onDeci
               </strong>{' '}
             </>
           )}
-          {ask.verb} {ask.mono ? <code className="approval-subject">{ask.subject}</code> : <span className="approval-subject">{ask.subject}</span>}
+          {ask.verb}{' '}
+          {ask.mono ? (
+            <code className="approval-subject">{ask.subject}</code>
+          ) : ask.quoted === true ? (
+            <span className="approval-subject">
+              “<bdi>{ask.subject}</bdi>”
+            </span>
+          ) : (
+            <span className="approval-subject">{ask.subject}</span>
+          )}
+          {ask.end}
         </p>
         {detail === undefined ? null : <p className={detail.mono ? 'approval-where mono' : 'approval-where'}>{detail.text}</p>}
         {tab === undefined && onGoToTab === undefined ? null : (

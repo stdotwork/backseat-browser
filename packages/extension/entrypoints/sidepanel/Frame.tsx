@@ -42,9 +42,17 @@ export function directProviderName(via: string | undefined): string {
 export const askerName =
   (live: LiveState, state: T3State) =>
   (session: ToolSession): Exclude<Asker, string> => {
-    const threadId = live.sessions.find((entry) => entry.id === session.id)?.t3ThreadId;
+    const entry = live.sessions.find((candidate) => candidate.id === session.id);
+    // The thread the daemon proved, or, where none can be proven, the one the owner confirmed.
+    const threadId = entry?.t3ThreadId ?? entry?.confirmedT3Thread;
     return askerOf(session.name, state.threads.find((thread) => thread.id === threadId)?.title);
   };
+
+/** A T3 thread's title as the panel knows it, for the question whether a session is that thread. */
+export const threadTitleOf =
+  (state: T3State) =>
+  (threadId: string): string | undefined =>
+    state.threads.find((thread) => thread.id === threadId)?.title;
 
 /** The direct Claude Code and Codex runs; a run through T3 is listed as its T3 thread. */
 export const directRuns = (live: LiveState): DirectRun[] =>
@@ -72,10 +80,13 @@ export function useWakeClock(state: T3State): number {
   return now;
 }
 
-/** Whether any thread waits on the owner's approval or answer, or a browser prompt or secret request is pending. */
+/**
+ * Whether any thread waits on the owner's approval or answer, or a browser prompt, a secret request or a question whether
+ * a session is a T3 thread is pending.
+ */
 export function useNeedsOwner(live: LiveState, state: T3State): boolean {
   const now = useWakeClock(state);
-  return live.prompts.length > 0 || live.secrets.length > 0 || needsOwner(threadSections(state.threads, directRuns(live), now));
+  return live.prompts.length > 0 || live.secrets.length > 0 || live.confirms.length > 0 || needsOwner(threadSections(state.threads, directRuns(live), now));
 }
 
 /** The button that opens the thread list, T3's sidebar toggle, with the dot that says a session or a thread needs a look. */

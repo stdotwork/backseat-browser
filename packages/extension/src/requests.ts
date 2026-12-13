@@ -13,7 +13,7 @@ import { summaryForSteps } from '@backseat-browser/protocol';
 import { actOnPage } from './actions';
 import { assertStillWanted, RequestCancelledError } from './cancel';
 import { CHAT_ANSWERS_OFF, chatAnswersAllowed } from './chat-answers';
-import { claimTabs } from './claims';
+import { claimTabs, type ConfirmThread } from './claims';
 import { ensureAttached, setRecoveryOrigin } from './cdp';
 import { evaluatePage } from './evaluate';
 import { openedMark, openedSince, type OpenedTab } from './opened-tabs';
@@ -28,7 +28,7 @@ import {
   type PromptRequester,
   type PromptTab,
 } from './permissions';
-import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore } from './runtime';
+import { claimStore, permissionPrompts, secretRequests, sessionStore, siteStore, threadConfirms } from './runtime';
 import { captureViewport } from './screenshot';
 import { pageTextLength, settleSnapshot, sleep, type SettleSnapshot } from './settle';
 import { ownerSecretsLoaded, scrubKnown, scrubReported } from './secret-text';
@@ -93,6 +93,7 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
   if (request.method === 'session.unregister') {
     permissionPrompts.cancelSession(request.session.id);
     secretRequests.cancelSession(request.session.id);
+    threadConfirms.cancelSession(request.session.id);
     await sessionStore.unregister(request.session.id);
     return { unregistered: true } satisfies BrowserMethods['session.unregister']['result'];
   }
@@ -101,7 +102,12 @@ export async function handleRequest(request: BrowserRequestMessage, signal?: Abo
   assertStillWanted(signal);
   switch (request.method) {
     case 'session.claim': {
-      const shared = await claimTabs(claimStore, sessionStore, session.id, request.params.code, request.params.route);
+      // Where no thread can be proven, the owner says in the side panel whether this session is the code's thread.
+      const confirm: ConfirmThread = {
+        timeoutMs: async () => await threadConfirms.timeout(),
+        ask: async (threadId, gone) => await threadConfirms.ask(session, threadId, requester, gone),
+      };
+      const shared = await claimTabs(claimStore, sessionStore, session.id, request.params.code, request.params.route, confirm);
       // A session whose claim arrives after its first tab was taken for self-started: its group opens now.
       await expandStartedCollapsedGroup(session.id, sessionStore).catch(() => undefined);
       return { shared } satisfies BrowserMethods['session.claim']['result'];

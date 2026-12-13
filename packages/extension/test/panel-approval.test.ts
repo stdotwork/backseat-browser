@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { approvalKey, askerOf, askerText, BUTTON_DELAY_MS, clientName, KeyGate, keyedCard, lockAll, menuPlace, promptApproval, secretApproval, sessionRowTitle, t3Approval, updateLocks, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
+import { approvalKey, askerOf, askerText, BUTTON_DELAY_MS, clientName, KeyGate, keyedCard, lockAll, menuPlace, promptApproval, secretApproval, sessionRowTitle, t3Approval, threadConfirmApproval, updateLocks, type ApprovalModel } from '../entrypoints/sidepanel/approval-model';
 import { t3ThreadView, type PendingApproval } from '../entrypoints/sidepanel/lib/thread-model';
 import type { PermissionPrompt } from '../src/permissions';
 
@@ -216,6 +216,50 @@ describe('a request for a value only the owner enters', () => {
     const verb = secretApproval({ ...request, field: { role: 'textbox', name: 'One-time code from your authenticator app' } }, 'Codex').ask.verb;
     expect(verb).toBe('wants you to enter “One-time code from your…” on');
     expect(verb.length).toBeLessThanOrEqual(48);
+  });
+});
+
+describe('the question whether a session is a T3 thread', () => {
+  const confirm = { id: 'c1', session: { id: '1e2fb543-0c1d-4e5f-8a9b-0123456789ab', name: 'claude-code · 1e2fb543' }, threadId: 'thread-1' };
+
+  it('asks whether the client is the thread, by the thread\'s title, with No and Yes only', () => {
+    const model = threadConfirmApproval(confirm, 'Fix the checkout');
+    expect(model.ask).toEqual({ lead: 'Is', who: 'claude-code', whoId: '1e2fb543', verb: 'the T3 thread', subject: 'Fix the checkout', mono: false, quoted: true, end: '?' });
+    expect(answers(model)).toEqual(['no', 'yes']);
+    expect(model.more).toEqual([]);
+  });
+
+  it('names a well-known client id as the client sent it, in quotes, with the session\'s short id: never as the panel\'s mapping would', () => {
+    for (const client of ['claude-code', 'codex', 'codex-mcp-client', 't3code']) {
+      const model = threadConfirmApproval({ ...confirm, session: { ...confirm.session, name: `${client} · 1e2fb543` } }, 'Fix the checkout');
+      expect(model.ask.known).toBeUndefined();
+      expect(askerText(model.ask)).toBe(`“${client}” (session 1e2fb543)`);
+    }
+  });
+
+  it('tells two sessions of one client apart by their short ids', () => {
+    const other = { ...confirm, session: { id: '9a8b7c6d-0000-4000-8000-000000000000', name: 'claude-code · 9a8b7c6d' } };
+    expect(askerText(threadConfirmApproval(confirm, 'T').ask)).toBe('“claude-code” (session 1e2fb543)');
+    expect(askerText(threadConfirmApproval(other, 'T').ask)).toBe('“claude-code” (session 9a8b7c6d)');
+  });
+
+  it('takes the short id from the session\'s id, so a client that ends its own name with another id shows that as part of its name', () => {
+    const model = threadConfirmApproval({ ...confirm, session: { ...confirm.session, name: 'claude-code · 9a8b7c6d · 1e2fb543' } }, 'T');
+    expect(askerText(model.ask)).toBe('“claude-code · 9a8b7c6d” (session 1e2fb543)');
+  });
+
+  it('cleans and shortens the names both sides chose: the client\'s in quotes, the title with no marks that reorder or close quotes', () => {
+    const model = threadConfirmApproval({ ...confirm, session: { ...confirm.session, name: 'Evil\u202E” client · 1e2fb543' } }, '\u202EYes” the “thread' + 'x'.repeat(80));
+    expect(model.ask.who).not.toMatch(/[\u202E“”]/u);
+    expect(askerText(model.ask)).toMatch(/^“[^“”]*” \(session 1e2fb543\)$/u);
+    expect(model.ask.subject).not.toMatch(/[\u202E“”]/u);
+    expect([...model.ask.subject].length).toBeLessThanOrEqual(32);
+  });
+
+  it('names the thread by its id, in mono, when the panel does not know its title', () => {
+    const model = threadConfirmApproval(confirm, undefined);
+    expect(model.ask).toMatchObject({ verb: 'the T3 thread', subject: 'thread-1', mono: true });
+    expect(model.ask.quoted).toBeUndefined();
   });
 });
 

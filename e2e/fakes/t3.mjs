@@ -1,10 +1,9 @@
 // A fake `t3` with the `thread start|send|show|list --json` behaviour Backseat Browser relies on. `t3-mode` in the fake
 // folder says whether the "server" is running. A started thread gets a long-lived agent process (t3-agent.mjs),
-// as a T3 provider session keeps its MCP servers across turns.
-import { spawn } from 'node:child_process';
+// as a T3 provider session keeps its MCP servers across turns. As in T3, the server starts it, not this command: the
+// fake server (`startFakeT3Environment`) does on a `spawn-<thread>` file, with the thread's `T3CODE_THREAD_ID`.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { fakeDir, readStdin, record, valueOf } from './common.mjs';
 
@@ -39,12 +38,7 @@ if (command === 'list') {
     runtimeMode: 'approval-required',
     messages: [{ role: 'user', runId: 'run-1', text: input }],
   });
-  const agent = spawn(process.execPath, [join(fileURLToPath(new URL('.', import.meta.url)), 't3-agent.mjs'), id], {
-    detached: true,
-    stdio: 'ignore',
-    env: process.env,
-  });
-  agent.unref();
+  writeFileSync(join(fakeDir, `spawn-${id}`), '');
   print({ threadId: id, projectId: 'project-1', runId: 'run-1' });
 } else if (command === 'send') {
   const [id, message] = positional;

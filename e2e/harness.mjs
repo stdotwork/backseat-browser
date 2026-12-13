@@ -223,11 +223,11 @@ export async function extensionWorker(browserContext) {
 }
 
 /** One MCP client on its own `backseat-browser mcp` process: one agent session. */
-export async function connectMcp(home, name) {
+export async function connectMcp(home, name, env = {}) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [home.cliPath, 'mcp'],
-    env: home.childEnv,
+    env: { ...home.childEnv, ...env },
     stderr: 'pipe',
   });
   transport.stderr?.on('data', (chunk) => process.stderr.write(chunk));

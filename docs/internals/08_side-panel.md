@@ -90,8 +90,8 @@ named by its T3 thread when it has one and otherwise by its agent, with how many
 page every tool refuses (`canShareTab` in `lib/store.ts`, which asks `restrictedPageReason`: a `chrome:` page, another
 extension's page, the Chrome Web Store, anything that is not `http:` or `https:`). The tab chip, the "Using the
 browser" toggles, what a message shares and "Pick element" all use that one test. A green dot on the Threads
-button says at least one session is connected, and an orange dot says a thread waits on the owner or a browser prompt
-or secret request is pending (`useNeedsOwner`). Escape in the Threads search box clears a non-empty query first before
+button says at least one session is connected, and an orange dot says a thread waits on the owner or a browser prompt,
+secret request or question whether a session is a T3 thread is pending (`useNeedsOwner`). Escape in the Threads search box clears a non-empty query first before
 closing the list; the snooze menu opens in a fixed viewport layer (`menuPlace`) so scrolling rows cannot clip it.
 
 ## A thread
@@ -183,6 +183,19 @@ characters, the tab, then a masked input (`type=password`, no autocomplete, neve
 answers' row before Decline and Fill, and no More; Fill waits until the input holds something. It sits after the
 browser prompts in the same list and lock list.
 
+A card asking whether a session is a T3 thread (`threadConfirmApproval`; asked only where no thread can be proven, see
+[a T3 thread's code](./10_direct-runs-and-claims.md#a-t3-threads-code)) reads "Is “<client>” (session <id>) the T3
+thread “<title>”?" (`confirmAsker`). The client's name is the session's own MCP client name as the client sent it
+(the session's name without its short id, never a thread's title), cleaned, cut to 32 characters, and always in “ ”:
+unlike every other card, it never uses the panel's mapping of a well-known client id, since the question is whether to
+trust the session, and any client can send `claude-code`. The id is the session's short id, the first 8 letters and
+digits of its id, as the server ends the session's name with them, so two sessions of one client can be told apart.
+Both are in a `<bdi>`, as on every card. The title is the thread's as the panel knows it from T3, cleaned and cut to 32 characters (`plainName`), in “ ”
+and its own `<bdi>`; when the panel does not know the thread, its id stands in, in mono and cleaned the same way. Under
+the question: "It presented that thread's claim code. Yes gives it the thread's shared tabs and Full access." Then No
+and Yes, and no More. It sits after the requests for a value, in the same list and lock list, and on the same screens.
+It is answered only here (`panel.confirmThread`), never from the agent's chat.
+
 ## Keys and locks
 
 The cards of a screen share one `ApprovalStack`: their locks are one list. Only browser prompts take keys: a T3
@@ -195,12 +208,14 @@ Keys never act while a popover, menu or dialog is open, from a text field (the c
 with a modifier, held down, or while the card is locked; Enter on a button is that button's own, and Escape declines
 only from the panel's body or from inside the card.
 
+A card asking whether a session is a T3 thread is never the keyed card either: it is answered by click only.
+
 A card asking for a value is never the keyed card: it is answered by click, and Enter in its own masked input gives
 Fill (under the card's lock, not held down, with no modifier, not during composition); no other key answers it. The
 keyed card shows the two keys, hidden below 360 px.
 
 A T3 approval is drawn at its row in the running work log, as T3 does, and above the composer when that row is not
-among the last eight steps shown; browser prompts and secret requests sit above the composer (floating over the hero's
+among the last eight steps shown; browser prompts, secret requests and questions whether a session is a T3 thread sit above the composer (floating over the hero's
 lower part on the new-thread screen so nothing moves) and also dock at the foot of Settings and Threads, so a pending
 request is never hidden while browsing those screens.
 

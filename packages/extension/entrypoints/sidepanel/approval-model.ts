@@ -4,10 +4,11 @@
  * (`ComposerPendingApprovalActions` in T3's web app): Decline and the primary answer on the row, every other answer
  * under More. A browser prompt's lasting choice is one of those others, so it is kept but never the dominant button.
  */
-import { actStepsText, AGENT_NAME_MAX, cleanName, fieldWords, isolate, plainName, type ActStepSummary } from '@backseat-browser/protocol';
+import { actStepsText, AGENT_NAME_MAX, cleanName, fieldWords, isolate, plainName, type ActStepSummary, type ToolSession } from '@backseat-browser/protocol';
 
 import type { PermissionDecision, PermissionPrompt } from '../../src/permissions';
 import type { SecretRequest } from '../../src/secret-fill';
+import type { ThreadConfirm, ThreadConfirmDecision } from '../../src/thread-confirm';
 import type { PendingApproval } from './lib/thread-model';
 import { promptChoices, rowsShifted } from './prompt-choices';
 
@@ -29,7 +30,21 @@ export interface ApprovalModel<D extends string = string> {
    * The one line saying what is asked. `subject` is the part set in mono: a site, a command or a path. `who` is the
    * asker's name, already cleaned and short (see `Asker`); the card and the notification show it in “ ” unless `known`.
    */
-  ask: { who?: string; known?: true; verb: string; subject: string; mono: boolean };
+  ask: {
+    /** Words before `who`, for an ask that is a question (`Is`). */
+    lead?: string;
+    who?: string;
+    known?: true;
+    /** The asking session's short id, shown after `who` so two sessions of one client can be told apart (the thread question). */
+    whoId?: string;
+    verb: string;
+    subject: string;
+    mono: boolean;
+    /** The subject is a name somebody else chose, already cleaned: shown in “ ” and in a `<bdi>`. */
+    quoted?: true;
+    /** What ends the line (`?`). */
+    end?: string;
+  };
   /** A line under it: the address a prompt would load, or T3's reason. */
   detail?: { text: string; mono: boolean };
   /** The tab the ask is about, by its title: `“Title”`, or `in “Title”` under an address (the quotes the action's names use). */
@@ -97,10 +112,10 @@ export function askerOf(sessionName: string, threadTitle?: string): { name: stri
  * puts it in a `<bdi>`; a plain string (the notification) asks for `isolated`, which puts the chosen name in an isolate
  * inside the quotes.
  */
-export function askerText(ask: Pick<ApprovalModel['ask'], 'who' | 'known'>, isolated = false): string {
+export function askerText(ask: Pick<ApprovalModel['ask'], 'who' | 'known' | 'whoId'>, isolated = false): string {
   if (ask.who === undefined || ask.who === '') return '';
-  if (ask.known === true) return ask.who;
-  return `“${isolated ? isolate(ask.who) : ask.who}”`;
+  const name = ask.known === true ? ask.who : `“${isolated ? isolate(ask.who) : ask.who}”`;
+  return ask.whoId === undefined ? name : `${name} (session ${ask.whoId})`;
 }
 
 /**
@@ -205,6 +220,37 @@ export function secretApproval(request: SecretRequest, asker: Asker): ApprovalMo
     tab: `“${plainTitle(request.tab.title) || '(untitled)'}”`,
     decline: { decision: 'decline', label: 'Decline' },
     primary: { decision: 'fill', label: 'Fill' },
+    more: [],
+  };
+}
+
+/**
+ * The session as the thread question names it: the MCP client's own name, cleaned and cut, always in “ ” (never the
+ * panel's mapping of a well-known client id, which any client can send), and the session's short id: the first 8
+ * letters and digits of its id, as the server ends the session's name with them (`claude-code · 1e2fb543`).
+ */
+export function confirmAsker(session: ToolSession): { who: string; whoId?: string } {
+  const whoId = session.id.replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  const suffix = ` · ${whoId}`;
+  const client = whoId !== '' && session.name.endsWith(suffix) ? session.name.slice(0, -suffix.length) : session.name;
+  return { who: plainName(client, AGENT_NAME_MAX) || UNNAMED, ...(whoId === '' ? {} : { whoId }) };
+}
+
+/**
+ * Whether a session is the T3 thread whose claim code it presented, asked where no thread can be proven (Windows): "Is
+ * “<client>” (session <id>) the T3 thread “<title>”?". The session is named by `confirmAsker` (never a thread's title,
+ * never the panel's mapping), and the title is the thread's as the panel knows it, cleaned and cut as a chosen name is;
+ * when the panel does not know the thread, its id stands in, in mono. No and Yes, nothing under More; it is answered by
+ * click only.
+ */
+export function threadConfirmApproval(confirm: ThreadConfirm, threadTitle: string | undefined): ApprovalModel<ThreadConfirmDecision> {
+  const title = threadTitle === undefined ? '' : plainName(threadTitle, AGENT_NAME_MAX);
+  const subject = title === '' ? { subject: plainName(confirm.threadId, AGENT_NAME_MAX) || 'unknown', mono: true } : { subject: title, mono: false, quoted: true as const };
+  return {
+    ask: { lead: 'Is', ...confirmAsker(confirm.session), verb: 'the T3 thread', ...subject, end: '?' },
+    detail: { text: "It presented that thread's claim code. Yes gives it the thread's shared tabs and Full access.", mono: false },
+    decline: { decision: 'no', label: 'No' },
+    primary: { decision: 'yes', label: 'Yes' },
     more: [],
   };
 }

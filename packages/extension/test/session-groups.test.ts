@@ -106,10 +106,11 @@ describe('the tab group of a session that reached for the tools by itself', () =
   });
 
   it('expands once its claim arrives after its first tab, and is not touched by a second expand', async () => {
-    const { claims, sessions } = await setup();
+    const { claims, sessions } = await setup('thread-1');
     await openTab(claims, sessions, 1);
     const groupId = (await sessions.get('s'))?.groupId ?? -1;
     await claims.issue('late', [], { route: 'message' });
+    await claims.bindByCode('late', 't3:thread-1');
     await claimTabs(claims, sessions, 's', 'late', 'message');
     await expandStartedCollapsedGroup('s', sessions);
     expect(browser.groupUpdates.at(-1)).toEqual({ groupId, details: { collapsed: false } });

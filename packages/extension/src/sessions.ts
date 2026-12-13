@@ -15,6 +15,13 @@ export interface StoredSession extends ToolSession {
   /** The T3 thread the daemon showed this session's process runs for. Its mode is still asked of T3 per request. */
   t3ThreadId?: string;
   /**
+   * The T3 thread the owner said in the side panel this session is, where the daemon can prove no thread (Windows). It
+   * counts as `t3ThreadId` does (`sessionThread`), for this session's life, and for one session per thread at a time.
+   */
+  confirmedT3Thread?: string;
+  /** The T3 threads the owner said in the side panel this session is not: their codes are refused without asking again. */
+  notT3Threads?: string[];
+  /**
    * True while the session's group is one Backseat Browser created collapsed, for a session that reached for the tools by itself,
    * and has not expanded since. Only such a group is expanded when the session turns out to be panel-started.
    */
@@ -31,6 +38,12 @@ export interface ShareUndo {
 
 export type SessionColor = 'grey' | 'blue' | 'red' | 'yellow' | 'green' | 'pink' | 'purple' | 'cyan' | 'orange';
 const COLORS: SessionColor[] = ['blue', 'green', 'purple', 'orange', 'pink', 'cyan', 'yellow', 'red'];
+
+/** The T3 thread a session runs for: the one the daemon proved, else the one the owner confirmed. */
+export function sessionThread(session: Pick<StoredSession, 't3ThreadId' | 'confirmedT3Thread'> | undefined): string | undefined {
+  const thread = session?.t3ThreadId ?? session?.confirmedT3Thread;
+  return thread === undefined || thread === '' ? undefined : thread;
+}
 
 export function canSessionUseTab(session: StoredSession, tab: { groupId?: number | undefined; id?: number | undefined }): boolean {
   return (
@@ -139,6 +152,34 @@ export class SessionStore {
       else delete record.t3ThreadId;
       sessions[session.id] = record;
       return record;
+    });
+  }
+
+  /**
+   * The owner said this session is `threadId`: it counts as that thread from now on, and any other session the owner
+   * said is that thread no longer does, so one session at a time is confirmed per thread.
+   */
+  async confirmThread(id: string, threadId: string): Promise<void> {
+    await this.mutate((sessions) => {
+      const session = sessions[id];
+      if (session === undefined) throw new Error('Session is not registered');
+      for (const other of Object.values(sessions)) {
+        if (other.confirmedT3Thread === threadId) delete other.confirmedT3Thread;
+      }
+      session.confirmedT3Thread = threadId;
+      session.notT3Threads = (session.notT3Threads ?? []).filter((thread) => thread !== threadId);
+      if (session.notT3Threads.length === 0) delete session.notT3Threads;
+    });
+  }
+
+  /** The owner said this session is not `threadId`. */
+  async refuseThread(id: string, threadId: string): Promise<void> {
+    await this.mutate((sessions) => {
+      const session = sessions[id];
+      if (session === undefined) return;
+      const refused = session.notT3Threads ?? [];
+      if (!refused.includes(threadId)) refused.push(threadId);
+      session.notT3Threads = refused;
     });
   }
 
@@ -370,6 +411,11 @@ export class SessionStore {
       if (typeof record.groupId === 'number') session.groupId = record.groupId;
       if (typeof record.currentTabId === 'number') session.currentTabId = record.currentTabId;
       if (typeof record.t3ThreadId === 'string') session.t3ThreadId = record.t3ThreadId;
+      if (typeof record.confirmedT3Thread === 'string' && record.confirmedT3Thread !== '') session.confirmedT3Thread = record.confirmedT3Thread;
+      if (Array.isArray(record.notT3Threads)) {
+        const refused = record.notT3Threads.filter((thread): thread is string => typeof thread === 'string' && thread !== '');
+        if (refused.length > 0) session.notT3Threads = refused;
+      }
       if (record.groupStartedCollapsed === true) session.groupStartedCollapsed = true;
       sessions[id] = session;
     }

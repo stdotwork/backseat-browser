@@ -16,6 +16,10 @@ import { TabState } from './reader/page.js';
 
 /** How long the browser may work on a request while no permission prompt of it is waiting. */
 const REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * For `page.act` and `session.claim`, which can wait on a question only the side panel asks and the daemon is not told
+ * about: a value only the owner enters, and whether a session is the T3 thread whose code it presented.
+ */
 const ACT_REQUEST_TIMEOUT_MS = 300_000;
 /**
  * The longest any request may take, its prompts' waits included: under the MCP server's 310 seconds
@@ -162,7 +166,7 @@ export class BrowserConnection implements BrowserLink {
   /** Runs the request's own timeout, or, while one of its prompts waits, only its deadline. */
   private startTimer(requestId: string, waiting: Pending): void {
     clearTimeout(waiting.timer);
-    const limitMs = waiting.method === 'page.act' ? ACT_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+    const limitMs = waiting.method === 'page.act' || waiting.method === 'session.claim' ? ACT_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
     const toDeadline = Math.max(0, waiting.deadline - Date.now());
     const prompting = waiting.prompts.size > 0;
     const delay = prompting ? toDeadline : Math.min(limitMs, toDeadline);

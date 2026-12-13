@@ -19,8 +19,9 @@ expect some problems there and please [report them](https://github.com/stdotwork
 and was not checked is in [Platforms](../internals/02_installing-the-helper.md#platforms).
 
 The side panel connects to T3 Code on Linux, macOS and Windows. T3 Code's Full access works for every T3 thread on
-Linux and macOS. On Windows it works for threads started from the side panel; a T3 thread started outside the panel
-gets the normal prompts.
+Linux and macOS. On Windows it works for threads started from the side panel, once you confirm in the side panel that
+the agent asking is that thread ([permissions](./permissions.md#t3-codes-full-access)); a T3 thread started outside the
+panel gets the normal prompts.
 
 ## 1. Add the extension
 

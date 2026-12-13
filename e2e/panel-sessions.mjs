@@ -1,8 +1,9 @@
 // Side-panel sessions (slice 8): the panel starts a T3 thread, or a direct Claude Code or Codex run, with the
 // owner's current tab, follows its replies and continues it. `t3`, `claude` and `codex` are fakes from
 // e2e/fakes on the daemon's PATH, inside the temporary HOME; they drive the real `backseat-browser mcp` server.
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 
 import { createServer } from 'node:http';
@@ -46,7 +47,9 @@ export async function installFakeAgents(home) {
 /**
  * Records a T3 server the way a running one does, in `<T3 home>/userdata/server-runtime.json` under the temporary HOME,
  * with this process as its live pid and a loopback address that answers nothing. Nothing in the run talks to T3 over
- * HTTP: `t3` is the fake command, and the record only lets the daemon find a running T3.
+ * HTTP: `t3` is the fake command, and the record only lets the daemon find a running T3. Like T3's server, this process
+ * starts each thread's agent the fake `t3 thread start` asks for, with the thread's `T3CODE_THREAD_ID`, so the daemon
+ * proves the agent's session runs for that thread; so does an MCP client this process starts with that variable.
  */
 export async function startFakeT3Environment(home) {
   const server = createServer((_request, response) => response.writeHead(404).end());
@@ -59,7 +62,37 @@ export async function startFakeT3Environment(home) {
     join(userdata, 'server-runtime.json'),
     JSON.stringify({ version: 1, pid: process.pid, port, origin, startedAt: new Date().toISOString() }),
   );
-  return { origin, close: async () => await closeServer(server) };
+  const fakeDir = join(home.tempHome, 'fake-agents');
+  const agents = new Set();
+  let looking = false;
+  const startRequested = async () => {
+    if (looking) return;
+    looking = true;
+    try {
+      for (const name of await readdir(fakeDir).catch(() => [])) {
+        const id = /^spawn-(thread-[a-z0-9]+)$/.exec(name)?.[1];
+        if (id === undefined) continue;
+        await rm(join(fakeDir, name), { force: true });
+        const agent = spawn(process.execPath, [join(rootDir, 'e2e', 'fakes', 't3-agent.mjs'), id], {
+          stdio: 'ignore',
+          env: { ...home.childEnv, T3CODE_THREAD_ID: id },
+        });
+        agents.add(agent);
+        agent.once('exit', () => agents.delete(agent));
+      }
+    } finally {
+      looking = false;
+    }
+  };
+  const timer = setInterval(() => void startRequested(), 100);
+  return {
+    origin,
+    close: async () => {
+      clearInterval(timer);
+      for (const agent of agents) agent.kill();
+      await closeServer(server);
+    },
+  };
 }
 
 export async function checkPanelSessions({ browserContext, serviceWorker, panelPage, siteUrl, fakes, home, mcpClient, screenshotPath }) {
@@ -71,6 +104,7 @@ export async function checkPanelSessions({ browserContext, serviceWorker, panelP
   const readLine = `tab ${tabId}: Backseat Browser E2E — ${siteUrl}/?agent=1`;
   await setT3Mode(fakes, 'running');
   await checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId });
+  await checkOwnerConfirmsThread({ serviceWorker, fakes, home, tabId });
 
   // T3 found and running; Claude Code and Codex found; the start would share the current tab.
   let state = await panelRequest(serviceWorker, { type: 'panel.agents', refresh: true, tabId });
@@ -118,15 +152,64 @@ export async function checkPanelSessions({ browserContext, serviceWorker, panelP
   assert(JSON.stringify(showCall?.args) === JSON.stringify(['thread', 'show', '--json', '--messages', '20', thread.threadId]), `t3 thread show: ${JSON.stringify(showCall?.args)}`);
   console.log('Panel T3 thread: continued with t3 thread send; the same session read the tab again');
 
-  // A claim code the panel never issued shares nothing.
-  const bogus = await mcpClient.callTool({ name: 'tabs', arguments: { claim: 'not-a-real-claim-code-0000' } });
-  assert(bogus.isError === true && text(bogus).includes('Unknown claim code'), `A made-up claim code was accepted: ${text(bogus)}`);
-  console.log(`Claim guard: a made-up code was refused: ${text(bogus)}`);
+  // That thread was started through the daemon's CLI route, so its grant's conversation is the daemon's own id and the
+  // thread is kept beside it: its session still gets the thread's Full access after the claim.
+  const fullAccessSite = createServer((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<!doctype html><title>CLI route Full access</title><h1>CLI route Full access</h1>');
+  });
+  await listen(fullAccessSite);
+  const fullAccessUrl = `http://127.0.0.1:${fullAccessSite.address().port}/`;
+  try {
+    const threadFile = join(fakes.fakeDir, `${thread.threadId}.json`);
+    await writeFile(threadFile, JSON.stringify({ ...JSON.parse(await readFile(threadFile, 'utf8')), runtimeMode: 'full-access' }));
+    const allowedBefore = (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).autoAllowed.length;
+    await panelRequest(serviceWorker, { type: 'panel.agentSend', id: t3Id, message: `Open it [open:${fullAccessUrl}]` });
+    let opened;
+    for (let attempt = 0; attempt < 200 && opened === undefined; attempt += 1) {
+      const { pending } = await panelRequest(serviceWorker, { type: 'panel.state', tabId });
+      const asked = pending.find((prompt) => prompt.origin === new URL(fullAccessUrl).origin);
+      if (asked !== undefined) {
+        await panelRequest(serviceWorker, { type: 'panel.decide', promptId: asked.id, decision: 'decline' });
+        throw new Error(`The CLI-route thread's session was asked to open a site in Full access: ${JSON.stringify(asked)}`);
+      }
+      const { conversations } = await panelRequest(serviceWorker, { type: 'panel.agents' });
+      const latest = conversations.find((conversation) => conversation.id === t3Id);
+      if (latest?.status === 'idle' && latest.messages.length >= 6) opened = latest.messages[5].text;
+      else await sleep(100);
+    }
+    assert(opened?.includes('opened: Opened tab'), `The CLI-route thread's open did not go through: ${opened}`);
+    const allowedAfter = (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).autoAllowed.length;
+    assert(allowedAfter > allowedBefore, 'The CLI-route thread\'s open was not let through by Full access');
+    console.log(`Panel T3 thread: after its claim, the CLI-route thread's session opened ${fullAccessUrl} through the thread's Full access`);
+  } finally {
+    await serviceWorker.evaluate(async (url) => {
+      const tabs = await chrome.tabs.query({});
+      await chrome.tabs.remove(tabs.filter((entry) => entry.url?.startsWith(url) || entry.pendingUrl?.startsWith(url)).map((entry) => entry.id));
+    }, fullAccessUrl);
+    fullAccessSite.closeAllConnections();
+    await closeServer(fullAccessSite);
+  }
 
-  // The code in the thread's first message is used up: another session presenting it gets nothing.
-  const reused = await mcpClient.callTool({ name: 'tabs', arguments: { claim } });
-  assert(reused.isError === true && text(reused).includes('Unknown claim code'), `A used claim code was accepted again: ${text(reused)}`);
-  console.log(`Claim guard: the thread's used code was refused for another session: ${text(reused)}`);
+  // A session not proven to run in a T3 thread gets no thread's code, before the code is even looked at.
+  const bogus = await mcpClient.callTool({ name: 'tabs', arguments: { claim: 'not-a-real-claim-code-0000' } });
+  assert(bogus.isError === true && text(bogus).includes('could not confirm'), `An unproven session's claim was not refused: ${text(bogus)}`);
+  const reusedUnproven = await mcpClient.callTool({ name: 'tabs', arguments: { claim } });
+  assert(reusedUnproven.isError === true && text(reusedUnproven).includes('could not confirm'), `An unproven session's claim was not refused: ${text(reusedUnproven)}`);
+  console.log(`Claim guard: a session with no proven thread was refused: ${text(bogus)}`);
+
+  // A made-up code shares nothing, and the code in the thread's first message is used up, even for the same thread.
+  const sameThread = await connectMcp(home, 'claim-guard', { T3CODE_THREAD_ID: thread.threadId });
+  try {
+    const made = await sameThread.client.callTool({ name: 'tabs', arguments: { claim: 'not-a-real-claim-code-0000' } });
+    assert(made.isError === true && text(made).includes('Unknown claim code'), `A made-up claim code was accepted: ${text(made)}`);
+    console.log(`Claim guard: a made-up code was refused: ${text(made)}`);
+    const reused = await sameThread.client.callTool({ name: 'tabs', arguments: { claim } });
+    assert(reused.isError === true && text(reused).includes('Unknown claim code'), `A used claim code was accepted again: ${text(reused)}`);
+    console.log(`Claim guard: the thread's used code was refused for another session of the thread: ${text(reused)}`);
+  } finally {
+    await sameThread.client.close().catch(() => undefined);
+  }
 
   // T3 stopped: the panel says so and offers the direct runs; a T3 start fails with T3's own message.
   await setT3Mode(fakes, 'stopped');
@@ -478,6 +561,7 @@ async function waitForConversation(serviceWorker, id, done) {
  */
 async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
   const threadId = 'thread-fullaccess';
+  const otherThreadId = 'thread-fullaccessother';
   const setMode = async (runtimeMode) =>
     await writeFile(
       join(fakes.fakeDir, `${threadId}.json`),
@@ -495,8 +579,12 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
   };
   const pendingFor = async (url) =>
     (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).pending.find((prompt) => prompt.origin === new URL(url).origin);
-  const first = await connectMcp(home, 'full-access-check');
-  const second = await connectMcp(home, 'full-access-revoke');
+  // Each started by this process, the fake T3 server: `first` is proven to run in the thread, `other` in another one,
+  // and `unproven` carries no thread.
+  const first = await connectMcp(home, 'full-access-check', { T3CODE_THREAD_ID: threadId });
+  const other = await connectMcp(home, 'full-access-other', { T3CODE_THREAD_ID: otherThreadId });
+  const unproven = await connectMcp(home, 'full-access-unproven');
+  const holders = async () => (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).sessions.filter((session) => session.sharedTabIds.includes(tabId)).map((session) => session.name);
   const open = (client, url) => client.callTool({ name: 'tabs', arguments: { action: 'open', url } });
   const opensWithoutPrompt = async (url, what) => {
     const before = (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).autoAllowed.length;
@@ -508,8 +596,8 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
     assert(opened !== undefined, `${what}: no tab id in the reply: ${text(result)}`);
     return Number(opened);
   };
-  const asksThenDecline = async (url, what) => {
-    const call = open(first.client, url);
+  const asksThenDecline = async (url, what, client = first.client) => {
+    const call = open(client, url);
     let prompt;
     for (let attempt = 0; attempt < 100 && prompt === undefined; attempt += 1) {
       prompt = await pendingFor(url);
@@ -522,12 +610,31 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
   };
   try {
     await setMode('full-access');
+    await writeFile(
+      join(fakes.fakeDir, `${otherThreadId}.json`),
+      JSON.stringify({ threadId: otherThreadId, title: 'Other', status: 'idle', latestRunId: 'run-1', providerInstanceId: 'default', model: 'default', pendingRequestCount: 0, runtimeMode: 'approval-required', messages: [] }),
+    );
+    // The panel sends the thread a message with the owner's tab. Before it ties the code to the thread, a session with
+    // no proven thread is refused, while the thread's own session and one of another thread wait for the tie.
     const claim = await panelRequest(serviceWorker, { type: 'panel.t3Claim', tabId });
-    await first.client.callTool({ name: 'tabs', arguments: { claim: claim.code } });
-    const unbound = await site();
-    await asksThenDecline(unbound, 'A claim redeemed before it was bound to a thread');
+    const claimWith = (client) => client.callTool({ name: 'tabs', arguments: { claim: claim.code } });
+    const refusedUnproven = await claimWith(unproven.client);
+    assert(refusedUnproven.isError === true && text(refusedUnproven).includes('could not confirm'), `A session with no proven thread took the thread's code: ${text(refusedUnproven)}`);
+    const otherClaim = claimWith(other.client);
+    const ownClaim = claimWith(first.client);
+    await sleep(500);
     await panelRequest(serviceWorker, { type: 'panel.t3ClaimBind', code: claim.code, threadId });
-    const openedTab = await opensWithoutPrompt(unbound, 'A bound thread in Full access');
+    const [refusedOther, own] = await Promise.all([otherClaim, ownClaim]);
+    assert(refusedOther.isError === true && text(refusedOther).includes('another T3 thread'), `Another thread's session took the code: ${text(refusedOther)}`);
+    assert(own.isError !== true && text(own).includes(`${tabId}`), `The thread did not get its own code's tab: ${text(own)}`);
+    const holding = (await holders()).filter((name) => name.startsWith('full-access'));
+    assert(holding.length === 1 && holding[0].startsWith('full-access-check'), `The tab went to: ${JSON.stringify(holding)}`);
+    // The thread is in Full access; neither other session inherits it.
+    const notInherited = await site();
+    await asksThenDecline(notInherited, 'A session of another thread that presented the code', other.client);
+    await asksThenDecline(notInherited, 'A session with no proven thread that presented the code', unproven.client);
+    console.log(`Claim guard: the thread's code went to its own proven session only; another thread's session got "${text(refusedOther)}", an unproven one "${text(refusedUnproven)}", and both are still asked while the thread is in Full access`);
+    const openedTab = await opensWithoutPrompt(notInherited, 'A bound thread in Full access');
     const readsWithoutPrompt = async (what) => {
       const before = (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).autoAllowed.length;
       const result = await Promise.race([first.client.callTool({ name: 'read', arguments: { tab: openedTab } }), sleep(8_000).then(() => ({ timedOut: true }))]);
@@ -544,7 +651,7 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
     const readCall = first.client.callTool({ name: 'read', arguments: { tab: openedTab } });
     let readPrompt;
     for (let attempt = 0; attempt < 100 && readPrompt === undefined; attempt += 1) {
-      readPrompt = await pendingFor(unbound);
+      readPrompt = await pendingFor(notInherited);
       if (readPrompt === undefined) await sleep(100);
     }
     assert(readPrompt?.tool === 'read', 'A read after leaving Full access did not prompt');
@@ -560,17 +667,12 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
     await asksThenDecline(await site(), 'A thread T3 can no longer confirm');
     await setT3Mode(fakes, 'running');
 
-    const withdrawn = await panelRequest(serviceWorker, { type: 'panel.t3Claim', tabId });
-    await second.client.callTool({ name: 'tabs', arguments: { claim: withdrawn.code } });
-    const holder = async () => (await panelRequest(serviceWorker, { type: 'panel.state', tabId })).sessions.find((session) => session.name.startsWith('full-access-revoke'));
-    assert((await holder())?.sharedTabIds.includes(tabId) === true, 'The second session did not get the tab');
-    await panelRequest(serviceWorker, { type: 'panel.t3ClaimRevoke', code: withdrawn.code });
-    assert((await holder())?.sharedTabIds.includes(tabId) === false, 'A withdrawn, never-bound claim left its tab shared');
-    console.log('Full access: confirmed by T3 per request with no live panel; unbound, lowered and unconfirmed threads prompt, reads included; a withdrawn claim takes its tab back');
+    console.log('Full access: confirmed by T3 per request with no live panel; lowered and unconfirmed threads prompt, reads included');
   } finally {
     await setT3Mode(fakes, 'running');
     await first.client.close().catch(() => undefined);
-    await second.client.close().catch(() => undefined);
+    await other.client.close().catch(() => undefined);
+    await unproven.client.close().catch(() => undefined);
     const origins = servers.map((server) => `http://127.0.0.1:${server.address().port}/`);
     await serviceWorker.evaluate(async (urls) => {
       const tabs = await chrome.tabs.query({});
@@ -580,6 +682,86 @@ async function checkFullAccessConfirmed({ serviceWorker, fakes, home, tabId }) {
       server.closeAllConnections();
       await closeServer(server);
     }
+  }
+}
+
+/**
+ * Where the daemon can prove no T3 thread (Windows; faked here by answering `chrome.runtime.getPlatformInfo` with `win`
+ * in the extension's worker), the owner says in the side panel, once, whether a session that presents a thread's code is
+ * that thread. The sessions here carry no `T3CODE_THREAD_ID`, so the daemon proves no thread for them, as on Windows.
+ */
+async function checkOwnerConfirmsThread({ serviceWorker, fakes, home, tabId }) {
+  const threadId = 'thread-confirm';
+  await writeFile(
+    join(fakes.fakeDir, `${threadId}.json`),
+    JSON.stringify({ threadId, title: 'Confirm', status: 'idle', latestRunId: 'run-1', providerInstanceId: 'default', model: 'default', pendingRequestCount: 0, runtimeMode: 'full-access', messages: [] }),
+  );
+  const os = await serviceWorker.evaluate(async () => {
+    globalThis.__backseatBrowserRealPlatformInfo = chrome.runtime.getPlatformInfo;
+    chrome.runtime.getPlatformInfo = async () => ({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' });
+    return (await chrome.runtime.getPlatformInfo()).os;
+  });
+  assert(os === 'win', `The worker's platform could not be faked: ${os}`);
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<!doctype html><title>Confirmed thread site</title><h1>Confirmed thread site</h1>');
+  });
+  await listen(server);
+  const siteUrl = `http://127.0.0.1:${server.address().port}/`;
+  const refused = await connectMcp(home, 'confirm-no');
+  const confirmed = await connectMcp(home, 'confirm-yes');
+  const state = async () => await panelRequest(serviceWorker, { type: 'panel.state', tabId });
+  /** The one question waiting in the panel, once it shows. */
+  const question = async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const { confirms } = await state();
+      if (confirms.length === 1) return confirms[0];
+      await sleep(100);
+    }
+    throw new Error('No question whether the session is the T3 thread appeared in the panel');
+  };
+  try {
+    const claim = await panelRequest(serviceWorker, { type: 'panel.t3Claim', tabId });
+    await panelRequest(serviceWorker, { type: 'panel.t3ClaimBind', code: claim.code, threadId });
+    const claimWith = (client) => client.callTool({ name: 'tabs', arguments: { claim: claim.code } });
+
+    // No: the claim fails with the owner's answer, the code stays valid, and that session is not asked again.
+    const refusedCall = claimWith(refused.client);
+    const asked = await question();
+    assert(asked.threadId === threadId && asked.session.name.startsWith('confirm-no'), `The question is about the wrong session or thread: ${JSON.stringify(asked)}`);
+    assert(!(await state()).pending.some((prompt) => prompt.id === asked.id), 'The question is also a permission prompt');
+    await panelRequest(serviceWorker, { type: 'panel.confirmThread', id: asked.id, decision: 'no' });
+    const no = await refusedCall;
+    assert(no.isError === true && text(no).includes('The owner said this session is not the T3 thread'), `A No did not refuse the claim: ${text(no)}`);
+    const again = await claimWith(refused.client);
+    assert(again.isError === true && text(again).includes('The owner said') && (await state()).confirms.length === 0, `A session the owner said No to was asked again: ${text(again)}`);
+
+    // Yes, after longer than the daemon's own 30 seconds for a request: the claim waits for the answer, gets the tab with
+    // its origin approved, and the thread's Full access applies to the session.
+    const confirmedCall = claimWith(confirmed.client);
+    const second = await question();
+    assert(second.session.name.startsWith('confirm-yes'), `The second question is about the wrong session: ${JSON.stringify(second)}`);
+    await sleep(32_000);
+    assert((await state()).confirms.some((entry) => entry.id === second.id), 'The question stopped waiting before the owner answered');
+    await panelRequest(serviceWorker, { type: 'panel.confirmThread', id: second.id, decision: 'yes' });
+    const yes = await confirmedCall;
+    assert(yes.isError !== true && text(yes).includes(`${tabId}`), `A Yes did not share the tab: ${text(yes)}`);
+    const holder = (await state()).sessions.find((session) => session.name.startsWith('confirm-yes'));
+    assert(holder?.confirmedT3Thread === threadId && holder.approvedOrigins[String(tabId)]?.length === 1, `The confirmed session is not bound with the tab approved: ${JSON.stringify(holder)}`);
+    const before = (await state()).autoAllowed.length;
+    const opened = await Promise.race([confirmed.client.callTool({ name: 'tabs', arguments: { action: 'open', url: siteUrl } }), sleep(8_000).then(() => ({ timedOut: true }))]);
+    assert(opened.timedOut !== true && opened.isError !== true && (await state()).autoAllowed.length > before, `The confirmed session did not get the thread's Full access: ${JSON.stringify(opened).slice(0, 200)}`);
+    console.log(`Owner confirms a thread (Windows faked): No refused "${text(no)}" and was remembered; Yes after 32 s shared tab ${tabId} approved and the thread's Full access let an open through`);
+  } finally {
+    await refused.client.close().catch(() => undefined);
+    await confirmed.client.close().catch(() => undefined);
+    await serviceWorker.evaluate(async (url) => {
+      if (globalThis.__backseatBrowserRealPlatformInfo !== undefined) chrome.runtime.getPlatformInfo = globalThis.__backseatBrowserRealPlatformInfo;
+      const tabs = await chrome.tabs.query({});
+      await chrome.tabs.remove(tabs.filter((entry) => entry.url?.startsWith(url) || entry.pendingUrl?.startsWith(url)).map((entry) => entry.id));
+    }, siteUrl);
+    server.closeAllConnections();
+    await closeServer(server);
   }
 }
 
@@ -647,17 +829,19 @@ async function checkSessionGroups({ browserContext, serviceWorker, fakes, siteUr
   assert(collapsed.collapsed === true, `The group of an agent with no claim yet is not collapsed: ${JSON.stringify(collapsed)}`);
   assert((await front()) === frontBefore, 'The early tab took the owner\'s view');
 
-  // The panel, opened on that tab, still names it on the chip and lists the session under "Using the browser".
+  // The panel, opened on that tab, opens the thread the daemon proved the agent runs in, and lists the session under
+  // "Using the browser".
+  assert(early.session.t3ThreadId === thread.conversation.threadId, `The agent's session was not proven to run in its thread: ${JSON.stringify(early.session)}`);
   const agentTitle = await serviceWorker.evaluate(async (id) => (await chrome.tabs.get(id)).title, early.tab);
   const livePanel = await openLivePanel(browserContext, serviceWorker, early.tab);
-  await livePanel.locator('.composer-chips .tab-chip').filter({ hasText: agentTitle }).waitFor();
+  await livePanel.locator(`.screen[data-thread-id="${thread.conversation.threadId}"]`).waitFor();
   await livePanel.locator('#btn-threads').click();
   const row = livePanel.locator('#connected-sessions li').filter({ hasText: early.session.name.split(' ·')[0] });
   await row.first().waitFor();
   const rows = await livePanel.locator('#connected-sessions li').allTextContents();
   await livePanel.close();
   assert((await groupOf(early.tab)).collapsed === true, 'Opening the panel on the tab expanded its group');
-  console.log(`Session groups: an agent with no claim yet got collapsed group ${collapsed.id}; the panel on its tab named "${agentTitle}" and listed: ${JSON.stringify(rows)}`);
+  console.log(`Session groups: an agent with no claim yet got collapsed group ${collapsed.id}; the panel on its tab "${agentTitle}" opened thread ${thread.conversation.threadId} and listed: ${JSON.stringify(rows)}`);
 
   // Its claim arrives: the group opens, once.
   await writeFile(join(fakes.fakeDir, 'claim-go'), '');
