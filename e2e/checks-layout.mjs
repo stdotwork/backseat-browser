@@ -783,6 +783,8 @@ export async function checkNamedCards(page, shotsDir) {
             // The name in front of the site, one line at most: not taller than the line, and above or left of the site.
             nameLines: who === null ? 0 : Math.round(who.getBoundingClientRect().height / 20),
             nameFirst: who === null || who.getBoundingClientRect().top <= site.top + 0.5,
+            // The tab's title line: its words in a `<bdi>`, so right-to-left letters in a title cannot reorder the words beside it.
+            tabIsolated: card.querySelector('.approval-tab > bdi')?.textContent === '“Cable Shop – USB-C cables”' || card.querySelector('.approval-tab > bdi')?.textContent === 'in “Cable Shop – USB-C cables”',
             height: Math.round(box.height * 10) / 10,
           };
         });
@@ -801,6 +803,7 @@ export async function checkNamedCards(page, shotsDir) {
         if (found.scrolls || found.hidden > 1) failures.push(`${where}: the ask line scrolls or hides ${found.hidden} px`);
         if (!found.uncovered) failures.push(`${where}: something covers the site`);
         if (found.nameLines > 1 || !found.nameFirst) failures.push(`${where}: the name takes ${found.nameLines} lines or stands after the site`);
+        if (!found.tabIsolated) failures.push(`${where}: the tab's title is not alone in a <bdi> in the tab line`);
         if (found.height > CARD_MAX) failures.push(`${where}: the card is ${found.height} px tall, over ${CARD_MAX}`);
         if (shotsDir !== undefined) await page.screenshot({ path: join(shotsDir, `layout-named-card-${index + 1}-${width}-${scheme}.png`), animations: 'disabled' });
       }

@@ -127,7 +127,9 @@ owner's own (shared or not), is left alone.
 ## Prompts
 
 A prompt names its site and its tab's title, or, for a page being opened (which has no tab yet), the address it would
-load. That is what the side panel's card shows, and only the owner sees it there.
+load. That is what the side panel's card shows, and only the owner sees it there. The card cleans the title as it
+cleans an agent's name ([a session's name](#a-sessions-name); [side panel](08_side-panel.md#approval-cards)), because a
+site chooses it.
 
 The agent's side (the `browser.promptOpened` notice, which the daemon keeps and passes to the session's MCP server, and
 the question the agent's app asks; see [answers given in the agent's app](#answers-given-in-the-agents-app)) is told
