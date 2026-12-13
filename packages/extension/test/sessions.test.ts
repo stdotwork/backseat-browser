@@ -29,7 +29,7 @@ describe('session tab ownership', () => {
 
   it('refuses an outside tab with a clear message', () => {
     expect(() => assertSessionTab(session, { id: 33, groupId: 15 })).toThrow(
-      'Tab 33 is not available to this session. Only tabs in its tab group or tabs the owner shared can be used.',
+      'That tab is not available to this session. Only tabs in its tab group or tabs the owner shared can be used.',
     );
   });
 

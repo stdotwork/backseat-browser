@@ -42,7 +42,7 @@ export function canSessionUseTab(session: StoredSession, tab: { groupId?: number
 export function assertSessionTab(session: StoredSession, tab: { groupId?: number | undefined; id?: number | undefined }): void {
   if (canSessionUseTab(session, tab)) return;
   throw new Error(
-    `Tab ${tab.id ?? 'unknown'} is not available to this session. Only tabs in its tab group or tabs the owner shared can be used.`,
+    'That tab is not available to this session. Only tabs in its tab group or tabs the owner shared can be used.',
   );
 }
 

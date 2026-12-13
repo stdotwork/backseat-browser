@@ -261,8 +261,8 @@ export const HTTPS_UPGRADE_FAILED = 'the browser upgraded the address to https a
  * something blocked the page. That error on an `http:` address is the upgrade. (An extension that blocks requests gives
  * the same error, and is named the same way: the browser does not tell the two apart.)
  */
-export function loadFailure(url: string, errorText: string): string {
-  return `Could not load ${url}: ${errorText === 'net::ERR_BLOCKED_BY_CLIENT' && isHttp(url) ? `${HTTPS_UPGRADE_FAILED}.` : errorText}`;
+export function loadFailure(url: string, errorText: string, quoteAddress = true): string {
+  return `Could not load ${quoteAddress ? url : 'the address'}: ${errorText === 'net::ERR_BLOCKED_BY_CLIENT' && isHttp(url) ? `${HTTPS_UPGRADE_FAILED}.` : errorText}`;
 }
 
 export function isHttp(url: string): boolean {
@@ -273,13 +273,17 @@ export function isHttp(url: string): boolean {
   }
 }
 
-/** Loads an address in the tab and waits for it. A fragment change on the same document has nothing to wait for. */
+/**
+ * Loads an address in the tab and waits for it. A fragment change on the same document has nothing to wait for. A failure
+ * does not quote the address: the agent sent it, and an error that quoted it would have the secrets taken out of it, and so
+ * say which guesses were secrets.
+ */
 export async function loadAddress(tabId: number, url: string, signal?: AbortSignal): Promise<Landing> {
   return await navigated(tabId, signal, async () => {
     const result = await sendCommand<{ loaderId?: string; errorText?: string }>(tabId, 'Page.navigate', { url });
-    if (result.errorText !== undefined && result.errorText !== '') throw new Error(loadFailure(url, result.errorText));
+    if (result.errorText !== undefined && result.errorText !== '') throw new Error(loadFailure(url, result.errorText, false));
     return result.loaderId !== undefined;
-  });
+  }, false, false);
 }
 
 /**
@@ -288,7 +292,13 @@ export async function loadAddress(tabId: number, url: string, signal?: AbortSign
  * would stay blank: the tab counts as visible until it has settled, which goes on after this returns so the agent is not
  * kept waiting, and then goes back to hidden.
  */
-async function navigated(tabId: number, signal: AbortSignal | undefined, go: () => Promise<boolean>, throughHistory = false): Promise<Landing> {
+async function navigated(
+  tabId: number,
+  signal: AbortSignal | undefined,
+  go: () => Promise<boolean>,
+  throughHistory = false,
+  quoteAddress = true,
+): Promise<Landing> {
   const since = documentEpoch(tabId);
   const blocked = blockedLoadCount(tabId);
   // A history entry can belong to this same document (a fragment, `pushState`), which fires no load event.
@@ -304,7 +314,11 @@ async function navigated(tabId: number, signal: AbortSignal | undefined, go: () 
     const unreachable = blockedLoadSince(tabId, blocked);
     // The address came from the page (a link, a form), so it can hold a value the page treats as secret.
     if (unreachable !== undefined && isHttp(unreachable)) {
-      throw new Error(loadFailure(scrubReported(tabId, unreachable, true), 'net::ERR_BLOCKED_BY_CLIENT'));
+      throw new Error(
+        quoteAddress
+          ? loadFailure(scrubReported(tabId, unreachable, true), 'net::ERR_BLOCKED_BY_CLIENT')
+          : loadFailure(unreachable, 'net::ERR_BLOCKED_BY_CLIENT', false),
+      );
     }
     await firstFrames(tabId);
     settling = true;
@@ -414,7 +428,8 @@ async function getTab(tabId: number): Promise<chrome.tabs.Tab> {
   try {
     return await chrome.tabs.get(tabId);
   } catch {
-    throw new Error(`No tab with id ${tabId}`);
+    // The id is not quoted: the agent sent it, and a number that is a secret of the owner's would have been taken out.
+    throw new Error('No tab with that id');
   }
 }
 

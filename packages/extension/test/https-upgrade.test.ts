@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { actOnPage } from '../src/actions';
 import { ensureAttached, initCdp } from '../src/cdp';
-import { rememberSecrets } from '../src/secret-text';
+import { rememberOwnerSecret, rememberSecrets, scrubReported } from '../src/secret-text';
 import type { StoredSession } from '../src/sessions';
 import { goToHistoryEntry, HTTPS_UPGRADE_FAILED, loadAddress, loadFailure, reloadTab } from '../src/tabs';
 import { FakeBrowser } from './fake-browser';
@@ -20,6 +20,8 @@ const BLOCKED = 'net::ERR_BLOCKED_BY_CLIENT';
 const A = 'http://a.test';
 const B = 'http://b.test/page';
 const UPGRADE = `Could not load ${B}: ${HTTPS_UPGRADE_FAILED}.`;
+/** What an `open` or a `goto` says: the address is the agent's own, so it is not quoted. */
+const UPGRADE_UNNAMED = `Could not load the address: ${HTTPS_UPGRADE_FAILED}.`;
 const session: StoredSession = { id: 's1', name: 'Session', groupId: 5, sharedTabIds: [], approvedOrigins: {}, currentOrigins: {} };
 const reload = async (): Promise<StoredSession> => session;
 
@@ -50,17 +52,22 @@ describe('what a failed load says', () => {
     expect(loadFailure(B, 'net::ERR_NAME_NOT_RESOLVED')).toBe(`Could not load ${B}: net::ERR_NAME_NOT_RESOLVED`);
     expect(loadFailure('not an address', BLOCKED)).toBe(`Could not load not an address: ${BLOCKED}`);
   });
+
+  it('can leave the address out, and still tell an upgrade from any other failure by it', () => {
+    expect(loadFailure(B, BLOCKED, false)).toBe(UPGRADE_UNNAMED);
+    expect(loadFailure(B, 'net::ERR_NAME_NOT_RESOLVED', false)).toBe('Could not load the address: net::ERR_NAME_NOT_RESOLVED');
+  });
 });
 
 describe('a load of an http address the browser upgraded and could not finish', () => {
   it('fails an open or goto with that sentence', async () => {
     browser.loadErrors.set(B, BLOCKED);
-    await expect(loadAddress(tab, B)).rejects.toThrow(UPGRADE);
+    await expect(loadAddress(tab, B)).rejects.toThrow(UPGRADE_UNNAMED);
   });
 
   it('keeps the browser\'s error for another failure', async () => {
     browser.loadErrors.set(B, 'net::ERR_CONNECTION_REFUSED');
-    await expect(loadAddress(tab, B)).rejects.toThrow(`Could not load ${B}: net::ERR_CONNECTION_REFUSED`);
+    await expect(loadAddress(tab, B)).rejects.toThrow('Could not load the address: net::ERR_CONNECTION_REFUSED');
   });
 
   it('fails a step through history that ends on the error page, which the browser answers with no error of its own', async () => {
@@ -91,7 +98,7 @@ describe('a load of an http address the browser upgraded and could not finish', 
 
   it('is not repeated for a later load that went through', async () => {
     browser.loadErrors.set(B, BLOCKED);
-    await expect(loadAddress(tab, B)).rejects.toThrow(UPGRADE);
+    await expect(loadAddress(tab, B)).rejects.toThrow(UPGRADE_UNNAMED);
     await expect(loadAddress(tab, `${A}/fine`)).resolves.toBeDefined();
   });
 
@@ -117,6 +124,34 @@ describe('a load of an http address the browser upgraded and could not finish', 
     const failed = actOnPage(session, tab, [{ press: { key: 'Enter' } }], [null], 0, A, reload);
     await expect(failed).rejects.toThrow(HTTPS_UPGRADE_FAILED);
     await expect(failed).rejects.not.toThrow('hunter2secret');
+  });
+
+  it('does not quote the address of an open or a goto, so a secret in it is not told from any other text', async () => {
+    const sent = ['http://b.test/page?code=owner-load-secret-31', 'http://b.test/page?code=something-else-entirely'];
+    await rememberOwnerSecret('owner-load-secret-31');
+    const failures: string[] = [];
+    // The browser says the load failed, or lets it start and ends on its error page.
+    for (const how of ['reply', 'error page'] as const) {
+      for (const address of sent) {
+        browser.loadErrors.clear();
+        browser.commandHook = undefined;
+        if (how === 'reply') browser.loadErrors.set(address, BLOCKED);
+        else {
+          browser.commandHook = (id, method) => {
+            if (id !== tab || method !== 'Page.navigate') return undefined;
+            browser.commandHook = undefined;
+            browser.failLoad(id, address, BLOCKED);
+            return { loaderId: 'loader-x' };
+          };
+        }
+        const failed = await loadAddress(tab, address).then(
+          () => '',
+          (error: Error) => scrubReported(undefined, error.message, false),
+        );
+        failures.push(failed);
+      }
+    }
+    expect(failures).toEqual(Array(4).fill(UPGRADE_UNNAMED));
   });
 
   it('leaves an act step that blocked nothing alone', async () => {

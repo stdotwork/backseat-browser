@@ -35,7 +35,8 @@ const MAX_FOR_TEXT_MS = 10_000;
 const TEXT_POLL_MS = 100;
 /**
  * Said when a wait's text did not show in time. It quotes no text: an error that quoted it would have the tab's secrets
- * taken out (`stepError`), and so say which guesses were secrets.
+ * taken out (`stepError`), and so say which guesses were secrets. No step error quotes what the agent sent for that
+ * reason: not a select's value, a field's text, a key's name.
  */
 export const TEXT_DID_NOT_APPEAR = `The text did not appear within ${MAX_FOR_TEXT_MS / 1_000} seconds.`;
 
@@ -235,8 +236,9 @@ export async function actOnPage(
       if (error instanceof RequestCancelledError) throw error;
       // The step ran and the page opened a dialog; the next step can answer it.
       if (!(error instanceof DialogOpenError)) {
-        // An error can quote what the page wrote (a dialog's message, an exception) or what a field was given (a date in
-        // the wrong format): never the owner's value, nor a value the tab holds.
+        // An error can quote what the page wrote (a dialog's message, an exception): never the owner's value, nor a value the
+        // tab holds. It quotes nothing the agent sent (an option, a field's text, a key's name): that would have a secret taken
+        // out of it, and so tell the agent that its guess was one.
         failure = { step: index + 1, action, error: stepError(tabId, error, secretValue) };
       }
     }
@@ -605,10 +607,10 @@ async function setFieldValue(
       functionDeclaration: SET_VALUE_IN,
       arguments: [{ value: formatChecks(wanted) }, { value: wanted }, { value: how }, ...(text === undefined ? [] : [{ value: text }])],
     };
-    if (text === undefined) return setValueOutcome(await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', { ...call, returnByValue: true }), ref, wanted);
+    if (text === undefined) return setValueOutcome(await sendCommand<EvaluateResult>(tabId, 'Runtime.callFunctionOn', { ...call, returnByValue: true }), ref);
     // Typing is a person's input: the page gets the user activation it would (a form it then sends into a new tab
     // opens one), in the frame of the field and the frames around it only.
-    return setValueOutcome(await typeInPage(tabId, ref, { ...call, userGesture: true }), ref, wanted);
+    return setValueOutcome(await typeInPage(tabId, ref, { ...call, userGesture: true }), ref);
   };
   // A fill selects what the field holds in a call of its own, and the text goes in with the next one (which focuses the
   // field again, so a frame that took the focus in between does not get the text). An editor takes its selection from the
@@ -690,16 +692,16 @@ async function setFocusedValue(tabId: number, value: string, name: string): Prom
     expression: setFocusedValueExpression(wanted),
     returnByValue: true,
   });
-  return setValueOutcome(answer, name, wanted) === 'set' ? 'set' : 'text';
+  return setValueOutcome(answer, name) === 'set' ? 'set' : 'text';
 }
 
-function setValueOutcome(answer: EvaluateResult, ref: string, wanted: string): 'set' | 'text' | 'typed' | 'field' | 'editable' | 'focus' | 'browser' | 'cancelled' {
+function setValueOutcome(answer: EvaluateResult, ref: string): 'set' | 'text' | 'typed' | 'field' | 'editable' | 'focus' | 'browser' | 'cancelled' {
   if (answer.exceptionDetails !== undefined) {
     throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text ?? 'JavaScript failed');
   }
   const result = answer.result?.value as SetValueResult | undefined;
   if (result === undefined) return 'text';
-  if ('refused' in result) throw new Error(formatError(ref, result.refused, wanted));
+  if ('refused' in result) throw new Error(formatError(ref, result.refused));
   if ('set' in result) return 'set';
   if ('typed' in result) return 'typed';
   if ('notTyped' in result) return result.notTyped;
@@ -718,21 +720,27 @@ async function selectOption(tabId: number, backendId: number, ref: string, value
   before();
   const selected = await sendCommand<{ result?: { value?: unknown } }>(tabId, 'Runtime.callFunctionOn', {
     objectId,
+    // The page says what happened in a word, never the value it was given: an error that quoted it would have the secrets
+    // taken out (`stepError`), and so say which guesses were secrets.
     functionDeclaration: `function (wanted) {
-      if (!(this instanceof HTMLSelectElement)) throw new Error('The selected element is not a select');
+      if (!(this instanceof HTMLSelectElement)) return 'not a select';
       const option = Array.from(this.options).find((item) =>
         item.value === wanted || item.label === wanted || item.text === wanted
       );
-      if (!option) throw new Error('No option matches ' + JSON.stringify(wanted));
+      if (!option) return 'no option';
       this.value = option.value;
       this.dispatchEvent(new Event('input', { bubbles: true }));
       this.dispatchEvent(new Event('change', { bubbles: true }));
-      return option.value;
+      return 'selected';
     }`,
     arguments: [{ value }],
     returnByValue: true,
   });
-  if (selected.result?.value === undefined) throw new Error(`Could not select ${JSON.stringify(value)}`);
+  const outcome = selected.result?.value;
+  if (outcome === 'selected') return;
+  if (outcome === 'not a select') throw new Error(`${ref} is not a select, so nothing was selected.`);
+  if (outcome === 'no option') throw new Error(`${ref} has no option whose value, label or text is the one given, so nothing was selected.`);
+  throw new Error(`Could not select an option in ${ref}.`);
 }
 
 async function scrollPage(tabId: number, dx: number, dy: number): Promise<void> {
@@ -880,7 +888,8 @@ export function parseKey(value: string): KeyStroke {
     return { key: name, code: '', keyCode: upper.charCodeAt(0), text: name };
   }
   const named = name === ' ' ? KEYS.space : namedKey(name);
-  if (named === undefined) throw new Error(`Unknown key: ${name}. Use a character or a name such as Enter, Escape, Tab, ArrowDown or F5.`);
+  // The name is not quoted: an error that quoted it would have the secrets taken out (`stepError`), and so say which guesses were secrets.
+  if (named === undefined) throw new Error('Unknown key name. Use a character or a name such as Enter, Escape, Tab, ArrowDown or F5.');
   return named;
 }
 
