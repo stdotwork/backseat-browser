@@ -146,7 +146,8 @@ less, from a notice built apart from the card (`promptNotice` in `permissions.ts
 The question in the agent's app then reads `Allow Backseat Browser to read https://bank.example? The Backseat Browser
 side panel names the tab. Allow covers this one request only.` for a tab the session may not read yet, and `Allow
 Backseat Browser to act on https://shop.example in tab “Cart”? Allow covers this one request only.` for one it may
-(`elicitationMessage` in `prompt-message.ts`). A prompt that is declined, times out or is withdrawn fails its request
+(`elicitationMessage` in `prompt-message.ts`; the title is cleaned as the card's is, with `plainName`, and cut to 80
+characters). A prompt that is declined, times out or is withdrawn fails its request
 with a line that names the origin only (`Permission declined for <origin>.`, `Permission for <origin> timed out and was
 declined.`). The daemon cuts a title to 300 characters (`parsePromptNotice`). `PROTOCOL_VERSION` was not raised: an
 older extension still sends the title and address the browser reports, and an older daemon or MCP server words an empty
