@@ -11,7 +11,7 @@
     "@backseat-browser/protocol": "workspace:*",
     "diff": "9.0.0",
     "smol-toml": "1.9.1",
-    "ws": "8.23.1",
+    "ws": "8.23.2",
     "zod": "4.6.7"
   },
   "scripts": {
@@ -19,7 +19,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "typescript": "7.0.2"
   }
